@@ -162,9 +162,9 @@ class App:
     def _on_button(self, name: str, down: bool) -> None:
         if not down or not name.startswith("group_"):
             return
-        gi = ord(name[-1]) - ord("a")
+        gi = ord(name[-1].lower()) - ord("a")
         mons = self.state.monitors
-        if gi < len(mons):
+        if 0 <= gi < len(mons):
             try:
                 print(f"group {name[-1].upper()}: focus {mons[gi].name}",
                       file=sys.stderr, flush=True)
@@ -237,8 +237,6 @@ class App:
             rgb = COLORS[best]
             if mon.focused:
                 rgb = brighten(rgb, 1.8, 20)
-            else:
-                rgb = tuple(v * 0.6 for v in rgb)
             self.dev.set_group_rgb(gi, *rgb)
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
