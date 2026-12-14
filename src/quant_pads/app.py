@@ -130,6 +130,9 @@ class App:
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
         self._last_logged_state: dict[int, str] = {}
+        self._io_ema: dict[int, float] = {}
+        self._io_hi: dict[int, int] = {}
+        self._last_io_log = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
 
@@ -236,12 +239,18 @@ class App:
                 for p in pids:
                     tree_pids |= self.meter.tree_pids.get(p, set())
                 io = self.ws_io[ws_id]
+                ema = self._io_ema[ws_id] = \
+                    0.7 * self._io_ema.get(ws_id, 0.0) + 0.3 * io
+                # sync bursts spike io for a single poll — require the
+                # spike to persist before calling it typing
+                hi = io > self.cfg["agent_io_typing"]
+                self._io_hi[ws_id] = self._io_hi.get(ws_id, 0) + 1 if hi else 0
                 if (self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
-                        or io > self.cfg["agent_io_typing"]
+                        or self._io_hi[ws_id] >= 2
                         or ("devin" in agents
                             and self._devin_running_tool(tree_pids))):
                     self.ws_state[ws_id] = "typing"
-                elif io > self.cfg["agent_io_bps"] or any(
+                elif ema > self.cfg["agent_io_bps"] or any(
                         self._agent_fresh(a, tree_pids, now) for a in agents):
                     self.ws_state[ws_id] = "thinking"
                 st = self.ws_state.get(ws_id, "idle")
@@ -250,6 +259,13 @@ class App:
                     print(f"ws {ws_id} {','.join(sorted(agents))}: {st} "
                           f"(cpu={self.ws_cpu[ws_id]:.0f}% "
                           f"io={io:.0f}B/s)", file=sys.stderr, flush=True)
+        if now - self._last_io_log > 20 and self.ws_agents:
+            self._last_io_log = now
+            for ws_id, agents in self.ws_agents.items():
+                print(f"sample ws {ws_id}: io={self.ws_io[ws_id]:.0f}B/s "
+                      f"ema={self._io_ema.get(ws_id, 0):.0f} "
+                      f"cpu={self.ws_cpu[ws_id]:.0f}%",
+                      file=sys.stderr, flush=True)
         self.sys_sample = self.sys.sample()
 
     def _agent_fresh(self, comm: str, pids: set[int], now: float) -> bool:
