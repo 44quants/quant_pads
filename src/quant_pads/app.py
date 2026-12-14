@@ -143,6 +143,8 @@ class App:
         self._last_io_log = 0.0
         self._pupil_x = 3
         self._pupil_until = 0.0
+        self._smile_until = 0.0
+        self._smile_next = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
@@ -592,8 +594,21 @@ class App:
             else:
                 fill(ex + 1 + self._pupil_x, y0 + 24, 5, 5)
 
-        # mouth: flat line in both modes
-        fill(x0 + 22, y0 + 42, 30, 2, False)
+        # mouth: flat line; while idle it smiles gently now and then
+        smiling = False
+        if not active:
+            if t >= self._smile_next:
+                self._smile_until = t + random.uniform(1.2, 2.0)
+                self._smile_next = t + random.uniform(20, 60)
+            smiling = t < self._smile_until
+        if smiling:
+            cxm = x0 + 37
+            for xx in range(x0 + 22, x0 + 52):
+                dy = int(3 * ((xx - cxm) / 15.0) ** 2)
+                c.set(xx, y0 + 44 - dy, False)
+                c.set(xx, y0 + 45 - dy, False)
+        else:
+            fill(x0 + 22, y0 + 42, 30, 2, False)
 
     def _agent_name(self, comm: str) -> str:
         return AGENT_NAMES.get(comm, comm.replace("-", " ").title())
