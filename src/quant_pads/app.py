@@ -248,12 +248,22 @@ class App:
         left = lcd.Canvas()
         right = lcd.Canvas()
 
-        left.text(2, 0, "QUANT PADS", self.font)
-        right.text(2, 0, "AGENTS", self.font)
+        mons = st.monitors[:4]
+        agents = sorted({a for s in self.ws_agents.values() for a in s})
+
+        # with <=3 monitors keep a header line; with 4, every row is a monitor
+        header = len(mons) <= 3
+        if header:
+            left.text(2, 0, "QUANT PADS", self.font)
+            if agents:
+                right.text(2, 0, f"AG:{' '.join(agents)}"[:31], self.font)
+            else:
+                right.text(2, 0, "WORKSPACES", self.font)
 
         row_h = 16
-        for i, mon in enumerate(st.monitors[:3]):
-            y = 16 + i * row_h
+        start = 16 if header else 0
+        for i, mon in enumerate(mons):
+            y = start + i * row_h
             mon_cpu = sum(
                 v for ws, v in self.ws_cpu.items()
                 if mon.block * 10 < ws <= mon.block * 10 + 10
@@ -273,13 +283,9 @@ class App:
                         for xx in range(x, x + 16):
                             right.set(xx, yy)
                 if mon.active_ws == ws:
-                    right.frame_rect(x - 2, y + 1, 20, 16)
+                    right.frame_rect(x - 2, y + 1, 20, 14)
                 elif st.ws_windows.get(ws, 0) == 0:
-                    right.frame_rect(x, y + 3, 16, 10)
-
-        agents = sorted({a for s in self.ws_agents.values() for a in s})
-        if agents:
-            right.text(30, 52, " ".join(agents)[:30], self.font)
+                    right.frame_rect(x, y + 4, 16, 8)
 
         for disp, canv in ((0, left), (1, right)):
             h = hash(bytes(canv.buf))
