@@ -82,6 +82,8 @@ class App:
         self.ws_agents: dict[int, set[str]] = {}
         self._last_screen = 0.0
         self._screen_hash = [None, None]
+        self._busy_ws: set[int] = set()
+        self._notify_until: dict[int, float] = {}
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -181,13 +183,32 @@ class App:
 
     def _paint_pad(self, idx, mon, ws_a, ws_b, phase_on) -> None:
         st = self.state
-        active = st and mon.active_ws in (ws_a, ws_b)
+        active_a = st and mon.active_ws == ws_a
+        active_b = st and mon.active_ws == ws_b
+        active = active_a or active_b
         a = max(self.ws_cpu.get(ws_a, 0.0), self.ws_cpu.get(ws_b, 0.0))
         agents = self.ws_agents.get(ws_a, set()) | self.ws_agents.get(ws_b, set())
         windows = st.ws_windows.get(ws_a, 0) + st.ws_windows.get(ws_b, 0)
 
-        if agents:
-            busy = a > self.cfg["agent_busy_cpu"]
+        now = time.time()
+        busy = a > self.cfg["agent_busy_cpu"]
+        for ws_id in (ws_a, ws_b):
+            ws_busy = self.ws_cpu.get(ws_id, 0.0) > self.cfg["agent_busy_cpu"]
+            was = ws_id in self._busy_ws
+            if ws_busy and not was:
+                self._busy_ws.add(ws_id)
+            elif not ws_busy and was:
+                self._busy_ws.discard(ws_id)
+                if ws_id in self.ws_agents.get(ws_id, set()):
+                    # agent finished: flash a few seconds to catch the eye
+                    self._notify_until[ws_id] = now + 3.0
+        notify = any(
+            self._notify_until.get(w, 0) > now for w in (ws_a, ws_b)
+        )
+
+        if notify:
+            rgb = _rgb(0, 90, 110) if phase_on else _rgb(0, 0, 0)
+        elif agents:
             if busy:
                 rgb = _rgb(0, 50, 127) if phase_on else _rgb(0, 0, 25)
             else:
@@ -197,10 +218,13 @@ class App:
         else:
             rgb = util_color(a / self.cfg["cpu_full_scale"])
 
-        if not active and agents == set() and windows > 0:
+        if not active and not agents and windows > 0:
             rgb = _rgb(*[v * 0.55 for v in rgb])
-        if active:
+        if active_a:
             rgb = _rgb(*[min(127, v * 1.5 + 12) for v in rgb])
+        elif active_b:
+            # shifted slot is active: bright + cyan tinge to mark "upper level"
+            rgb = _rgb(*[min(127, v * 1.5 + 20) for v in rgb[:2]], 60)
         self.dev.set_pad_rgb(idx, *rgb)
 
     def update_groups(self) -> None:
