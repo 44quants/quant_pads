@@ -499,13 +499,13 @@ class App:
 
     @staticmethod
     def _app_label(cl: hypr.Client) -> str:
-        """'Page - Google Chrome' -> 'Google Chrome'; else the title itself."""
+        """'Google Keep - Google Chrome' -> 'Google Keep'; else the title."""
         title = cl.title.strip()
         if not title:
             return cl.klass or "?"
         head, sep, tail = title.rpartition(" - ")
-        if sep and _norm(tail) == _norm(cl.klass):
-            return tail
+        if sep and head and _norm(tail) == _norm(cl.klass):
+            return head
         return title
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
