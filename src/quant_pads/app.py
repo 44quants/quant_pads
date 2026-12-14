@@ -147,6 +147,8 @@ class App:
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
+        self._follow_at = 0.0         # pending post-close focus jump
+        self._follow_key = None       # sort key of the closed window
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -217,6 +219,8 @@ class App:
                         print("jog click: close window",
                               file=sys.stderr, flush=True)
                         hypr.close_active()
+                        self._follow_key = self._active_win_key()
+                        self._follow_at = time.time() + 0.4
                     except Exception as e:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
@@ -249,15 +253,27 @@ class App:
             except Exception as e:
                 print(f"jog failed: {e}", file=sys.stderr, flush=True)
 
+    def _win_order(self, st) -> dict[int, int]:
+        return {m.block: i for i, m in enumerate(st.monitors)}
+
+    def _win_key(self, c, order):
+        return (order.get((c.workspace_id - 1) // 10, 99),
+                c.workspace_id, c.x, c.y, c.address)
+
+    def _ordered_wins(self, st):
+        order = self._win_order(st)
+        return sorted(st.clients, key=lambda c: self._win_key(c, order))
+
+    def _active_win_key(self):
+        """Sort key of the currently focused window, for post-close jump."""
+        st = self.state
+        cl = next((c for c in st.clients if c.address == st.active_win), None)
+        return (self._win_key(cl, self._win_order(st)) if cl else None)
+
     def _jog_cycle(self, step: int) -> None:
         """Walk every open window: monitor A->H, then ws slot, then position."""
         st = self.state
-        order = {m.block: i for i, m in enumerate(st.monitors)}
-        wins = sorted(
-            st.clients,
-            key=lambda c: (order.get((c.workspace_id - 1) // 10, 99),
-                           c.workspace_id, c.x, c.y, c.address),
-        )
+        wins = self._ordered_wins(st)
         if not wins:
             return
         cur = next(
@@ -269,6 +285,20 @@ class App:
                 (i for i, c in enumerate(wins) if c.workspace_id == aws), -step
             )
         nxt = wins[(cur + step) % len(wins)]
+        print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
+              file=sys.stderr, flush=True)
+        hypr.focus_window(nxt.address)
+
+    def _jog_after_close(self) -> None:
+        """Focus the window right after the just-closed one in jog order."""
+        st = self.state
+        wins = self._ordered_wins(st)
+        if not wins:
+            return
+        key = self._follow_key
+        order = self._win_order(st)
+        nxt = (next((c for c in wins if self._win_key(c, order) > key), wins[0])
+               if key is not None else wins[0])
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
@@ -634,6 +664,14 @@ class App:
                 self._screen_hash = [None, None]
 
             now = time.time()
+            if self._follow_at and now >= self._follow_at:
+                self._follow_at = 0.0
+                try:
+                    self._jog_after_close()
+                except Exception as e:
+                    print(f"follow focus failed: {e}",
+                          file=sys.stderr, flush=True)
+
             if now - last_poll >= self.cfg["poll_interval"]:
                 last_poll = now
                 try:
