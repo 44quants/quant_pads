@@ -175,7 +175,17 @@ class App:
             print(f"pad action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
-        if not down or not name.startswith("group_"):
+        if not down:
+            return
+        if name == "main":          # jog wheel click
+            try:
+                print("jog click: close window", file=sys.stderr, flush=True)
+                hypr.close_active()
+            except Exception as e:
+                print(f"close failed: {e}", file=sys.stderr, flush=True)
+            return
+        if not name.startswith("group_"):
+            print(f"button {name}", file=sys.stderr, flush=True)
             return
         gi = ord(name[-1].lower()) - ord("a")
         mons = self.state.monitors
@@ -190,9 +200,33 @@ class App:
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:
             try:
-                hypr.cycle_workspace(1 if delta > 0 else -1)
-            except Exception:
-                pass
+                self._jog_cycle(1 if delta > 0 else -1)
+            except Exception as e:
+                print(f"jog failed: {e}", file=sys.stderr, flush=True)
+
+    def _jog_cycle(self, step: int) -> None:
+        """Walk every open window: monitor A->H, then ws slot, then position."""
+        st = self.state
+        order = {m.block: i for i, m in enumerate(st.monitors)}
+        wins = sorted(
+            st.clients,
+            key=lambda c: (order.get((c.workspace_id - 1) // 10, 99),
+                           c.workspace_id, c.x, c.y, c.address),
+        )
+        if not wins:
+            return
+        cur = next(
+            (i for i, c in enumerate(wins) if c.address == st.active_win), None
+        )
+        if cur is None:
+            aws = next((m.active_ws for m in st.monitors if m.focused), None)
+            cur = next(
+                (i for i, c in enumerate(wins) if c.workspace_id == aws), -step
+            )
+        nxt = wins[(cur + step) % len(wins)]
+        print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
+              file=sys.stderr, flush=True)
+        hypr.focus_window(nxt.address)
 
     # -- state poll ------------------------------------------------------------
 

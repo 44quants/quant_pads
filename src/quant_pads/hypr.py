@@ -46,6 +46,8 @@ class Client:
     workspace_id: int
     klass: str
     title: str
+    x: int = 0
+    y: int = 0
 
 
 @dataclass
@@ -55,6 +57,7 @@ class State:
     ws_pids: dict[int, set[int]] = field(default_factory=dict)  # ws id -> pids
     ws_klasses: dict[int, set[str]] = field(default_factory=dict)
     clients: list[Client] = field(default_factory=list)
+    active_win: str = ""        # address of the focused window
 
 
 def _state_file() -> str:
@@ -116,11 +119,20 @@ def poll() -> State:
                 workspace_id=ws_id,
                 klass=(c.get("class") or "").lower(),
                 title=c.get("title") or "",
+                x=(c.get("at") or [0, 0])[0],
+                y=(c.get("at") or [0, 0])[1],
             )
             st.clients.append(cli)
             st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
             st.ws_klasses.setdefault(ws_id, set()).add(cli.klass)
     except (json.JSONDecodeError, KeyError):
+        pass
+
+    try:
+        st.active_win = (
+            json.loads(_hyprctl("activewindow", "-j") or "{}").get("address", "")
+        )
+    except json.JSONDecodeError:
         pass
 
     return st
@@ -136,7 +148,11 @@ def focus_monitor(monitor_name: str) -> None:
     _repl(f'hl.dispatch(hl.dsp.focus({{ monitor = "{monitor_name}" }}))')
 
 
-def cycle_workspace(delta: int) -> None:
-    """m+1 / m-1 on the focused monitor."""
-    sign = "+" if delta > 0 else "-"
-    _repl(f'hl.dispatch(hl.dsp.focus({{ workspace = "m{sign}{abs(delta)}" }}))')
+def focus_window(address: str) -> None:
+    """Focus a window by address; switches workspace and monitor as needed."""
+    _repl(f'hl.dispatch(hl.dsp.focus({{ window = "address:{address}" }}))')
+
+
+def close_active() -> None:
+    """Close the focused window, like SUPER+W (killactive)."""
+    _repl("hl.dispatch(hl.dsp.window.close())")
