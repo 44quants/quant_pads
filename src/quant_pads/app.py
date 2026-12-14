@@ -105,13 +105,12 @@ def boost(rgb):
     return tuple(min(127, int(v * 1.7) + 12) for v in rgb)
 
 
-def fmt_rate(bps: float) -> str:
+def fmt_rate(bps: float) -> tuple[str, str]:
     for unit in ("B", "KB", "MB", "GB"):
         if bps < 1024 or unit == "GB":
-            return (f"{bps:.0f} {unit}" if bps >= 10
-                    else f"{bps:.1f} {unit}")
+            return (f"{bps:.0f}" if bps >= 10 else f"{bps:.1f}", unit)
         bps /= 1024
-    return f"{bps:.0f} GB"
+    return f"{bps:.0f}", "GB"
 
 
 class App:
@@ -355,33 +354,35 @@ class App:
 
     def draw_stats(self, c: lcd.Canvas) -> None:
         s = self.sys_sample
-        rows: list[tuple[str, float, str]] = [
-            ("CPU", s.cpu / 100, f"{s.cpu:.0f} %"),
+        rows: list[tuple[str, float, str, str]] = [
+            ("CPU", s.cpu / 100, f"{s.cpu:.0f}", "%"),
             ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
-             f"{s.ram_used:.0f}/{s.ram_total:.0f} GB"),
+             f"{s.ram_used:.0f}/{s.ram_total:.0f}", "GB"),
         ]
         for g in s.gpus[:2]:
-            rows.append((g.name, g.util / 100, f"{g.util:.0f} %"))
+            rows.append((g.name, g.util / 100, f"{g.util:.0f}", "%"))
         vram_used = sum(g.vram_used for g in s.gpus)
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
             rows.append(("VRM", vram_used / vram_total,
-                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f} GB"))
+                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f}",
+                         "GB"))
         if not s.gpus:
-            rows.append(("GPU", 0.0, "--"))
+            rows.append(("GPU", 0.0, "--", ""))
         rows += [
-            ("NET", s.net_rate / s.net_max, fmt_rate(s.net_rate)),
-            ("DSK", s.disk_rate / s.disk_max, fmt_rate(s.disk_rate)),
+            ("NET", s.net_rate / s.net_max, *fmt_rate(s.net_rate)),
+            ("DSK", s.disk_rate / s.disk_max, *fmt_rate(s.disk_rate)),
         ]
 
         n = len(rows)
         rh = max(8, (lcd.HEIGHT - 2) // n)
         bar_h = min(self.font_s.height, rh - 1)
-        for i, (label, frac, val) in enumerate(rows):
+        for i, (label, frac, val, unit) in enumerate(rows):
             y = 1 + i * rh
             c.text(2, y, label, self.font_s)
             c.frame_rect(36, y, 140, bar_h)
             c.hbar(37, y + 1, 138, bar_h - 2, frac)
+            c.text(180, y, unit, self.font_s)
             w = len(val) * (self.font_s.width + 1)
             c.text(lcd.WIDTH - w - 8, y, val, self.font_s)
 
