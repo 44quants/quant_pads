@@ -605,8 +605,8 @@ class App:
             cxm = x0 + 37
             for xx in range(x0 + 22, x0 + 52):
                 dy = int(3 * ((xx - cxm) / 15.0) ** 2)
-                c.set(xx, y0 + 44 - dy, False)
-                c.set(xx, y0 + 45 - dy, False)
+                c.set(xx, y0 + 42 - dy, False)
+                c.set(xx, y0 + 43 - dy, False)
         else:
             fill(x0 + 22, y0 + 42, 30, 2, False)
 
