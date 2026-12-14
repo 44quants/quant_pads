@@ -82,6 +82,8 @@ def find_hidraw(vid: int = NI_VID, pid: int = MK2_PID) -> str | None:
 
 
 class MaschineMK2:
+    brightness = 1.0              # global LED dimmer (encoder 8)
+
     def __init__(self, path: str):
         self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
@@ -100,7 +102,6 @@ class MaschineMK2:
         self._pad_pressed = [False] * 16
         self._enc_values = [0] * 9
         self._enc_init = False
-        self.brightness = 1.0         # global LED dimmer (encoder 8)
 
         # callbacks (set by the app)
         self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
