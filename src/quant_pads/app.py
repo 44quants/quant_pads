@@ -361,11 +361,11 @@ class App:
 
         n = len(rows)
         rh = max(9, lcd.HEIGHT // n)
+        w = max(len(u) for _, _, u in rows) * (self.font_s.width + 1)
+        unit_x = lcd.WIDTH - w - 8
         for i, (label, frac, unit) in enumerate(rows):
             y = i * rh + (rh - self.font_s.height) // 2
             c.text(2, y, label, self.font_s)
-            w = len(unit) * (self.font_s.width + 1)
-            unit_x = lcd.WIDTH - w - 8
             c.text(unit_x, y, unit, self.font_s)
             c.frame_rect(36, y, unit_x - 4 - 36, self.font_s.height)
             c.hbar(37, y + 1, unit_x - 4 - 38, self.font_s.height - 2, frac)
