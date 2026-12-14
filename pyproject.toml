@@ -1,0 +1,13 @@
+[project]
+name = "quant-pads"
+version = "0.1.0"
+description = "Use a Maschine MK2 controller as a Hyprland workspace monitor/controller"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+quant-pads = "quant_pads.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

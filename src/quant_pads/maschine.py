@@ -1,0 +1,276 @@
+"""Maschine MK2 (17cc:1140) hidraw protocol.
+
+Reverse-engineered report layout (from shaduzlabs/cabl and the device's own
+HID report descriptor):
+
+  in  0x01 : 7 bytes button bitmask, 1 byte jog encoder (4-bit), 8 x u16 encoders
+  in  0x20 : 32 x u16 pad readings (pad index in high nibble, 12-bit pressure)
+  out 0x80 : 16 pads x RGB          (48 bytes)
+  out 0x81 : 8 groups x 2xRGB + 8 misc leds  (56 bytes)
+  out 0x82 : 31 single-color button leds
+  out 0xE0 / 0xE1 : display 0/1, 8 chunks of [hdr(9) + 256 bytes] = 2048 bytes
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import threading
+from collections.abc import Callable
+
+NI_VID = 0x17CC
+MK2_PID = 0x1140
+
+LED_MAX = 0x7F          # HID report descriptor caps led values at 127
+PAD_PRESS_THRESHOLD = 200
+
+# Pad LEDs are ordered top row first: 13 14 15 16 / 9 10 11 12 / 5 6 7 8 / 1 2 3 4.
+# Pad *input* reports use the same visual index (0 -> pad 13, ..., 15 -> pad 4).
+PAD_LABELS = [13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4]
+
+BUTTON_NAMES = (
+    [f"display{i}" for i in range(1, 9)]
+    + [
+        "control", "step", "browse", "sampling", "browse_left", "browse_right",
+        "all", "auto_write", "volume", "swing", "tempo", "master_left",
+        "master_right", "enter", "note_repeat", "main",
+    ]
+    + [f"group_{c}" for c in "ABCDEFGH"]
+    + [
+        "restart", "transport_left", "transport_right", "grid", "play", "rec",
+        "erase", "shift", "scene", "pattern", "pad_mode", "navigate",
+        "duplicate", "select", "solo", "mute",
+    ]
+)
+BUTTON_BITS = {name: i for i, name in enumerate(BUTTON_NAMES)}
+
+# Single-color button led indices in the 0x82 report (31 bytes).
+BUTTON_LED_INDEX = {
+    "control": 0, "step": 1, "browse": 2, "sampling": 3,
+    "browse_left": 4, "browse_right": 5, "all": 6, "auto_write": 7,
+    **{f"display{i}": 8 + i - 1 for i in range(1, 9)},
+    "scene": 16, "pattern": 17, "pad_mode": 18, "navigate": 19,
+    "duplicate": 20, "select": 21, "solo": 22, "mute": 23,
+    "volume": 24, "swing": 25, "tempo": 26, "master_left": 27,
+    "master_right": 28, "enter": 29, "note_repeat": 30,
+}
+
+# Single-color leds living in the 0x81 report payload (indices 48..55).
+MISC_LED_INDEX = {
+    "restart": 48, "transport_left": 49, "transport_right": 50, "grid": 51,
+    "play": 52, "rec": 53, "erase": 54, "shift": 55,
+}
+
+
+def find_hidraw(vid: int = NI_VID, pid: int = MK2_PID) -> str | None:
+    """Locate the /dev/hidrawN node for the device by scanning sysfs."""
+    want = f"HID_ID=0003:0000{vid:04X}:0000{pid:04X}"
+    base = "/sys/class/hidraw"
+    for name in sorted(os.listdir(base)):
+        try:
+            with open(f"{base}/{name}/device/uevent") as fh:
+                uevent = fh.read()
+        except OSError:
+            continue
+        if want in uevent:
+            path = f"/dev/{name}"
+            if os.access(path, os.R_OK | os.W_OK):
+                return path
+            return path  # caller reports the permission error
+    return None
+
+
+class MaschineMK2:
+    def __init__(self, path: str):
+        self.path = path
+        self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        self._wlock = threading.Lock()
+
+        self._pad_leds = bytearray(48)   # 16 x RGB, PAD_LABELS order
+        self._group_leds = bytearray(56)  # 8 groups x 6 + 8 misc
+        self._button_leds = bytearray(31)
+
+        self._pad_leds_dirty = True
+        self._group_leds_dirty = True
+        self._button_leds_dirty = True
+
+        self._prev_buttons = bytes(7)
+        self._pad_pressed = [False] * 16
+        self._enc_values = [0] * 9
+        self._enc_init = False
+
+        # callbacks (set by the app)
+        self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
+        self.on_button: Callable[[str, bool], None] = lambda n, d: None
+        self.on_encoder: Callable[[int, int], None] = lambda i, d: None
+
+    # -- lifecycle ----------------------------------------------------------
+
+    @classmethod
+    def open(cls, path: str | None = None) -> "MaschineMK2":
+        path = path or find_hidraw()
+        if path is None:
+            raise FileNotFoundError("Maschine MK2 (17cc:1140) hidraw node not found")
+        return cls(path)
+
+    def close(self) -> None:
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+    # -- input --------------------------------------------------------------
+
+    def read_report(self, size: int = 1024) -> bytes | None:
+        """Read one input report; None if nothing pending (nonblocking fd)."""
+        try:
+            return os.read(self.fd, size)
+        except BlockingIOError:
+            return None
+
+    def dispatch(self, buf: bytes) -> None:
+        if not buf:
+            return
+        if buf[0] == 0x01 and len(buf) >= 25:
+            self._dispatch_buttons(buf)
+        elif buf[0] == 0x20 and len(buf) >= 65:
+            self._dispatch_pads(buf)
+
+    def _dispatch_buttons(self, buf: bytes) -> None:
+        cur = bytes(buf[1:8])
+        if cur != self._prev_buttons:
+            diff = int.from_bytes(cur, "little") ^ int.from_bytes(
+                self._prev_buttons, "little"
+            )
+            for bit in range(48):
+                if diff >> bit & 1:
+                    down = bool(int.from_bytes(cur, "little") >> bit & 1)
+                    self.on_button(BUTTON_NAMES[bit], down)
+            self._prev_buttons = cur
+
+        # jog wheel: low nibble wraps at 16
+        jog = buf[8] & 0x0F
+        # encoders 1..8: u16 LE, wraps at 1024
+        encs = [jog] + [
+            buf[9 + 2 * i] | (buf[10 + 2 * i] << 8) for i in range(8)
+        ]
+        if not self._enc_init:
+            self._enc_values = encs
+            self._enc_init = True
+            return
+        wraps = (16, *(1024 for _ in range(8)))
+        for i, (old, new) in enumerate(zip(self._enc_values, encs)):
+            if new == old:
+                continue
+            delta = new - old
+            if delta > wraps[i] // 2:
+                delta -= wraps[i]
+            elif delta < -wraps[i] // 2:
+                delta += wraps[i]
+            self._enc_values[i] = new
+            if delta:
+                self.on_encoder(i, max(-4, min(4, delta)))
+
+    def _dispatch_pads(self, buf: bytes) -> None:
+        pressure = [0] * 16
+        for i in range(1, 64, 2):
+            lo, hi = buf[i], buf[i + 1]
+            pad = hi >> 4
+            if pad < 16:
+                val = ((hi & 0x0F) << 8) | lo
+                if val > pressure[pad]:
+                    pressure[pad] = val
+        for pad in range(16):
+            val = pressure[pad]
+            if val > PAD_PRESS_THRESHOLD and not self._pad_pressed[pad]:
+                self._pad_pressed[pad] = True
+                self.on_pad(pad, True, val / 4095.0)
+            elif val <= PAD_PRESS_THRESHOLD and self._pad_pressed[pad]:
+                self._pad_pressed[pad] = False
+                self.on_pad(pad, False, 0.0)
+
+    def shift_held(self) -> bool:
+        return bool(
+            int.from_bytes(self._prev_buttons, "little") >> BUTTON_BITS["shift"] & 1
+        )
+
+    # -- leds ----------------------------------------------------------------
+
+    @staticmethod
+    def _clamp(v: float) -> int:
+        return max(0, min(LED_MAX, int(v)))
+
+    def set_pad_rgb(self, pad_idx: int, r: float, g: float, b: float) -> None:
+        off = pad_idx * 3
+        vals = (self._clamp(r), self._clamp(g), self._clamp(b))
+        if tuple(self._pad_leds[off:off + 3]) != vals:
+            self._pad_leds[off:off + 3] = bytes(vals)
+            self._pad_leds_dirty = True
+
+    def set_button_led(self, name: str, value: float) -> None:
+        v = self._clamp(value)
+        if name in BUTTON_LED_INDEX:
+            i = BUTTON_LED_INDEX[name]
+            if self._button_leds[i] != v:
+                self._button_leds[i] = v
+                self._button_leds_dirty = True
+        elif name in MISC_LED_INDEX:
+            i = MISC_LED_INDEX[name]
+            if self._group_leds[i] != v:
+                self._group_leds[i] = v
+                self._group_leds_dirty = True
+
+    def set_group_rgb(self, group_idx: int, r: float, g: float, b: float) -> None:
+        """group_idx 0..7 -> group A..H (two RGB leds each)."""
+        off = group_idx * 6
+        vals = bytes((self._clamp(r), self._clamp(g), self._clamp(b))) * 2
+        if self._group_leds[off:off + 6] != vals:
+            self._group_leds[off:off + 6] = vals
+            self._group_leds_dirty = True
+
+    def flush_leds(self) -> None:
+        with self._wlock:
+            if self._pad_leds_dirty:
+                os.write(self.fd, b"\x80" + bytes(self._pad_leds))
+                self._pad_leds_dirty = False
+            if self._group_leds_dirty:
+                os.write(self.fd, b"\x81" + bytes(self._group_leds))
+                self._group_leds_dirty = False
+            if self._button_leds_dirty:
+                os.write(self.fd, b"\x82" + bytes(self._button_leds))
+                self._button_leds_dirty = False
+
+    def blackout(self) -> None:
+        self._pad_leds[:] = b"\x00" * 48
+        self._group_leds[:] = b"\x00" * 56
+        self._button_leds[:] = b"\x00" * 31
+        self._pad_leds_dirty = self._group_leds_dirty = self._button_leds_dirty = True
+        self.flush_leds()
+
+    # -- displays ------------------------------------------------------------
+
+    def send_display(self, display: int, buf: bytes | bytearray) -> None:
+        """Upload a 2048-byte 1bpp framebuffer to display 0 or 1."""
+        if len(buf) != 2048:
+            raise ValueError("framebuffer must be 2048 bytes (256x64 1bpp)")
+        rid = 0xE0 | display
+        with self._wlock:
+            for chunk in range(8):
+                hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
+                os.write(self.fd, hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
+
+
+def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
+    """Blocking-ish read loop; call dispatch() for every report."""
+    while not stop.is_set():
+        r, _, _ = select.select([dev.fd], [], [], 0.05)
+        if not r:
+            continue
+        try:
+            buf = os.read(dev.fd, 1024)
+        except (BlockingIOError, OSError):
+            continue
+        try:
+            dev.dispatch(buf)
+        except Exception:
+            pass

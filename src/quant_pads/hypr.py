@@ -1,0 +1,139 @@
+"""Hyprland queries and dispatches.
+
+This Omarchy Hyprland build inlines dispatches as Lua: the classic
+`hyprctl dispatch ...` subcommand does not exist. Use `hyprctl repl '<lua>'`
+(the repl injects the `hl` global and the Omarchy `o` table).
+
+Omarchy gives every monitor a block of 10 workspace ids (block 0 -> 1-10,
+block 1 -> 11-20, ...). The connector->block map lives in
+$XDG_STATE_HOME/omarchy/monitors/workspaces.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass, field
+
+
+def _hyprctl(*args: str) -> str:
+    out = subprocess.run(
+        ["hyprctl", *args], capture_output=True, text=True, timeout=5
+    )
+    return out.stdout
+
+
+def _repl(lua: str) -> str:
+    return _hyprctl("repl", lua)
+
+
+@dataclass
+class Monitor:
+    name: str
+    block: int            # Omarchy workspace block (0-based)
+    active_ws: int        # workspace id currently shown
+    focused: bool
+
+
+@dataclass
+class Client:
+    address: str
+    pid: int
+    workspace_id: int
+    klass: str
+    title: str
+
+
+@dataclass
+class State:
+    monitors: list[Monitor] = field(default_factory=list)
+    ws_windows: dict[int, int] = field(default_factory=dict)   # ws id -> windows
+    ws_pids: dict[int, set[int]] = field(default_factory=dict)  # ws id -> pids
+    clients: list[Client] = field(default_factory=list)
+
+
+def _state_file() -> str:
+    base = os.environ.get(
+        "XDG_STATE_HOME", os.path.expanduser("~/.local/state")
+    )
+    return os.path.join(base, "omarchy", "monitors", "workspaces")
+
+
+def _blocks() -> dict[str, int]:
+    """connector name -> workspace block, from the Omarchy state file."""
+    blocks: dict[str, int] = {}
+    try:
+        with open(_state_file()) as fh:
+            for line in fh:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) == 3 and parts[1]:
+                    blocks[parts[1]] = int(parts[0])
+    except OSError:
+        pass
+    return blocks
+
+
+def poll() -> State:
+    st = State()
+    blocks = _blocks()
+
+    monitors = json.loads(_hyprctl("monitors", "-j") or "[]")
+    # sort the same way Omarchy assigns blocks: internal panels first, then id
+    monitors.sort(key=lambda m: (not m["name"].startswith(("eDP", "LVDS", "DSI")),
+                                 m["id"]))
+    for pos, m in enumerate(monitors):
+        st.monitors.append(
+            Monitor(
+                name=m["name"],
+                block=blocks.get(m["name"], pos),
+                active_ws=m["activeWorkspace"]["id"],
+                focused=m.get("focused", False),
+            )
+        )
+
+    try:
+        for ws in json.loads(_hyprctl("workspaces", "-j") or "[]"):
+            if ws["id"] > 0:
+                st.ws_windows[ws["id"]] = ws.get("windows", 0)
+    except (json.JSONDecodeError, KeyError):
+        pass
+
+    try:
+        for c in json.loads(_hyprctl("clients", "-j") or "[]"):
+            ws_id = c.get("workspace", {}).get("id", 0)
+            if ws_id <= 0:
+                continue
+            cli = Client(
+                address=c.get("address", ""),
+                pid=c.get("pid", 0),
+                workspace_id=ws_id,
+                klass=(c.get("class") or "").lower(),
+                title=c.get("title") or "",
+            )
+            st.clients.append(cli)
+            st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
+    except (json.JSONDecodeError, KeyError):
+        pass
+
+    return st
+
+
+def focus_workspace(slot: int, monitor_name: str | None = None) -> None:
+    """Focus workspace slot (1-10) on a monitor, like SUPER+<slot>."""
+    arg = f'{slot}, "{monitor_name}"' if monitor_name else str(slot)
+    _repl(f"o.workspaces.focus({arg})()")
+
+
+def move_window_to(ws_id: int, follow: bool = True) -> None:
+    """Move the active window to workspace id and optionally follow it."""
+    _repl(
+        'hl.dispatch(hl.dsp.window.move('
+        f'{{ workspace = "{ws_id}", follow = {str(follow).lower()} }}))'
+    )
+
+
+def cycle_workspace(delta: int) -> None:
+    """m+1 / m-1 on the focused monitor."""
+    sign = "+" if delta > 0 else "-"
+    _repl(f'hl.dispatch(hl.dsp.focus({{ workspace = "m{sign}{abs(delta)}" }}))')
