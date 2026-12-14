@@ -257,13 +257,14 @@ class App:
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
+                # lcd hysteresis: off at 0%, back on only at 100%
                 if b <= 0.0 and not self._screens_off:
                     self._screens_off = True
                     if self.use_screens:
                         blank = bytes(2048)
                         self.dev.send_display(0, blank)
                         self.dev.send_display(1, blank)
-                elif b > 0.0 and self._screens_off:
+                elif b >= 1.0 and self._screens_off:
                     self._screens_off = False
                     self._screen_hash = [None, None]   # repaint next tick
                 try:
