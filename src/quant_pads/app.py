@@ -142,6 +142,10 @@ class App:
         self._pupil_until = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
+        self._jog_down = False        # jog wheel currently pressed
+        self._jog_dirty = False       # wheel turned around/while pressed
+        self._last_jog_at = 0.0       # last jog delta timestamp
+        self._jog_mute_until = 0.0    # ignore deltas until (post-release)
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -187,14 +191,26 @@ class App:
             print(f"pad action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
-        if not down:
+        if name == "main":
+            # jog click: close on release, but only if the wheel stayed
+            # still — pressing it usually twists a notch, and a turn that
+            # already refocused would make us close the wrong window.
+            if down:
+                self._jog_down = True
+                self._jog_dirty = time.time() - self._last_jog_at < 0.35
+            else:
+                dirty = self._jog_dirty
+                self._jog_down = False
+                self._jog_mute_until = time.time() + 0.15
+                if not dirty:
+                    try:
+                        print("jog click: close window",
+                              file=sys.stderr, flush=True)
+                        hypr.close_active()
+                    except Exception as e:
+                        print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
-        if name == "main":          # jog wheel click
-            try:
-                print("jog click: close window", file=sys.stderr, flush=True)
-                hypr.close_active()
-            except Exception as e:
-                print(f"close failed: {e}", file=sys.stderr, flush=True)
+        if not down:
             return
         if not name.startswith("group_"):
             print(f"button {name}", file=sys.stderr, flush=True)
@@ -211,6 +227,13 @@ class App:
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:
+            now = time.time()
+            if self._jog_down:
+                self._jog_dirty = True      # twist during press -> not a click
+                return
+            if now < self._jog_mute_until:
+                return                      # release jitter
+            self._last_jog_at = now
             try:
                 self._jog_cycle(1 if delta > 0 else -1)
             except Exception as e:
