@@ -83,16 +83,20 @@ def load_config() -> dict:
     return cfg
 
 
-def brighten(rgb, f=1.6, add=15):
-    return tuple(min(127, v * f + add) for v in rgb)
+def dim(rgb, f):
+    return tuple(int(v * f) for v in rgb)
+
+
+def boost(rgb):
+    return tuple(min(127, int(v * 1.7) + 12) for v in rgb)
 
 
 def fmt_rate(bps: float) -> str:
-    for unit in ("B", "K", "M", "G"):
-        if bps < 1024 or unit == "G":
+    for unit in ("B", "KB", "MB", "GB"):
+        if bps < 1024 or unit == "GB":
             return f"{bps:.0f}{unit}" if bps >= 10 else f"{bps:.1f}{unit}"
         bps /= 1024
-    return f"{bps:.0f}G"
+    return f"{bps:.0f}GB"
 
 
 class App:
@@ -218,8 +222,7 @@ class App:
             ws_id = mon.block * 10 + idx + 1
             cls = self.ws_class(ws_id)
             rgb = COLORS[cls]
-            if mon.active_ws == ws_id:
-                rgb = brighten(rgb)
+            rgb = boost(rgb) if mon.active_ws == ws_id else dim(rgb, 0.55)
             self.dev.set_pad_rgb(idx, *rgb)
 
     def update_groups(self) -> None:
@@ -231,8 +234,7 @@ class App:
                 if PRIORITY.index(cls) < PRIORITY.index(best):
                     best = cls
             rgb = COLORS[best]
-            if mon.focused:
-                rgb = brighten(rgb, 1.8, 20)
+            rgb = boost(rgb) if mon.focused else dim(rgb, 0.4)
             self.dev.set_group_rgb(gi, *rgb)
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
@@ -244,7 +246,7 @@ class App:
         rows: list[tuple[str, float, str]] = [
             ("CPU", s.cpu / 100, f"{s.cpu:.0f}%"),
             ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
-             f"{s.ram_used:.0f}/{s.ram_total:.0f}G"),
+             f"{s.ram_used:.0f}/{s.ram_total:.0f}GB"),
         ]
         for g in s.gpus[:2]:
             rows.append((g.name, g.util / 100, f"{g.util:.0f}%"))
@@ -252,7 +254,7 @@ class App:
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
             rows.append(("VRM", vram_used / vram_total,
-                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f}G"))
+                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f}GB"))
         if not s.gpus:
             rows.append(("GPU", 0.0, "--"))
         rows += [
