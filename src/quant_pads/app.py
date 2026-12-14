@@ -95,10 +95,6 @@ def fmt_rate(bps: float) -> str:
     return f"{bps:.0f}G"
 
 
-def fmt_mib(mib: float) -> str:
-    return f"{mib / 1024:.0f}G" if mib >= 1024 else f"{mib:.0f}M"
-
-
 class App:
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
                  use_screens: bool = True):
@@ -248,7 +244,7 @@ class App:
         rows: list[tuple[str, float, str]] = [
             ("CPU", s.cpu / 100, f"{s.cpu:.0f}%"),
             ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
-             f"{s.ram_used:.0f}G"),
+             f"{s.ram_used:.0f}/{s.ram_total:.0f}G"),
         ]
         for g in s.gpus[:2]:
             rows.append((g.name, g.util / 100, f"{g.util:.0f}%"))
@@ -256,7 +252,7 @@ class App:
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
             rows.append(("VRM", vram_used / vram_total,
-                         fmt_mib(vram_used)))
+                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f}G"))
         if not s.gpus:
             rows.append(("GPU", 0.0, "--"))
         rows += [
