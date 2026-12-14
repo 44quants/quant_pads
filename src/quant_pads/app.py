@@ -152,12 +152,14 @@ class App:
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
+        self._screens_off = False     # brightness knob at zero
 
         try:
             dev.brightness = max(
-                0.05, min(1.0, float(open(STATE_PATH).read().strip())))
+                0.0, min(1.0, float(open(STATE_PATH).read().strip())))
         except (OSError, ValueError):
             pass
+        self._screens_off = dev.brightness <= 0.0
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -250,11 +252,20 @@ class App:
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 8:
-            # rightmost knob: global LED brightness, persisted
-            b = max(0.05, min(1.0, self.dev.brightness + delta * 0.05))
+            # rightmost knob: global LED brightness; at zero the LCDs blank too
+            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.05))
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
+                if b <= 0.0 and not self._screens_off:
+                    self._screens_off = True
+                    if self.use_screens:
+                        blank = bytes(2048)
+                        self.dev.send_display(0, blank)
+                        self.dev.send_display(1, blank)
+                elif b > 0.0 and self._screens_off:
+                    self._screens_off = False
+                    self._screen_hash = [None, None]   # repaint next tick
                 try:
                     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
                     with open(STATE_PATH, "w") as fh:
@@ -610,7 +621,7 @@ class App:
     # -- screens ----------------------------------------------------------------
 
     def update_screens(self, force: bool = False) -> None:
-        if not self.use_screens:
+        if not self.use_screens or self._screens_off:
             return
         t = time.time()
         left = lcd.Canvas()
