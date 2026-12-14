@@ -41,6 +41,22 @@ def _read_stats() -> dict[int, tuple[int, int, str]]:
     return stats
 
 
+def _read_io(pid: int) -> int:
+    """rchar + wchar from /proc/<pid>/io — a TUI spinner keeps these
+    counting even at ~zero CPU, so it betrays 'the UI is animating'."""
+    try:
+        with open(f"/proc/{pid}/io") as fh:
+            r = w = 0
+            for line in fh:
+                if line.startswith("rchar"):
+                    r = int(line.split()[1])
+                elif line.startswith("wchar"):
+                    w = int(line.split()[1])
+            return r + w
+    except (OSError, ValueError):
+        return -1
+
+
 def _roots_of(stats: dict[int, tuple[int, int, str]],
               roots: set[int]) -> dict[int, int]:
     """pid -> the root (surface) pid it belongs to, via ppid chain."""
@@ -74,9 +90,13 @@ class CpuMeter:
         self._prev_time = 0.0
         self.tree_comms: dict[int, set[str]] = {}
         self.tree_pids: dict[int, set[int]] = {}
+        self.io_rate: dict[int, float] = {}
+        self._prev_io: dict[int, int] = {}
 
-    def tick(self, roots: set[int]) -> dict[int, float]:
-        """roots: window pids. Returns root -> CPU% (can exceed 100)."""
+    def tick(self, roots: set[int],
+             io_comms: frozenset | set = frozenset()) -> dict[int, float]:
+        """roots: window pids. Returns root -> CPU% (can exceed 100).
+        io_comms: also track rchar+wchar rate per root for these comms."""
         now = os.times().elapsed
         stats = _read_stats()
         belongs = _roots_of(stats, roots)
@@ -84,21 +104,34 @@ class CpuMeter:
         cur: dict[int, int] = {}
         comms: dict[int, set[str]] = {}
         pids: dict[int, set[int]] = {}
+        io_cur: dict[int, int] = {}
         for pid, (ppid, jiffies, comm) in stats.items():
             root = belongs.get(pid, 0)
-            if root:
-                cur[root] = cur.get(root, 0) + jiffies
-                comms.setdefault(root, set()).add(comm)
-                pids.setdefault(root, set()).add(pid)
+            if not root:
+                continue
+            cur[root] = cur.get(root, 0) + jiffies
+            comms.setdefault(root, set()).add(comm)
+            pids.setdefault(root, set()).add(pid)
+            if comm in io_comms:
+                n = _read_io(pid)
+                if n >= 0:
+                    io_cur[root] = io_cur.get(root, 0) + n
         self.tree_comms = comms
         self.tree_pids = pids
 
         dt = now - self._prev_time
         out: dict[int, float] = {}
+        io_rate: dict[int, float] = {}
         if dt > 0 and self._prev_time:
             for root, j in cur.items():
                 delta = j - self._prev.get(root, 0)
                 out[root] = max(0.0, delta / (CLK_TCK * dt) * 100.0)
+            for root, n in io_cur.items():
+                prev = self._prev_io.get(root)
+                if prev is not None:
+                    io_rate[root] = max(0.0, (n - prev) / dt)
+        self.io_rate = io_rate
+        self._prev_io = io_cur
 
         self._prev = cur
         self._prev_time = now

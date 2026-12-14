@@ -29,6 +29,7 @@ import glob
 import math
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -41,9 +42,10 @@ DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
     "tick": 0.1,                # main loop tick (led/anim refresh)
     "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as typing
+    "agent_io_bps": 200.0,      # rchar+wchar B/s of agent procs = thinking
+    "agent_io_typing": 4000.0,  # io rate above which it counts as typing
     "agent_think_secs": 6.0,    # log activity this recent = thinking
     "agent_log_dirs": {         # comm -> glob; {pid} expands to tree pids
-        "devin": "~/.local/share/devin/cli/logs/devin_*_{pid}.log",
         "opencode": "~/.local/share/opencode/log/opencode.log",
         "claude": "~/.claude/projects/*/*.jsonl",
         "aider": "~/.aider.chat.history.md",
@@ -67,6 +69,7 @@ DEFAULTS = {
 }
 
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
+DEVIN_DIR = os.path.expanduser("~/.local/share/devin/cli")
 
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "term", "other", "empty"]
@@ -123,6 +126,7 @@ class App:
         self.font_s = lcd.load_font(max_height=9)
         self.state = hypr.State()
         self.ws_cpu: dict[int, float] = {}
+        self.ws_io: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
         self._screen_hash = [None, None]
@@ -197,13 +201,16 @@ class App:
     def poll(self) -> None:
         self.state = hypr.poll()
         all_pids = {p for pids in self.state.ws_pids.values() for p in pids}
-        cpu = self.meter.tick(all_pids)
+        cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"])
         now = time.time()
         self.ws_cpu = {}
+        self.ws_io = {}
         self.ws_agents = {}
         self.ws_state = {}
         for ws_id, pids in self.state.ws_pids.items():
             self.ws_cpu[ws_id] = sum(cpu.get(p, 0.0) for p in pids)
+            self.ws_io[ws_id] = sum(self.meter.io_rate.get(p, 0.0)
+                                    for p in pids)
             agents = set()
             for p in pids:
                 agents |= (
@@ -227,9 +234,14 @@ class App:
                 tree_pids = set()
                 for p in pids:
                     tree_pids |= self.meter.tree_pids.get(p, set())
-                if self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]:
+                io = self.ws_io[ws_id]
+                if (self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
+                        or io > self.cfg["agent_io_typing"]
+                        or ("devin" in agents
+                            and self._devin_running_tool(tree_pids))):
                     self.ws_state[ws_id] = "typing"
-                elif any(self._agent_fresh(a, tree_pids, now) for a in agents):
+                elif io > self.cfg["agent_io_bps"] or any(
+                        self._agent_fresh(a, tree_pids, now) for a in agents):
                     self.ws_state[ws_id] = "thinking"
         self.sys_sample = self.sys.sample()
 
@@ -248,6 +260,40 @@ class App:
                         return True
                 except OSError:
                     continue
+        return False
+
+    def _devin_running_tool(self, pids: set[int]) -> bool:
+        """Any devin session in this tree has a tool call in flight
+        (tool_call_state row with no completion update)."""
+        sessions = []
+        for f in glob.glob(DEVIN_DIR + "/session_locks/*.lock"):
+            try:
+                with open(f) as fh:
+                    if int(fh.read().strip()) in pids:
+                        sessions.append(os.path.basename(f)[:-5])
+            except (OSError, ValueError):
+                continue
+        if not sessions:
+            return False
+        try:
+            db = sqlite3.connect(
+                f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True)
+            try:
+                for s in sessions:
+                    if db.execute(
+                            "SELECT 1 FROM tool_call_state t"
+                            " JOIN live_row_times l ON l.session_id=t.session_id"
+                            "  AND l.row_key='tool:' || t.tool_call_id"
+                            " WHERE t.session_id=?"
+                            " AND t.tool_call_update_json IS NULL"
+                            " AND julianday(l.started_at)"
+                            "     > julianday('now','-900 seconds')"
+                            " LIMIT 1", (s,)).fetchone():
+                        return True
+            finally:
+                db.close()
+        except sqlite3.Error:
+            pass
         return False
 
     # -- pads & groups ---------------------------------------------------------
@@ -350,20 +396,22 @@ class App:
                 c.set(xx, yy, False)
                 c.set(xx, yy + 1, False)
 
-        # eyes: typing = scan, thinking = pupils rolled up, idle = blink
-        blink = mode == "idle" and (t % 3.0) < 0.18
-        eye_dx = int(math.sin(t * 3) * 2) if typing else 0
+        # eyes: black holes + white pupils. thinking = pupils up at the
+        # brainwave; typing = straight ahead; idle = wanders left/right.
+        # all modes blink occasionally.
+        blink = (t % (3.0 if mode != "typing" else 2.2)) < 0.16
         for ex in (x0 + 20, x0 + 44):
             if blink:
                 fill(ex, y0 + 26, 12, 2, False)
+                continue
+            fill(ex, y0 + 21, 12, 12, False)
+            if thinking:
+                fill(ex + 3, y0 + 21, 6, 3)          # pupils up
             elif typing:
-                fill(ex + eye_dx, y0 + 21, 10, 12, False)
-                fill(ex + eye_dx + 2, y0 + 24, 3, 3)  # glint pupil
-            elif thinking:
-                fill(ex, y0 + 21, 12, 12, False)
-                fill(ex + 3, y0 + 21, 6, 3)  # pupils up at the brainwave
+                fill(ex + 3, y0 + 24, 6, 5)          # straight ahead
             else:
-                fill(ex, y0 + 21, 12, 12, False)
+                px = (0, 3, 6, 3)[int(t / 3) % 4]    # L, C, R, C wander
+                fill(ex + 1 + px, y0 + 24, 5, 5)
 
         # mouth: typing = equalizer bars, else flat line
         if typing:
