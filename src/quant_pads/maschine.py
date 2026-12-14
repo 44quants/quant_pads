@@ -9,10 +9,13 @@ HID report descriptor):
   out 0x81 : 8 groups x 2xRGB + 8 misc leds  (56 bytes)
   out 0x82 : 31 single-color button leds
   out 0xE0 / 0xE1 : display 0/1, 8 chunks of [hdr(9) + 256 bytes] = 2048 bytes
+  feat 0xF8 / 0xF9 : display config, 11 bytes; [8]=contrast [9]=brightness
+                     (HIDIOCGFEATURE/HIDIOCSFEATURE, not plain write)
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 import select
 import threading
@@ -102,6 +105,7 @@ class MaschineMK2:
         self._pad_pressed = [False] * 16
         self._enc_values = [0] * 9
         self._enc_init = False
+        self._disp_cfg = self._display_cfg()
 
         # callbacks (set by the app)
         self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
@@ -290,6 +294,28 @@ class MaschineMK2:
             for chunk in range(8):
                 hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
                 self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
+
+    def _display_cfg(self) -> tuple[int, int]:
+        """The unit's own contrast/brightness (feature report 0xF8)."""
+        try:
+            buf = bytearray(16)
+            buf[0] = 0xF8
+            fcntl.ioctl(self.fd, 0xC0004807 | (16 << 16), buf, True)
+            return buf[8], buf[9]
+        except OSError:
+            return 0x19, 0x23          # observed MK2 default
+
+    def set_display_backlight(self, on: bool) -> None:
+        """True = the unit's own contrast/brightness; False = backlight off."""
+        c, b = self._disp_cfg if on else (0, 0)
+        for rid in (0xF8, 0xF9):
+            try:
+                fcntl.ioctl(
+                    self.fd, 0xC0004806 | (11 << 16),
+                    bytes([rid, 0, 1, 0x40, 0, 1, 1, 0, c, b, 0]),
+                )
+            except OSError:
+                return
 
 
 def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:

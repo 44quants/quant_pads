@@ -160,6 +160,7 @@ class App:
         except (OSError, ValueError):
             pass
         self._screens_off = dev.brightness <= 0.0
+        dev.set_display_backlight(not self._screens_off)
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -260,12 +261,10 @@ class App:
                 # lcd hysteresis: off at 0%, back on only at 100%
                 if b <= 0.0 and not self._screens_off:
                     self._screens_off = True
-                    if self.use_screens:
-                        blank = bytes(2048)
-                        self.dev.send_display(0, blank)
-                        self.dev.send_display(1, blank)
+                    self.dev.set_display_backlight(False)
                 elif b >= 1.0 and self._screens_off:
                     self._screens_off = False
+                    self.dev.set_display_backlight(True)
                     self._screen_hash = [None, None]   # repaint next tick
                 try:
                     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
@@ -669,11 +668,10 @@ class App:
             if "true" in sig:
                 self.sleeping = True
                 self.dev.blackout()
-                if self.use_screens:
-                    blank = bytes(2048)
-                    self.dev.send_display(0, blank)
-                    self.dev.send_display(1, blank)
+                self.dev.set_display_backlight(False)
             elif "false" in sig:
+                if not self._screens_off:
+                    self.dev.set_display_backlight(True)
                 self.dev.mark_leds_dirty()
                 self._screen_hash = [None, None]
                 self.sleeping = False
@@ -727,10 +725,7 @@ class App:
     def shutdown(self) -> None:
         self.stop.set()
         self.dev.blackout()
-        if self.use_screens:
-            blank = bytes(2048)
-            self.dev.send_display(0, blank)
-            self.dev.send_display(1, blank)
+        self.dev.set_display_backlight(False)
         self.dev.close()
 
 
