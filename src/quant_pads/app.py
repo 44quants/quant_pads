@@ -382,9 +382,9 @@ class App:
             c.text(2, y, label, self.font_s)
             c.frame_rect(36, y, 140, bar_h)
             c.hbar(37, y + 1, 138, bar_h - 2, frac)
-            c.text(180, y, unit, self.font_s)
-            w = len(val) * (self.font_s.width + 1)
-            c.text(lcd.WIDTH - w - 8, y, val, self.font_s)
+            c.text(180, y, val, self.font_s)
+            w = len(unit) * (self.font_s.width + 1)
+            c.text(lcd.WIDTH - w - 8, y, unit, self.font_s)
 
     # -- right screen: robot / workspace info -----------------------------------
 
