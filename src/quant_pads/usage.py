@@ -73,6 +73,7 @@ class CpuMeter:
         self._prev: dict[int, int] = {}   # root -> jiffies
         self._prev_time = 0.0
         self.tree_comms: dict[int, set[str]] = {}
+        self.tree_pids: dict[int, set[int]] = {}
 
     def tick(self, roots: set[int]) -> dict[int, float]:
         """roots: window pids. Returns root -> CPU% (can exceed 100)."""
@@ -82,12 +83,15 @@ class CpuMeter:
 
         cur: dict[int, int] = {}
         comms: dict[int, set[str]] = {}
+        pids: dict[int, set[int]] = {}
         for pid, (ppid, jiffies, comm) in stats.items():
             root = belongs.get(pid, 0)
             if root:
                 cur[root] = cur.get(root, 0) + jiffies
                 comms.setdefault(root, set()).add(comm)
+                pids.setdefault(root, set()).add(pid)
         self.tree_comms = comms
+        self.tree_pids = pids
 
         dt = now - self._prev_time
         out: dict[int, float] = {}

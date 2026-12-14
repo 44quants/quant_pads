@@ -25,6 +25,7 @@ an agent.
 from __future__ import annotations
 
 import argparse
+import glob
 import math
 import os
 import signal
@@ -39,7 +40,15 @@ from . import hypr, lcd, maschine, stats, usage
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
     "tick": 0.1,                # main loop tick (led/anim refresh)
-    "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as working
+    "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as typing
+    "agent_think_secs": 6.0,    # log activity this recent = thinking
+    "agent_log_dirs": {         # comm -> glob; {pid} expands to tree pids
+        "devin": "~/.local/share/devin/cli/logs/devin_*_{pid}.log",
+        "opencode": "~/.local/share/opencode/log/opencode.log",
+        "claude": "~/.claude/projects/*/*.jsonl",
+        "aider": "~/.aider.chat.history.md",
+        "codex": "~/.codex/log/codex-tui.log",
+    },
     "agent_comms": [
         "devin", "opencode", "claude", "aider", "codex", "gemini",
         "ollama", "cursor-agent", "amp", "goose",
@@ -115,6 +124,7 @@ class App:
         self.state = hypr.State()
         self.ws_cpu: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
+        self.ws_state: dict[int, str] = {}
         self._screen_hash = [None, None]
         self.sleeping = False
 
@@ -132,10 +142,11 @@ class App:
 
     def ws_class(self, ws_id: int) -> str:
         """Highest-priority class of a workspace."""
-        cpu = self.ws_cpu.get(ws_id, 0.0)
         agents = self.ws_agents.get(ws_id, set())
         if agents:
-            return "agent_busy" if cpu > self.cfg["agent_busy_cpu"] else "agent_idle"
+            if self.ws_state.get(ws_id) in ("typing", "thinking"):
+                return "agent_busy"
+            return "agent_idle"
         klasses = self.state.ws_klasses.get(ws_id, set())
         if klasses & self.cfg["browser_classes"]:
             return "browser"
@@ -187,8 +198,10 @@ class App:
         self.state = hypr.poll()
         all_pids = {p for pids in self.state.ws_pids.values() for p in pids}
         cpu = self.meter.tick(all_pids)
+        now = time.time()
         self.ws_cpu = {}
         self.ws_agents = {}
+        self.ws_state = {}
         for ws_id, pids in self.state.ws_pids.items():
             self.ws_cpu[ws_id] = sum(cpu.get(p, 0.0) for p in pids)
             agents = set()
@@ -211,7 +224,31 @@ class App:
                         agents.add(hit)
             if agents:
                 self.ws_agents[ws_id] = agents
+                tree_pids = set()
+                for p in pids:
+                    tree_pids |= self.meter.tree_pids.get(p, set())
+                if self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]:
+                    self.ws_state[ws_id] = "typing"
+                elif any(self._agent_fresh(a, tree_pids, now) for a in agents):
+                    self.ws_state[ws_id] = "thinking"
         self.sys_sample = self.sys.sample()
+
+    def _agent_fresh(self, comm: str, pids: set[int], now: float) -> bool:
+        """Was this agent's log/state file touched within think_secs?"""
+        pat = self.cfg["agent_log_dirs"].get(comm)
+        if not pat:
+            return False
+        pat = os.path.expanduser(pat)
+        pats = ([pat.replace("{pid}", str(p)) for p in pids]
+                if "{pid}" in pat else [pat])
+        for p in pats:
+            for f in glob.glob(p):
+                try:
+                    if now - os.path.getmtime(f) < self.cfg["agent_think_secs"]:
+                        return True
+                except OSError:
+                    continue
+        return False
 
     # -- pads & groups ---------------------------------------------------------
 
@@ -277,21 +314,22 @@ class App:
 
     # -- right screen: robot / workspace info -----------------------------------
 
-    def draw_robot(self, c: lcd.Canvas, working: bool, t: float) -> None:
-        """1bpp robot head on the left ~90px. Animated when working; blinks
-        when idle."""
+    def draw_robot(self, c: lcd.Canvas, mode: str, t: float) -> None:
+        """1bpp robot head on the left ~90px. mode: idle|thinking|typing."""
         x0, y0 = 6, 4
         cx = x0 + 37
-        h = self.font_s.height
+        typing = mode == "typing"
+        thinking = mode == "thinking"
 
         def fill(x, y, w, hh, on=True):
             for yy in range(y, y + hh):
                 for xx in range(x, x + w):
                     c.set(xx, yy, on)
 
-        # antenna: stalk + ball (ball blinks when working)
+        # antenna: stalk + ball (fast blink typing, slow pulse thinking)
         fill(cx - 1, y0 + 2, 2, 8)
-        ball_on = not working or int(t * 4) % 2 == 0
+        rate = 4 if typing else 2
+        ball_on = mode == "idle" or int(t * rate) % 2 == 0
         fill(cx - 2, y0, 4, 4, ball_on)
 
         # ears
@@ -305,20 +343,30 @@ class App:
         fill(x0 + 30, y0 + 52, 14, 4)
         fill(x0 + 18, y0 + 56, 38, 4)
 
-        # eyes: black on white face
-        blink = (not working) and (t % 3.0) < 0.18
-        eye_dx = int(math.sin(t * 3) * 2) if working else 0
+        # thinking: scrolling brainwave across the forehead
+        if thinking:
+            for xx in range(x0 + 16, x0 + 58):
+                yy = y0 + 15 + int(2.5 * math.sin(xx * 0.55 + t * 7))
+                c.set(xx, yy, False)
+                c.set(xx, yy + 1, False)
+
+        # eyes: typing = scan, thinking = pupils rolled up, idle = blink
+        blink = mode == "idle" and (t % 3.0) < 0.18
+        eye_dx = int(math.sin(t * 3) * 2) if typing else 0
         for ex in (x0 + 20, x0 + 44):
             if blink:
-                fill(ex + eye_dx, y0 + 26, 12, 2, False)
-            elif working:
+                fill(ex, y0 + 26, 12, 2, False)
+            elif typing:
                 fill(ex + eye_dx, y0 + 21, 10, 12, False)
                 fill(ex + eye_dx + 2, y0 + 24, 3, 3)  # glint pupil
+            elif thinking:
+                fill(ex, y0 + 21, 12, 12, False)
+                fill(ex + 3, y0 + 21, 6, 3)  # pupils up at the brainwave
             else:
                 fill(ex, y0 + 21, 12, 12, False)
 
-        # mouth: idle = flat line, working = equalizer bars
-        if working:
+        # mouth: typing = equalizer bars, else flat line
+        if typing:
             for i in range(5):
                 bh = 3 + int(6 * abs(math.sin(t * 5 + i * 1.3)))
                 fill(x0 + 20 + i * 8, y0 + 44 - bh, 5, bh, False)
@@ -333,12 +381,13 @@ class App:
         agents = sorted(self.ws_agents.get(ws, set()))
         slot = ws - mon.block * 10
         if agents:
-            busy = self.ws_cpu.get(ws, 0.0) > self.cfg["agent_busy_cpu"]
-            self.draw_robot(c, busy, t)
+            mode = self.ws_state.get(ws, "idle")
+            self.draw_robot(c, mode, t)
             x = 98
             c.text(x, 4, " ".join(agents).upper()[:20], self.font_s)
-            c.text(x, 24, "WORKING" if busy else "IDLE", self.font)
-            if busy:
+            c.text(x, 24, {"typing": "TYPING", "thinking": "THINKING"}
+                  .get(mode, "IDLE"), self.font)
+            if mode != "idle":
                 dots = int(t * 3) % 4
                 c.text(x, 44, "." * dots, self.font)
         else:
