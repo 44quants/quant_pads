@@ -436,7 +436,7 @@ class App:
             ws_id = mon.block * 10 + idx + 1
             cls = self.ws_class(ws_id)
             rgb = COLORS[cls]
-            rgb = boost(rgb) if mon.active_ws == ws_id else dim(rgb, 0.55)
+            rgb = boost(rgb) if mon.active_ws == ws_id else dim(rgb, 0.35)
             self.dev.set_pad_rgb(idx, *rgb)
 
     def update_groups(self) -> None:
@@ -448,7 +448,7 @@ class App:
                 if PRIORITY.index(cls) < PRIORITY.index(best):
                     best = cls
             rgb = COLORS[best]
-            rgb = boost(rgb) if mon.focused else dim(rgb, 0.4)
+            rgb = boost(rgb) if mon.focused else dim(rgb, 0.25)
             self.dev.set_group_rgb(gi, *rgb)
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
