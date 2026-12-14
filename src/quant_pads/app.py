@@ -414,6 +414,10 @@ class App:
     def shutdown(self) -> None:
         self.stop.set()
         self.dev.blackout()
+        if self.use_screens:
+            blank = bytes(2048)
+            self.dev.send_display(0, blank)
+            self.dev.send_display(1, blank)
         self.dev.close()
 
 
