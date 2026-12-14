@@ -34,6 +34,9 @@ class Monitor:
     block: int            # Omarchy workspace block (0-based)
     active_ws: int        # workspace id currently shown
     focused: bool
+    x: int = 0
+    y: int = 0
+    group: str = "?"        # group letter A..H in spatial order (set by poll)
 
 
 @dataclass
@@ -50,6 +53,7 @@ class State:
     monitors: list[Monitor] = field(default_factory=list)
     ws_windows: dict[int, int] = field(default_factory=dict)   # ws id -> windows
     ws_pids: dict[int, set[int]] = field(default_factory=dict)  # ws id -> pids
+    ws_klasses: dict[int, set[str]] = field(default_factory=dict)
     clients: list[Client] = field(default_factory=list)
 
 
@@ -79,9 +83,8 @@ def poll() -> State:
     blocks = _blocks()
 
     monitors = json.loads(_hyprctl("monitors", "-j") or "[]")
-    # sort the same way Omarchy assigns blocks: internal panels first, then id
-    monitors.sort(key=lambda m: (not m["name"].startswith(("eDP", "LVDS", "DSI")),
-                                 m["id"]))
+    # group letters follow the physical layout, top-left to bottom-right
+    monitors.sort(key=lambda m: (m["y"], m["x"]))
     for pos, m in enumerate(monitors):
         st.monitors.append(
             Monitor(
@@ -89,6 +92,9 @@ def poll() -> State:
                 block=blocks.get(m["name"], pos),
                 active_ws=m["activeWorkspace"]["id"],
                 focused=m.get("focused", False),
+                x=m["x"],
+                y=m["y"],
+                group=chr(ord("A") + pos),
             )
         )
 
@@ -113,6 +119,7 @@ def poll() -> State:
             )
             st.clients.append(cli)
             st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
+            st.ws_klasses.setdefault(ws_id, set()).add(cli.klass)
     except (json.JSONDecodeError, KeyError):
         pass
 
@@ -125,12 +132,8 @@ def focus_workspace(slot: int, monitor_name: str | None = None) -> None:
     _repl(f"o.workspaces.focus({arg})()")
 
 
-def move_window_to(ws_id: int, follow: bool = True) -> None:
-    """Move the active window to workspace id and optionally follow it."""
-    _repl(
-        'hl.dispatch(hl.dsp.window.move('
-        f'{{ workspace = "{ws_id}", follow = {str(follow).lower()} }}))'
-    )
+def focus_monitor(monitor_name: str) -> None:
+    _repl(f'hl.dispatch(hl.dsp.focus({{ monitor = "{monitor_name}" }}))')
 
 
 def cycle_workspace(delta: int) -> None:

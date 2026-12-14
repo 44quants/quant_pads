@@ -1,20 +1,31 @@
 """quant_pads — Maschine MK2 as a Hyprland/Omarchy workspace controller.
 
-Pad grid (visual order, top row first):
+Group buttons A-H select a monitor (spatial order, top-left to bottom-right).
+The 16 pads then show that monitor's workspaces, slots 1-10:
 
-    row 0 -> monitor block 0   row 1 -> block 1   row 2 -> block 2   row 3 -> block 3
+    [ 1][ 2][ 3][ 4]
+    [ 5][ 6][ 7][ 8]
+    [ 9][10][ .][ .]
+    [ .][ .][ .][ .]
 
-Column = workspace slot 1-4 inside the monitor's block; SHIFT+pad = slot 5-8.
-Pad press focuses the workspace (o.workspaces.focus, same as SUPER+<n>).
-SHIFT+pad moves the active window to that workspace.
+Pad colors (solid, highest priority wins):
+    red    — a working AI agent lives there (devin/opencode/... busy)
+    blue   — an idle agent lives there
+    yellow — a browser window
+    green  — a terminal
+    purple — any other window
+    gray   — empty
 
-Colors: green -> yellow -> red by CPU% of the window trees on that workspace.
-Blue = an agent (devin/opencode/...) lives there; blinking while it burns CPU.
+A group button's LED takes its monitor's highest-priority workspace color.
+Jog wheel cycles workspaces on the focused monitor. Left LCD shows system
+stats; right LCD shows an animated robot when the active workspace hosts
+an agent.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import sys
@@ -22,22 +33,41 @@ import threading
 import time
 import tomllib
 
-from . import hypr, lcd, maschine, usage
+from . import hypr, lcd, maschine, stats, usage
 
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
-    "screen_interval": 1.0,     # display redraw throttle
-    "blink_hz": 1.6,            # agent-busy blink
-    "cpu_full_scale": 80.0,     # cpu% that maps to full red
-    "agent_busy_cpu": 10.0,     # cpu% above which an agent pad blinks
+    "tick": 0.1,                # main loop tick (led/anim refresh)
+    "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as working
     "agent_comms": [
         "devin", "opencode", "claude", "aider", "codex", "gemini",
         "ollama", "cursor-agent", "amp", "goose",
     ],
     "agent_classes": ["devin", "opencode"],
+    "browser_classes": [
+        "chrome", "google-chrome", "chromium", "firefox", "brave",
+        "vivaldi", "opera", "microsoft-edge", "zen", "qutebrowser",
+        "helium", "epiphany",
+    ],
+    "terminal_classes": [
+        "foot", "alacritty", "kitty", "ghostty", "wezterm", "xterm",
+        "st", "urxvt", "rio", "contour", "konsole", "gnome-terminal",
+        "kgx", "tilix", "terminator", "cosmic-term", "yakuake",
+    ],
 }
 
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
+
+# priority order: index = rank, first = highest
+PRIORITY = ["agent_busy", "agent_idle", "browser", "term", "other", "empty"]
+COLORS = {
+    "agent_busy": (127, 0, 0),
+    "agent_idle": (0, 30, 127),
+    "browser":    (110, 75, 0),
+    "term":       (0, 85, 0),
+    "other":      (65, 0, 90),
+    "empty":      (10, 10, 12),
+}
 
 
 def load_config() -> dict:
@@ -47,25 +77,26 @@ def load_config() -> dict:
             cfg.update(tomllib.load(fh))
     except OSError:
         pass
-    cfg["agent_comms"] = set(cfg["agent_comms"])
-    cfg["agent_classes"] = set(cfg["agent_classes"])
+    for k in ("agent_comms", "agent_classes", "browser_classes",
+              "terminal_classes"):
+        cfg[k] = set(cfg[k])
     return cfg
 
-MONITOR_LED = (0, 30, 50)    # group-button color for an existing monitor row
+
+def brighten(rgb, f=1.6, add=15):
+    return tuple(min(127, v * f + add) for v in rgb)
 
 
-def _rgb(r: float, g: float, b: float) -> tuple[float, float, float]:
-    return (r, g, b)
+def fmt_rate(bps: float) -> str:
+    for unit in ("B", "K", "M", "G"):
+        if bps < 1024 or unit == "G":
+            return f"{bps:.0f}{unit}" if bps >= 10 else f"{bps:.1f}{unit}"
+        bps /= 1024
+    return f"{bps:.0f}G"
 
 
-def util_color(t: float) -> tuple[float, float, float]:
-    """green -> yellow -> red, t in 0..1."""
-    t = max(0.0, min(1.0, t))
-    if t < 0.5:
-        f = t * 2
-        return _rgb(110 * f, 100, 0)
-    f = (t - 0.5) * 2
-    return _rgb(110, 100 * (1 - f) + 10 * f, 0)
+def fmt_mib(mib: float) -> str:
+    return f"{mib / 1024:.0f}G" if mib >= 1024 else f"{mib:.0f}M"
 
 
 class App:
@@ -76,58 +107,73 @@ class App:
         self.use_screens = use_screens
         self.stop = threading.Event()
         self.meter = usage.CpuMeter()
+        self.sys = stats.SystemStats()
+        self.sys_sample = stats.Sample()
         self.font = lcd.load_font()
+        self.font_s = lcd.load_font(max_height=9)
         self.state = hypr.State()
         self.ws_cpu: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
-        self._last_screen = 0.0
         self._screen_hash = [None, None]
-        self._busy_ws: set[int] = set()
-        self._notify_until: dict[int, float] = {}
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
         dev.on_encoder = self._on_encoder
 
-    # -- maschine events (reader thread) --------------------------------------
+    # -- helpers --------------------------------------------------------------
 
-    def _monitors(self):
-        return self.state.monitors
+    def focused_monitor(self) -> hypr.Monitor | None:
+        for m in self.state.monitors:
+            if m.focused:
+                return m
+        return self.state.monitors[0] if self.state.monitors else None
 
-    def _pad_target(self, idx: int):
-        row, col = divmod(idx, 4)
-        mons = self._monitors()
-        if row >= len(mons):
-            return None, None
-        slot = col + 1 + (4 if self.dev.shift_held() else 0)
-        return mons[row], slot
+    def ws_class(self, ws_id: int) -> str:
+        """Highest-priority class of a workspace."""
+        cpu = self.ws_cpu.get(ws_id, 0.0)
+        agents = self.ws_agents.get(ws_id, set())
+        if agents:
+            return "agent_busy" if cpu > self.cfg["agent_busy_cpu"] else "agent_idle"
+        klasses = self.state.ws_klasses.get(ws_id, set())
+        if klasses & self.cfg["browser_classes"]:
+            return "browser"
+        if klasses & self.cfg["terminal_classes"]:
+            return "term"
+        if self.state.ws_windows.get(ws_id, 0) > 0:
+            return "other"
+        return "empty"
+
+    # -- maschine events (reader thread) ---------------------------------------
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
-        if not down:
+        if not down or idx > 9:
             return
-        mon, slot = self._pad_target(idx)
-        if mon is None or slot is None:
+        mon = self.focused_monitor()
+        if mon is None:
             return
+        slot = idx + 1
         try:
-            if self.dev.shift_held():
-                ws_id = mon.block * 10 + slot
-                print(f"pad {maschine.PAD_LABELS[idx]}: move window -> ws {ws_id} "
-                      f"({mon.name})", file=sys.stderr, flush=True)
-                hypr.move_window_to(ws_id)
-            else:
-                print(f"pad {maschine.PAD_LABELS[idx]}: focus ws {slot} "
-                      f"on {mon.name}", file=sys.stderr, flush=True)
-                hypr.focus_workspace(slot, mon.name)
+            print(f"pad {maschine.PAD_LABELS[idx]}: focus ws {slot} "
+                  f"on {mon.name}", file=sys.stderr, flush=True)
+            hypr.focus_workspace(slot, mon.name)
         except Exception as e:
             print(f"pad action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
-        if name == "shift":
-            self.dev.set_button_led("shift", maschine.LED_MAX if down else 0)
-            self.dev.flush_leds()
+        if not down or not name.startswith("group_"):
+            return
+        gi = ord(name[-1]) - ord("a")
+        mons = self.state.monitors
+        if gi < len(mons):
+            try:
+                print(f"group {name[-1].upper()}: focus {mons[gi].name}",
+                      file=sys.stderr, flush=True)
+                hypr.focus_monitor(mons[gi].name)
+            except Exception as e:
+                print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_encoder(self, idx: int, delta: int) -> None:
-        if idx == 0:  # jog wheel: cycle workspaces on the focused monitor
+        if idx == 0:
             try:
                 hypr.cycle_workspace(1 if delta > 0 else -1)
             except Exception:
@@ -163,130 +209,160 @@ class App:
                         agents.add(hit)
             if agents:
                 self.ws_agents[ws_id] = agents
+        self.sys_sample = self.sys.sample()
 
-    # -- pads ------------------------------------------------------------------
+    # -- pads & groups ---------------------------------------------------------
 
     def update_pads(self) -> None:
-        phase_on = int(time.time() * self.cfg["blink_hz"] * 2) % 2 == 0
+        mon = self.focused_monitor()
         for idx in range(16):
-            row, col = divmod(idx, 4)
-            mons = self._monitors()
-            if row >= len(mons):
+            if mon is None or idx > 9:
                 self.dev.set_pad_rgb(idx, 0, 0, 0)
                 continue
-            mon = mons[row]
-            # one pad covers slots col+1 and col+5 (shift level); the color
-            # follows the louder of the two, press selects which to hit.
-            ws_a = mon.block * 10 + col + 1
-            ws_b = mon.block * 10 + col + 5
-            self._paint_pad(idx, mon, ws_a, ws_b, phase_on)
-
-    def _paint_pad(self, idx, mon, ws_a, ws_b, phase_on) -> None:
-        st = self.state
-        active_a = st and mon.active_ws == ws_a
-        active_b = st and mon.active_ws == ws_b
-        active = active_a or active_b
-        a = max(self.ws_cpu.get(ws_a, 0.0), self.ws_cpu.get(ws_b, 0.0))
-        agents = self.ws_agents.get(ws_a, set()) | self.ws_agents.get(ws_b, set())
-        windows = st.ws_windows.get(ws_a, 0) + st.ws_windows.get(ws_b, 0)
-
-        now = time.time()
-        busy = a > self.cfg["agent_busy_cpu"]
-        for ws_id in (ws_a, ws_b):
-            ws_busy = self.ws_cpu.get(ws_id, 0.0) > self.cfg["agent_busy_cpu"]
-            was = ws_id in self._busy_ws
-            if ws_busy and not was:
-                self._busy_ws.add(ws_id)
-            elif not ws_busy and was:
-                self._busy_ws.discard(ws_id)
-                if ws_id in self.ws_agents.get(ws_id, set()):
-                    # agent finished: flash a few seconds to catch the eye
-                    self._notify_until[ws_id] = now + 3.0
-        notify = any(
-            self._notify_until.get(w, 0) > now for w in (ws_a, ws_b)
-        )
-
-        if notify:
-            rgb = _rgb(0, 90, 110) if phase_on else _rgb(0, 0, 0)
-        elif agents:
-            if busy:
-                rgb = _rgb(0, 50, 127) if phase_on else _rgb(0, 0, 25)
-            else:
-                rgb = _rgb(0, 25, 70)
-        elif windows == 0:
-            rgb = _rgb(0, 14, 0)
-        else:
-            rgb = util_color(a / self.cfg["cpu_full_scale"])
-
-        if not active and not agents and windows > 0:
-            rgb = _rgb(*[v * 0.55 for v in rgb])
-        if active_a:
-            rgb = _rgb(*[min(127, v * 1.5 + 12) for v in rgb])
-        elif active_b:
-            # shifted slot is active: bright + cyan tinge to mark "upper level"
-            rgb = _rgb(*[min(127, v * 1.5 + 20) for v in rgb[:2]], 60)
-        self.dev.set_pad_rgb(idx, *rgb)
+            ws_id = mon.block * 10 + idx + 1
+            cls = self.ws_class(ws_id)
+            rgb = COLORS[cls]
+            if mon.active_ws == ws_id:
+                rgb = brighten(rgb)
+            self.dev.set_pad_rgb(idx, *rgb)
 
     def update_groups(self) -> None:
-        for g in range(8):
-            if g < len(self._monitors()):
-                self.dev.set_group_rgb(g, *MONITOR_LED)
+        for gi, mon in enumerate(self.state.monitors[:8]):
+            best = "empty"
+            for slot in range(1, 11):
+                ws_id = mon.block * 10 + slot
+                cls = self.ws_class(ws_id)
+                if PRIORITY.index(cls) < PRIORITY.index(best):
+                    best = cls
+            rgb = COLORS[best]
+            if mon.focused:
+                rgb = brighten(rgb, 1.8, 20)
             else:
-                self.dev.set_group_rgb(g, 0, 0, 0)
+                rgb = tuple(v * 0.6 for v in rgb)
+            self.dev.set_group_rgb(gi, *rgb)
+        for gi in range(len(self.state.monitors), 8):
+            self.dev.set_group_rgb(gi, 0, 0, 0)
 
-    # -- screens ---------------------------------------------------------------
+    # -- left screen: system stats ---------------------------------------------
+
+    def draw_stats(self, c: lcd.Canvas) -> None:
+        s = self.sys_sample
+        rows: list[tuple[str, float, str]] = [
+            ("CPU", s.cpu / 100, f"{s.cpu:.0f}%"),
+            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
+             f"{s.ram_used:.0f}G"),
+        ]
+        for g in s.gpus[:2]:
+            rows.append((g.name, g.util / 100, f"{g.util:.0f}%"))
+        vram_used = sum(g.vram_used for g in s.gpus)
+        vram_total = sum(g.vram_total for g in s.gpus)
+        if vram_total:
+            rows.append(("VRM", vram_used / vram_total,
+                         fmt_mib(vram_used)))
+        if not s.gpus:
+            rows.append(("GPU", 0.0, "--"))
+        rows += [
+            ("NET", s.net_rate / s.net_max, fmt_rate(s.net_rate)),
+            ("DSK", s.disk_rate / s.disk_max, fmt_rate(s.disk_rate)),
+        ]
+
+        n = len(rows)
+        rh = max(8, (lcd.HEIGHT - 2) // n)
+        bar_h = min(self.font_s.height, rh - 1)
+        for i, (label, frac, val) in enumerate(rows):
+            y = 1 + i * rh
+            c.text(2, y, label, self.font_s)
+            c.frame_rect(36, y, 140, bar_h)
+            c.hbar(37, y + 1, 138, bar_h - 2, frac)
+            w = len(val) * (self.font_s.width + 1)
+            c.text(lcd.WIDTH - w - 1, y, val, self.font_s)
+
+    # -- right screen: robot / workspace info -----------------------------------
+
+    def draw_robot(self, c: lcd.Canvas, working: bool, t: float) -> None:
+        """1bpp robot head on the left ~90px. Animated when working; blinks
+        when idle."""
+        x0, y0 = 6, 4
+        cx = x0 + 37
+        h = self.font_s.height
+
+        def fill(x, y, w, hh, on=True):
+            for yy in range(y, y + hh):
+                for xx in range(x, x + w):
+                    c.set(xx, yy, on)
+
+        # antenna: stalk + ball (ball blinks when working)
+        fill(cx - 1, y0 + 2, 2, 8)
+        ball_on = not working or int(t * 4) % 2 == 0
+        fill(cx - 2, y0, 4, 4, ball_on)
+
+        # ears
+        fill(x0 + 2, y0 + 20, 6, 16)
+        fill(x0 + 66, y0 + 20, 6, 16)
+        # head: filled rounded rect
+        fill(x0 + 8, y0 + 8, 58, 44)
+        for dx, dy in ((0, 0), (57, 0), (0, 43), (57, 43)):
+            fill(x0 + 8 + dx, y0 + 8 + dy, 2, 2, False)
+        # neck + shoulders
+        fill(x0 + 30, y0 + 52, 14, 4)
+        fill(x0 + 18, y0 + 56, 38, 4)
+
+        # eyes: black on white face
+        blink = (not working) and (t % 3.0) < 0.18
+        eye_dx = int(math.sin(t * 3) * 2) if working else 0
+        for ex in (x0 + 20, x0 + 44):
+            if blink:
+                fill(ex + eye_dx, y0 + 26, 12, 2, False)
+            elif working:
+                fill(ex + eye_dx, y0 + 21, 10, 12, False)
+                fill(ex + eye_dx + 2, y0 + 24, 3, 3)  # glint pupil
+            else:
+                fill(ex, y0 + 21, 12, 12, False)
+
+        # mouth: idle = flat line, working = equalizer bars
+        if working:
+            for i in range(5):
+                bh = 3 + int(6 * abs(math.sin(t * 5 + i * 1.3)))
+                fill(x0 + 20 + i * 8, y0 + 44 - bh, 5, bh, False)
+        else:
+            fill(x0 + 22, y0 + 42, 30, 2, False)
+
+    def draw_right(self, c: lcd.Canvas, t: float) -> None:
+        mon = self.focused_monitor()
+        if mon is None:
+            return
+        ws = mon.active_ws
+        agents = sorted(self.ws_agents.get(ws, set()))
+        slot = ws - mon.block * 10
+        if agents:
+            busy = self.ws_cpu.get(ws, 0.0) > self.cfg["agent_busy_cpu"]
+            self.draw_robot(c, busy, t)
+            x = 98
+            c.text(x, 4, " ".join(agents).upper()[:20], self.font_s)
+            c.text(x, 24, "WORKING" if busy else "IDLE", self.font)
+            if busy:
+                dots = int(t * 3) % 4
+                c.text(x, 44, "." * dots, self.font)
+        else:
+            c.text(4, 4, f"{mon.group}:{mon.name}", self.font)
+            c.text(4, 24, f"WS {slot}  {self.state.ws_windows.get(ws, 0)}w",
+                   self.font)
+            title = next(
+                (cl.title for cl in self.state.clients if cl.workspace_id == ws),
+                "",
+            )
+            c.text(4, 46, title[:30], self.font_s)
+
+    # -- screens ----------------------------------------------------------------
 
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens:
             return
-        now = time.time()
-        if not force and now - self._last_screen < self.cfg["screen_interval"]:
-            return
-        self._last_screen = now
-
-        st = self.state
+        t = time.time()
         left = lcd.Canvas()
         right = lcd.Canvas()
-
-        mons = st.monitors[:4]
-        agents = sorted({a for s in self.ws_agents.values() for a in s})
-
-        # with <=3 monitors keep a header line; with 4, every row is a monitor
-        header = len(mons) <= 3
-        if header:
-            left.text(2, 0, "QUANT PADS", self.font)
-            if agents:
-                right.text(2, 0, f"AG:{' '.join(agents)}"[:31], self.font)
-            else:
-                right.text(2, 0, "WORKSPACES", self.font)
-
-        row_h = 16
-        start = 16 if header else 0
-        for i, mon in enumerate(mons):
-            y = start + i * row_h
-            mon_cpu = sum(
-                v for ws, v in self.ws_cpu.items()
-                if mon.block * 10 < ws <= mon.block * 10 + 10
-            )
-            slot = mon.active_ws - mon.block * 10 if mon.active_ws > 0 else 0
-            left.text(2, y, f"M{i + 1} {mon.name[:8]:8} ws{slot}", self.font)
-            left.hbar(120, y + 4, 120, 8, mon_cpu / self.cfg["cpu_full_scale"])
-            left.frame_rect(120, y + 4, 120, 8)
-
-            # right: 10 slot boxes, filled = has windows, framed = active
-            right.text(2, y, f"M{i + 1}", self.font)
-            for s in range(1, 11):
-                ws = mon.block * 10 + s
-                x = 30 + (s - 1) * 20
-                if st.ws_windows.get(ws, 0):
-                    for yy in range(y + 3, y + 13):
-                        for xx in range(x, x + 16):
-                            right.set(xx, yy)
-                if mon.active_ws == ws:
-                    right.frame_rect(x - 2, y + 1, 20, 14)
-                elif st.ws_windows.get(ws, 0) == 0:
-                    right.frame_rect(x, y + 4, 16, 8)
-
+        self.draw_stats(left)
+        self.draw_right(right, t)
         for disp, canv in ((0, left), (1, right)):
             h = hash(bytes(canv.buf))
             if h != self._screen_hash[disp]:
@@ -298,14 +374,14 @@ class App:
                     break
                 self._screen_hash[disp] = h
 
-    # -- run -------------------------------------------------------------------
+    # -- run --------------------------------------------------------------------
 
     def splash(self) -> None:
+        palette = [COLORS[k] for k in PRIORITY]
         for i in range(16):
-            r, g, b = util_color(i / 15)
-            self.dev.set_pad_rgb(i, r, g, b)
+            self.dev.set_pad_rgb(i, *palette[i % len(palette)])
             self.dev.flush_leds()
-            time.sleep(0.02)
+            time.sleep(0.03)
 
     def run(self) -> None:
         reader = threading.Thread(
@@ -313,7 +389,7 @@ class App:
         )
         reader.start()
         self.splash()
-        self.update_screens(force=True)
+        last_poll = 0.0
 
         while not self.stop.is_set():
             if self.dev.dead:
@@ -324,16 +400,20 @@ class App:
                     break
                 print(f"reconnected on {self.dev.path}", flush=True)
                 self._screen_hash = [None, None]
-                self.update_screens(force=True)
-            try:
-                self.poll()
-            except Exception as e:
-                print(f"poll failed: {e}", file=sys.stderr, flush=True)
+
+            now = time.time()
+            if now - last_poll >= self.cfg["poll_interval"]:
+                last_poll = now
+                try:
+                    self.poll()
+                except Exception as e:
+                    print(f"poll failed: {e}", file=sys.stderr, flush=True)
+
             self.update_pads()
             self.update_groups()
             self.update_screens()
             self.dev.flush_leds()
-            time.sleep(self.cfg["poll_interval"])
+            time.sleep(self.cfg["tick"])
 
     def shutdown(self) -> None:
         self.stop.set()

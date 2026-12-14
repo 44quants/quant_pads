@@ -22,8 +22,10 @@ FONT_CANDIDATES = (
     "/usr/share/kbd/consolefonts/Lat15-Terminus16.psf.gz",
     "/usr/share/kbd/consolefonts/lat4-16.psfu.gz",
     "/usr/share/kbd/consolefonts/default8x16.psfu.gz",
-    "/usr/share/kbd/consolefonts/cp850-8x16.psfu.gz",
+    "/usr/share/kbd/consolefonts/lat4-14.psfu.gz",
+    "/usr/share/kbd/consolefonts/lat4-08.psfu.gz",
     "/usr/share/kbd/consolefonts/cp850-8x8.psfu.gz",
+    "/usr/share/kbd/consolefonts/default8x9.psfu.gz",
     "/usr/share/kbd/consolefonts/*.psf*",
 )
 
@@ -76,11 +78,17 @@ def _load_psf(path: str) -> Font | None:
     return None
 
 
-def load_font() -> Font:
+def load_font(max_height: int | None = None) -> Font:
+    """First valid console font, optionally constrained to <= max_height px."""
     for pattern in FONT_CANDIDATES:
         for path in sorted(glob.glob(pattern)):
             font = _load_psf(path)
-            if font and font.width <= 16 and font.height <= 32:
+            if (
+                font
+                and font.width <= 16
+                and font.height <= 32
+                and (max_height is None or font.height <= max_height)
+            ):
                 return font
     # last resort: blank font
     return Font([bytes(8)] * 256, 8, 8)
