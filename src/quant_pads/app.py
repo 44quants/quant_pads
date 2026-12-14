@@ -346,32 +346,29 @@ class App:
 
     def draw_stats(self, c: lcd.Canvas) -> None:
         s = self.sys_sample
-        rows: list[tuple[str, float, str, str]] = [
-            ("CPU", s.cpu / 100, f"{s.cpu:.0f}", "%"),
-            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
-             f"{s.ram_used:.0f}/{s.ram_total:.0f}", "GB"),
+        rows: list[tuple[str, float, str]] = [
+            ("CPU", s.cpu / 100, "%"),
+            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0, "GB"),
         ]
         for g in s.gpus:
-            rows.append((g.name, g.util / 100, f"{g.util:.0f}", "%"))
+            rows.append((g.name, g.util / 100, "%"))
         vram_used = sum(g.vram_used for g in s.gpus)
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
-            rows.append(("VRM", vram_used / vram_total,
-                         f"{vram_used / 1024:.0f}/{vram_total / 1024:.0f}",
-                         "GB"))
+            rows.append(("VRM", vram_used / vram_total, "GB"))
         if not s.gpus:
-            rows.append(("GPU", 0.0, "--", ""))
+            rows.append(("GPU", 0.0, ""))
 
         n = len(rows)
         rh = max(9, lcd.HEIGHT // n)
-        for i, (label, frac, val, unit) in enumerate(rows):
+        for i, (label, frac, unit) in enumerate(rows):
             y = i * rh + (rh - self.font_s.height) // 2
             c.text(2, y, label, self.font_s)
-            c.frame_rect(36, y, 140, self.font_s.height)
-            c.hbar(37, y + 1, 138, self.font_s.height - 2, frac)
-            c.text(180, y, val, self.font_s)
             w = len(unit) * (self.font_s.width + 1)
-            c.text(lcd.WIDTH - w - 8, y, unit, self.font_s)
+            unit_x = lcd.WIDTH - w - 8
+            c.text(unit_x, y, unit, self.font_s)
+            c.frame_rect(36, y, unit_x - 4 - 36, self.font_s.height)
+            c.hbar(37, y + 1, unit_x - 4 - 38, self.font_s.height - 2, frac)
 
     # -- right screen: robot / workspace info -----------------------------------
 
