@@ -20,20 +20,36 @@ import signal
 import sys
 import threading
 import time
+import tomllib
 
 from . import hypr, lcd, maschine, usage
 
-POLL_INTERVAL = 0.5          # hyprland + cpu poll
-SCREEN_INTERVAL = 1.0        # display redraw throttle
-BLINK_HZ = 1.6               # agent-busy blink
-CPU_FULL_SCALE = 80.0        # cpu% that maps to full red
-AGENT_BUSY_CPU = 10.0        # cpu% above which an agent pad blinks
-
-AGENT_COMMS = {
-    "devin", "opencode", "claude", "aider", "codex", "gemini",
-    "ollama", "cursor-agent", "amp", "goose",
+DEFAULTS = {
+    "poll_interval": 0.5,       # hyprland + cpu poll, seconds
+    "screen_interval": 1.0,     # display redraw throttle
+    "blink_hz": 1.6,            # agent-busy blink
+    "cpu_full_scale": 80.0,     # cpu% that maps to full red
+    "agent_busy_cpu": 10.0,     # cpu% above which an agent pad blinks
+    "agent_comms": [
+        "devin", "opencode", "claude", "aider", "codex", "gemini",
+        "ollama", "cursor-agent", "amp", "goose",
+    ],
+    "agent_classes": ["devin", "opencode"],
 }
-AGENT_CLASSES = {"devin", "opencode"}
+
+CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_PATH, "rb") as fh:
+            cfg.update(tomllib.load(fh))
+    except OSError:
+        pass
+    cfg["agent_comms"] = set(cfg["agent_comms"])
+    cfg["agent_classes"] = set(cfg["agent_classes"])
+    return cfg
 
 MONITOR_LED = (0, 30, 50)    # group-button color for an existing monitor row
 
@@ -53,8 +69,10 @@ def util_color(t: float) -> tuple[float, float, float]:
 
 
 class App:
-    def __init__(self, dev: maschine.MaschineMK2, use_screens: bool = True):
+    def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
+                 use_screens: bool = True):
         self.dev = dev
+        self.cfg = cfg
         self.use_screens = use_screens
         self.stop = threading.Event()
         self.meter = usage.CpuMeter()
@@ -125,15 +143,19 @@ class App:
             self.ws_cpu[ws_id] = sum(cpu.get(p, 0.0) for p in pids)
             agents = set()
             for p in pids:
-                agents |= self.meter.tree_comms.get(p, set()) & AGENT_COMMS
+                agents |= (
+                    self.meter.tree_comms.get(p, set()) & self.cfg["agent_comms"]
+                )
             for c in self.state.clients:
                 if c.workspace_id != ws_id:
                     continue
-                if c.klass in AGENT_CLASSES:
+                if c.klass in self.cfg["agent_classes"]:
                     agents.add(c.klass)
                 else:
                     hit = next(
-                        (a for a in AGENT_COMMS if a in c.title.lower()), None
+                        (a for a in self.cfg["agent_comms"]
+                         if a in c.title.lower()),
+                        None,
                     )
                     if hit:
                         agents.add(hit)
@@ -143,7 +165,7 @@ class App:
     # -- pads ------------------------------------------------------------------
 
     def update_pads(self) -> None:
-        phase_on = int(time.time() * BLINK_HZ * 2) % 2 == 0
+        phase_on = int(time.time() * self.cfg["blink_hz"] * 2) % 2 == 0
         for idx in range(16):
             row, col = divmod(idx, 4)
             mons = self._monitors()
@@ -165,7 +187,7 @@ class App:
         windows = st.ws_windows.get(ws_a, 0) + st.ws_windows.get(ws_b, 0)
 
         if agents:
-            busy = a > AGENT_BUSY_CPU
+            busy = a > self.cfg["agent_busy_cpu"]
             if busy:
                 rgb = _rgb(0, 50, 127) if phase_on else _rgb(0, 0, 25)
             else:
@@ -173,7 +195,7 @@ class App:
         elif windows == 0:
             rgb = _rgb(0, 14, 0)
         else:
-            rgb = util_color(a / CPU_FULL_SCALE)
+            rgb = util_color(a / self.cfg["cpu_full_scale"])
 
         if not active and agents == set() and windows > 0:
             rgb = _rgb(*[v * 0.55 for v in rgb])
@@ -194,7 +216,7 @@ class App:
         if not self.use_screens:
             return
         now = time.time()
-        if not force and now - self._last_screen < SCREEN_INTERVAL:
+        if not force and now - self._last_screen < self.cfg["screen_interval"]:
             return
         self._last_screen = now
 
@@ -214,7 +236,7 @@ class App:
             )
             slot = mon.active_ws - mon.block * 10 if mon.active_ws > 0 else 0
             left.text(2, y, f"M{i + 1} {mon.name[:8]:8} ws{slot}", self.font)
-            left.hbar(120, y + 4, 120, 8, mon_cpu / CPU_FULL_SCALE)
+            left.hbar(120, y + 4, 120, 8, mon_cpu / self.cfg["cpu_full_scale"])
             left.frame_rect(120, y + 4, 120, 8)
 
             # right: 10 slot boxes, filled = has windows, framed = active
@@ -264,15 +286,24 @@ class App:
         self.update_screens(force=True)
 
         while not self.stop.is_set():
+            if self.dev.dead:
+                print("device lost — waiting for reconnect", flush=True)
+                while not self.stop.is_set() and not self.dev.reopen():
+                    time.sleep(2.0)
+                if self.stop.is_set():
+                    break
+                print(f"reconnected on {self.dev.path}", flush=True)
+                self._screen_hash = [None, None]
+                self.update_screens(force=True)
             try:
                 self.poll()
             except Exception as e:
-                print(f"poll failed: {e}", file=sys.stderr)
+                print(f"poll failed: {e}", file=sys.stderr, flush=True)
             self.update_pads()
             self.update_groups()
             self.update_screens()
             self.dev.flush_leds()
-            time.sleep(POLL_INTERVAL)
+            time.sleep(self.cfg["poll_interval"])
 
     def shutdown(self) -> None:
         self.stop.set()
@@ -307,7 +338,7 @@ def main() -> None:
         selftest(dev)
         return
 
-    app = App(dev, use_screens=not args.no_screens)
+    app = App(dev, load_config(), use_screens=not args.no_screens)
 
     def _sig(*_):
         app.shutdown()

@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import select
 import threading
+import time
 from collections.abc import Callable
 
 NI_VID = 0x17CC
@@ -84,6 +85,7 @@ class MaschineMK2:
     def __init__(self, path: str):
         self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        self.dead = False
         self._wlock = threading.Lock()
 
         self._pad_leds = bytearray(48)   # 16 x RGB, PAD_LABELS order
@@ -118,6 +120,24 @@ class MaschineMK2:
             os.close(self.fd)
         except OSError:
             pass
+
+    def reopen(self) -> bool:
+        """Re-scan for the device after an unplug. True if reconnected."""
+        self.close()
+        path = find_hidraw()
+        if path is None:
+            return False
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        except OSError:
+            return False
+        self.path = path
+        self.fd = fd
+        self.dead = False
+        self._pad_leds_dirty = True
+        self._group_leds_dirty = True
+        self._button_leds_dirty = True
+        return True
 
     # -- input --------------------------------------------------------------
 
@@ -228,16 +248,24 @@ class MaschineMK2:
             self._group_leds[off:off + 6] = vals
             self._group_leds_dirty = True
 
+    def _write(self, data: bytes) -> None:
+        try:
+            os.write(self.fd, data)
+        except OSError:
+            self.dead = True
+
     def flush_leds(self) -> None:
+        if self.dead:
+            return
         with self._wlock:
             if self._pad_leds_dirty:
-                os.write(self.fd, b"\x80" + bytes(self._pad_leds))
+                self._write(b"\x80" + bytes(self._pad_leds))
                 self._pad_leds_dirty = False
             if self._group_leds_dirty:
-                os.write(self.fd, b"\x81" + bytes(self._group_leds))
+                self._write(b"\x81" + bytes(self._group_leds))
                 self._group_leds_dirty = False
             if self._button_leds_dirty:
-                os.write(self.fd, b"\x82" + bytes(self._button_leds))
+                self._write(b"\x82" + bytes(self._button_leds))
                 self._button_leds_dirty = False
 
     def blackout(self) -> None:
@@ -257,20 +285,27 @@ class MaschineMK2:
         with self._wlock:
             for chunk in range(8):
                 hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
-                os.write(self.fd, hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
+                self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
 
 
 def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
-    """Blocking-ish read loop; call dispatch() for every report."""
+    """Read reports, draining the queue each wakeup (the MK2 streams ~750/s)."""
     while not stop.is_set():
+        if dev.dead:
+            time.sleep(0.5)
+            continue
         r, _, _ = select.select([dev.fd], [], [], 0.05)
         if not r:
             continue
-        try:
-            buf = os.read(dev.fd, 1024)
-        except (BlockingIOError, OSError):
-            continue
-        try:
-            dev.dispatch(buf)
-        except Exception:
-            pass
+        while not stop.is_set():
+            try:
+                buf = os.read(dev.fd, 2048)
+            except BlockingIOError:
+                break
+            except OSError:
+                dev.dead = True
+                break
+            try:
+                dev.dispatch(buf)
+            except Exception:
+                pass
