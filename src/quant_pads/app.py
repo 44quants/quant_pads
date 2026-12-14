@@ -271,7 +271,7 @@ class App:
             c.frame_rect(36, y, 140, bar_h)
             c.hbar(37, y + 1, 138, bar_h - 2, frac)
             w = len(val) * (self.font_s.width + 1)
-            c.text(lcd.WIDTH - w - 1, y, val, self.font_s)
+            c.text(lcd.WIDTH - w - 8, y, val, self.font_s)
 
     # -- right screen: robot / workspace info -----------------------------------
 
