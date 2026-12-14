@@ -296,14 +296,19 @@ class MaschineMK2:
                 self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
 
     def _display_cfg(self) -> tuple[int, int]:
-        """The unit's own contrast/brightness (feature report 0xF8)."""
+        """The unit's own contrast/brightness (feature report 0xF8).
+
+        A (0, 0) read means the backlight is currently off — that is not a
+        restore value, so fall back to the observed default."""
         try:
             buf = bytearray(16)
             buf[0] = 0xF8
             fcntl.ioctl(self.fd, 0xC0004807 | (16 << 16), buf, True)
-            return buf[8], buf[9]
+            if buf[8] or buf[9]:
+                return buf[8], buf[9]
         except OSError:
-            return 0x19, 0x23          # observed MK2 default
+            pass
+        return 0x19, 0x23
 
     def set_display_backlight(self, on: bool) -> None:
         """True = the unit's own contrast/brightness; False = backlight off."""
