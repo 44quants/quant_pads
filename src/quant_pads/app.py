@@ -105,14 +105,6 @@ def boost(rgb):
     return tuple(min(127, int(v * 1.7) + 12) for v in rgb)
 
 
-def fmt_rate(bps: float) -> tuple[str, str]:
-    for unit in ("B", "KB", "MB", "GB"):
-        if bps < 1024 or unit == "GB":
-            return (f"{bps:.0f}" if bps >= 10 else f"{bps:.1f}", unit)
-        bps /= 1024
-    return f"{bps:.0f}", "GB"
-
-
 class App:
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
                  use_screens: bool = True):
@@ -359,7 +351,7 @@ class App:
             ("RAM", s.ram_used / s.ram_total if s.ram_total else 0,
              f"{s.ram_used:.0f}/{s.ram_total:.0f}", "GB"),
         ]
-        for g in s.gpus[:2]:
+        for g in s.gpus:
             rows.append((g.name, g.util / 100, f"{g.util:.0f}", "%"))
         vram_used = sum(g.vram_used for g in s.gpus)
         vram_total = sum(g.vram_total for g in s.gpus)
@@ -369,19 +361,14 @@ class App:
                          "GB"))
         if not s.gpus:
             rows.append(("GPU", 0.0, "--", ""))
-        rows += [
-            ("NET", s.net_rate / s.net_max, *fmt_rate(s.net_rate)),
-            ("DSK", s.disk_rate / s.disk_max, *fmt_rate(s.disk_rate)),
-        ]
 
         n = len(rows)
-        rh = max(8, (lcd.HEIGHT - 2) // n)
-        bar_h = min(self.font_s.height, rh - 1)
+        rh = max(9, lcd.HEIGHT // n)
         for i, (label, frac, val, unit) in enumerate(rows):
-            y = 1 + i * rh
+            y = i * rh + (rh - self.font_s.height) // 2
             c.text(2, y, label, self.font_s)
-            c.frame_rect(36, y, 140, bar_h)
-            c.hbar(37, y + 1, 138, bar_h - 2, frac)
+            c.frame_rect(36, y, 140, self.font_s.height)
+            c.hbar(37, y + 1, 138, self.font_s.height - 2, frac)
             c.text(180, y, val, self.font_s)
             w = len(unit) * (self.font_s.width + 1)
             c.text(lcd.WIDTH - w - 8, y, unit, self.font_s)
