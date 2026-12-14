@@ -28,6 +28,7 @@ import argparse
 import math
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -115,6 +116,7 @@ class App:
         self.ws_cpu: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self._screen_hash = [None, None]
+        self.sleeping = False
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -379,11 +381,43 @@ class App:
             self.dev.flush_leds()
             time.sleep(0.03)
 
+    def _sleep_watch(self) -> None:
+        """Black out on suspend, repaint on resume (logind PrepareForSleep)."""
+        cmd = ["busctl", "wait", "org.freedesktop.login1",
+               "/org/freedesktop/login1",
+               "org.freedesktop.login1.Manager", "PrepareForSleep"]
+        while not self.stop.is_set():
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True)
+            except OSError:
+                return
+            while p.poll() is None and not self.stop.is_set():
+                time.sleep(0.2)
+            if self.stop.is_set():
+                p.kill()
+                return
+            sig = p.stdout.read() if p.stdout else ""
+            if "true" in sig:
+                self.sleeping = True
+                self.dev.blackout()
+                if self.use_screens:
+                    blank = bytes(2048)
+                    self.dev.send_display(0, blank)
+                    self.dev.send_display(1, blank)
+            elif "false" in sig:
+                self.dev.mark_leds_dirty()
+                self._screen_hash = [None, None]
+                self.sleeping = False
+            else:
+                time.sleep(1.0)
+
     def run(self) -> None:
         reader = threading.Thread(
             target=maschine.reader_loop, args=(self.dev, self.stop), daemon=True
         )
         reader.start()
+        threading.Thread(target=self._sleep_watch, daemon=True).start()
         self.splash()
         last_poll = 0.0
 
@@ -405,6 +439,9 @@ class App:
                 except Exception as e:
                     print(f"poll failed: {e}", file=sys.stderr, flush=True)
 
+            if self.sleeping:
+                time.sleep(self.cfg["tick"])
+                continue
             self.update_pads()
             self.update_groups()
             self.update_screens()

@@ -268,11 +268,14 @@ class MaschineMK2:
                 self._write(b"\x82" + bytes(self._button_leds))
                 self._button_leds_dirty = False
 
+    def mark_leds_dirty(self) -> None:
+        self._pad_leds_dirty = self._group_leds_dirty = self._button_leds_dirty = True
+
     def blackout(self) -> None:
         self._pad_leds[:] = b"\x00" * 48
         self._group_leds[:] = b"\x00" * 56
         self._button_leds[:] = b"\x00" * 31
-        self._pad_leds_dirty = self._group_leds_dirty = self._button_leds_dirty = True
+        self.mark_leds_dirty()
         self.flush_leds()
 
     # -- displays ------------------------------------------------------------
