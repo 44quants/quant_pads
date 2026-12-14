@@ -146,6 +146,7 @@ class App:
         self._jog_dirty = False       # wheel turned around/while pressed
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
+        self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -183,10 +184,17 @@ class App:
         if mon is None:
             return
         slot = idx + 1
+        now = time.time()
+        double = now - self._last_pad_tap.get(idx, 0) < 0.35
+        self._last_pad_tap[idx] = now
         try:
             print(f"pad {maschine.PAD_LABELS[idx]}: focus ws {slot} "
                   f"on {mon.name}", file=sys.stderr, flush=True)
             hypr.focus_workspace(slot, mon.name)
+            if double:
+                print(f"pad {maschine.PAD_LABELS[idx]}: spawn terminal",
+                      file=sys.stderr, flush=True)
+                hypr.spawn_terminal()
         except Exception as e:
             print(f"pad action failed: {e}", file=sys.stderr, flush=True)
 

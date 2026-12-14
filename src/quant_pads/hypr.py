@@ -156,3 +156,8 @@ def focus_window(address: str) -> None:
 def close_active() -> None:
     """Close the focused window, like SUPER+W (killactive)."""
     _repl("hl.dispatch(hl.dsp.window.close())")
+
+
+def spawn_terminal() -> None:
+    """Open the default terminal on the focused workspace (SUPER+Enter)."""
+    _repl('hl.exec_cmd("omarchy-launch-terminal")')
