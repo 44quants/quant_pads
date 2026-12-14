@@ -228,11 +228,13 @@ class App:
                 self._jog_mute_until = time.time() + 0.15
                 if not dirty:
                     try:
+                        # anchor BEFORE close: by the time close_active
+                        # returns, activewindow may already be cleared
+                        self._follow_key = self._active_win_key()
+                        self._follow_at = time.time() + 0.4
                         print("jog click: close window",
                               file=sys.stderr, flush=True)
                         hypr.close_active()
-                        self._follow_key = self._active_win_key()
-                        self._follow_at = time.time() + 0.4
                     except Exception as e:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
@@ -326,7 +328,7 @@ class App:
 
     def _jog_after_close(self) -> None:
         """Focus the window right after the just-closed one in jog order."""
-        st = self.state
+        st = hypr.poll()   # fresh: self.state lags the just-closed window
         wins = self._ordered_wins(st)
         if not wins:
             return
