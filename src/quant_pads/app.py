@@ -83,6 +83,18 @@ COLORS = {
     "empty":      (10, 10, 12),
 }
 
+# comm -> display name on the right screen
+AGENT_NAMES = {
+    "devin": "Devin", "opencode": "OpenCode", "claude": "Claude",
+    "aider": "Aider", "codex": "Codex", "gemini": "Gemini",
+    "cursor-agent": "Cursor", "amp": "Amp", "goose": "Goose",
+    "ollama": "Ollama",
+}
+
+
+def _norm(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
 
 def load_config() -> dict:
     cfg = dict(DEFAULTS)
@@ -459,32 +471,54 @@ class App:
         # mouth: flat line in both modes
         fill(x0 + 22, y0 + 42, 30, 2, False)
 
+    def _agent_name(self, comm: str) -> str:
+        return AGENT_NAMES.get(comm, comm.replace("-", " ").title())
+
+    @staticmethod
+    def _app_label(cl: hypr.Client) -> str:
+        """'Page - Google Chrome' -> 'Google Chrome'; else the title itself."""
+        title = cl.title.strip()
+        if not title:
+            return cl.klass or "?"
+        head, sep, tail = title.rpartition(" - ")
+        if sep and _norm(tail) == _norm(cl.klass):
+            return tail
+        return title
+
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         mon = self.focused_monitor()
         if mon is None:
             return
         ws = mon.active_ws
         agents = sorted(self.ws_agents.get(ws, set()))
-        slot = ws - mon.block * 10
+        f = self.font_s
         if agents:
-            mode = self.ws_state.get(ws, "idle")
-            self.draw_robot(c, mode, t)
+            self.draw_robot(c, self.ws_state.get(ws, "idle"), t)
             x = 98
-            c.text(x, 4, " ".join(agents).upper()[:20], self.font_s)
-            c.text(x, 24, "ACTIVE" if mode == "active" else "IDLE",
-                   self.font)
-            if mode == "active":
-                dots = int(t * 3) % 4
-                c.text(x, 44, "." * dots, self.font)
+            maxw = (lcd.WIDTH - 8 - x) // (f.width + 1)
+            names = [self._agent_name(a) for a in agents]
+            rh = max(f.height + 2, 64 // len(names))
+            for i, n in enumerate(names):
+                c.text(x, i * rh + (rh - f.height) // 2, n[:maxw], f)
         else:
-            c.text(4, 4, f"{mon.group}:{mon.name}", self.font)
-            c.text(4, 24, f"WS {slot}  {self.state.ws_windows.get(ws, 0)}w",
-                   self.font)
-            title = next(
-                (cl.title for cl in self.state.clients if cl.workspace_id == ws),
-                "",
-            )
-            c.text(4, 46, title[:30], self.font_s)
+            maxw = (lcd.WIDTH - 8 - 2) // (f.width + 1)
+            labels, seen = [], set()
+            for cl in sorted(
+                (cl for cl in self.state.clients if cl.workspace_id == ws),
+                key=lambda cl: (cl.x, cl.y, cl.address),
+            ):
+                lab = self._app_label(cl)
+                if lab not in seen:
+                    seen.add(lab)
+                    labels.append(lab)
+            if not labels:
+                return
+            n = min(len(labels), 7)
+            if len(labels) > n:
+                labels[n - 1] = f"+{len(labels) - n + 1} more"
+            rh = max(f.height + 1, 64 // n)
+            for i, lab in enumerate(labels[:n]):
+                c.text(2, i * rh + (rh - f.height) // 2, lab[:maxw], f)
 
     # -- screens ----------------------------------------------------------------
 
