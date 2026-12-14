@@ -161,3 +161,8 @@ def close_active() -> None:
 def spawn_terminal() -> None:
     """Open the default terminal on the focused workspace (SUPER+Enter)."""
     _repl('hl.exec_cmd("omarchy-launch-terminal")')
+
+
+def spawn_browser() -> None:
+    """Open the default browser on the focused workspace (SUPER+SHIFT+Enter)."""
+    _repl('hl.exec_cmd("omarchy-launch-browser")')

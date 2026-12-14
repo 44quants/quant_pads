@@ -150,6 +150,7 @@ class App:
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
+        self._pad_held: dict[int, float] = {}       # pad idx -> press start
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
         self._screens_off = False     # brightness knob at zero
@@ -192,13 +193,17 @@ class App:
     # -- maschine events (reader thread) ---------------------------------------
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
-        if not down or idx > 9:
+        if not down:
+            self._pad_held.pop(idx, None)
+            return
+        if idx > 9:
             return
         mon = self.focused_monitor()
         if mon is None:
             return
         slot = idx + 1
         now = time.time()
+        self._pad_held[idx] = now
         # a real second tap is >120ms out; closer together is pad bounce
         gap = now - self._last_pad_tap.get(idx, -1)
         double = 0.12 < gap < 0.4
@@ -213,6 +218,24 @@ class App:
                 hypr.spawn_terminal()
         except Exception as e:
             print(f"pad action failed: {e}", file=sys.stderr, flush=True)
+
+    def _pad_long_press(self) -> None:
+        """Pad held >=600ms -> open browser on that pad's workspace."""
+        now = time.time()
+        mon = self.focused_monitor()
+        if mon is None:
+            self._pad_held.clear()
+            return
+        for idx, t0 in list(self._pad_held.items()):
+            if idx <= 9 and now - t0 >= 0.6:
+                del self._pad_held[idx]
+                try:
+                    print(f"pad {maschine.PAD_LABELS[idx]}: spawn browser",
+                          file=sys.stderr, flush=True)
+                    hypr.focus_workspace(idx + 1, mon.name)
+                    hypr.spawn_browser()
+                except Exception as e:
+                    print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
         if name == "main":
@@ -719,6 +742,7 @@ class App:
             if self.sleeping:
                 time.sleep(self.cfg["tick"])
                 continue
+            self._pad_long_press()
             self.update_pads()
             self.update_groups()
             self.update_screens()
