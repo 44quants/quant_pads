@@ -70,6 +70,9 @@ DEFAULTS = {
 }
 
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
+STATE_PATH = os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+    "quant_pads", "brightness")
 DEVIN_DIR = os.path.expanduser("~/.local/share/devin/cli")
 
 # priority order: index = rank, first = highest
@@ -149,6 +152,12 @@ class App:
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
+
+        try:
+            dev.brightness = max(
+                0.05, min(1.0, float(open(STATE_PATH).read().strip())))
+        except (OSError, ValueError):
+            pass
 
         dev.on_pad = self._on_pad
         dev.on_button = self._on_button
@@ -240,6 +249,19 @@ class App:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_encoder(self, idx: int, delta: int) -> None:
+        if idx == 8:
+            # rightmost knob: global LED brightness, persisted
+            b = max(0.05, min(1.0, self.dev.brightness + delta * 0.05))
+            if b != self.dev.brightness:
+                self.dev.brightness = b
+                print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
+                try:
+                    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+                    with open(STATE_PATH, "w") as fh:
+                        fh.write(f"{b:.3f}")
+                except OSError:
+                    pass
+            return
         if idx == 0:
             now = time.time()
             if self._jog_down:

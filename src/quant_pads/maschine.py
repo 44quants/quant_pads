@@ -100,6 +100,7 @@ class MaschineMK2:
         self._pad_pressed = [False] * 16
         self._enc_values = [0] * 9
         self._enc_init = False
+        self.brightness = 1.0         # global LED dimmer (encoder 8)
 
         # callbacks (set by the app)
         self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
@@ -216,9 +217,8 @@ class MaschineMK2:
 
     # -- leds ----------------------------------------------------------------
 
-    @staticmethod
-    def _clamp(v: float) -> int:
-        return max(0, min(LED_MAX, int(v)))
+    def _clamp(self, v: float) -> int:
+        return max(0, min(LED_MAX, int(v * self.brightness)))
 
     def set_pad_rgb(self, pad_idx: int, r: float, g: float, b: float) -> None:
         off = pad_idx * 3
