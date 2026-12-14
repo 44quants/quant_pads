@@ -266,13 +266,15 @@ class App:
 
     def _active_win_key(self):
         """Sort key of the currently focused window, for post-close jump."""
-        st = self.state
+        st = hypr.poll()
         cl = next((c for c in st.clients if c.address == st.active_win), None)
         return (self._win_key(cl, self._win_order(st)) if cl else None)
 
     def _jog_cycle(self, step: int) -> None:
         """Walk every open window: monitor A->H, then ws slot, then position."""
-        st = self.state
+        # fresh poll: self.state.active_win lags focus changes up to 0.5s,
+        # so a first turn after a pad/group/mouse focus anchored stale.
+        st = hypr.poll()
         wins = self._ordered_wins(st)
         if not wins:
             return
