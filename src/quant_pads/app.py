@@ -424,10 +424,10 @@ class App:
                 fill(ex, y0 + 26, 12, 2, False)
                 continue
             fill(ex, y0 + 21, 12, 12, False)
+            px = (0, 3, 6, 3)[int(t / 3) % 4]        # L, C, R, C wander
             if active:
-                fill(ex + 3, y0 + 21, 6, 3)          # pupils up
+                fill(ex + px, y0 + 21, 6, 3)         # pupils up, wandering
             else:
-                px = (0, 3, 6, 3)[int(t / 3) % 4]    # L, C, R, C wander
                 fill(ex + 1 + px, y0 + 24, 5, 5)
 
         # mouth: flat line in both modes
