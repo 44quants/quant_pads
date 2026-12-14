@@ -41,10 +41,10 @@ from . import hypr, lcd, maschine, stats, usage
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
     "tick": 0.1,                # main loop tick (led/anim refresh)
-    "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as typing
-    "agent_io_bps": 800.0,      # rchar+wchar B/s of agent procs = thinking
-    "agent_io_typing": 4000.0,  # io rate above which it counts as typing
-    "agent_think_secs": 6.0,    # log activity this recent = thinking
+    "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as active
+    "agent_io_bps": 800.0,      # smoothed rchar+wchar B/s = active
+    "agent_io_clip": 1000.0,    # single-poll io clipped to this before EMA
+    "agent_log_secs": 6.0,      # log activity this recent = active
     "agent_log_dirs": {         # comm -> glob; {pid} expands to tree pids
         "opencode": "~/.local/share/opencode/log/opencode.log",
         "claude": "~/.claude/projects/*/*.jsonl",
@@ -131,7 +131,7 @@ class App:
         self.ws_state: dict[int, str] = {}
         self._last_logged_state: dict[int, str] = {}
         self._io_ema: dict[int, float] = {}
-        self._io_hi: dict[int, int] = {}
+        self._act_streak: dict[int, int] = {}
         self._last_io_log = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
@@ -152,9 +152,8 @@ class App:
         """Highest-priority class of a workspace."""
         agents = self.ws_agents.get(ws_id, set())
         if agents:
-            if self.ws_state.get(ws_id) in ("typing", "thinking"):
-                return "agent_busy"
-            return "agent_idle"
+            return ("agent_busy" if self.ws_state.get(ws_id) == "active"
+                    else "agent_idle")
         klasses = self.state.ws_klasses.get(ws_id, set())
         if klasses & self.cfg["browser_classes"]:
             return "browser"
@@ -238,21 +237,22 @@ class App:
                 tree_pids = set()
                 for p in pids:
                     tree_pids |= self.meter.tree_pids.get(p, set())
-                io = self.ws_io[ws_id]
+                io = min(self.ws_io[ws_id], self.cfg["agent_io_clip"])
                 ema = self._io_ema[ws_id] = \
-                    0.7 * self._io_ema.get(ws_id, 0.0) + 0.3 * io
-                # sync bursts spike io for a single poll — require the
-                # spike to persist before calling it typing
-                hi = io > self.cfg["agent_io_typing"]
-                self._io_hi[ws_id] = self._io_hi.get(ws_id, 0) + 1 if hi else 0
-                if (self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
-                        or self._io_hi[ws_id] >= 2
-                        or ("devin" in agents
-                            and self._devin_running_tool(tree_pids))):
-                    self.ws_state[ws_id] = "typing"
-                elif ema > self.cfg["agent_io_bps"] or any(
-                        self._agent_fresh(a, tree_pids, now) for a in agents):
-                    self.ws_state[ws_id] = "thinking"
+                    0.5 * self._io_ema.get(ws_id, 0.0) + 0.5 * io
+                want = (
+                    self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
+                    or ema > self.cfg["agent_io_bps"]
+                    or ("devin" in agents
+                        and self._devin_running_tool(tree_pids))
+                    or any(self._agent_fresh(a, tree_pids, now)
+                           for a in agents)
+                )
+                # debounce: active only after 2 consecutive active polls
+                n = self._act_streak[ws_id] = \
+                    self._act_streak.get(ws_id, 0) + 1 if want else 0
+                if n >= 2:
+                    self.ws_state[ws_id] = "active"
                 st = self.ws_state.get(ws_id, "idle")
                 if st != self._last_logged_state.get(ws_id):
                     self._last_logged_state[ws_id] = st
@@ -279,7 +279,7 @@ class App:
         for p in pats:
             for f in glob.glob(p):
                 try:
-                    if now - os.path.getmtime(f) < self.cfg["agent_think_secs"]:
+                    if now - os.path.getmtime(f) < self.cfg["agent_log_secs"]:
                         return True
                 except OSError:
                     continue
@@ -384,22 +384,19 @@ class App:
     # -- right screen: robot / workspace info -----------------------------------
 
     def draw_robot(self, c: lcd.Canvas, mode: str, t: float) -> None:
-        """1bpp robot head on the left ~90px. mode: idle|thinking|typing."""
+        """1bpp robot head on the left ~90px. mode: idle|active."""
         x0, y0 = 6, 4
         cx = x0 + 37
-        typing = mode == "typing"
-        thinking = mode == "thinking"
+        active = mode == "active"
 
         def fill(x, y, w, hh, on=True):
             for yy in range(y, y + hh):
                 for xx in range(x, x + w):
                     c.set(xx, yy, on)
 
-        # antenna: stalk + ball (fast blink typing, slow pulse thinking)
+        # antenna: stalk + ball (ball pulses while active)
         fill(cx - 1, y0 + 2, 2, 8)
-        rate = 4 if typing else 2
-        ball_on = mode == "idle" or int(t * rate) % 2 == 0
-        fill(cx - 2, y0, 4, 4, ball_on)
+        fill(cx - 2, y0, 4, 4, not active or int(t * 2) % 2 == 0)
 
         # ears
         fill(x0 + 2, y0 + 20, 6, 16)
@@ -412,37 +409,29 @@ class App:
         fill(x0 + 30, y0 + 52, 14, 4)
         fill(x0 + 18, y0 + 56, 38, 4)
 
-        # thinking: scrolling brainwave across the forehead
-        if thinking:
+        # active: scrolling brainwave across the forehead
+        if active:
             for xx in range(x0 + 16, x0 + 58):
                 yy = y0 + 15 + int(2.5 * math.sin(xx * 0.55 + t * 7))
                 c.set(xx, yy, False)
                 c.set(xx, yy + 1, False)
 
-        # eyes: black holes + white pupils. thinking = pupils up at the
-        # brainwave; typing = straight ahead; idle = wanders left/right.
-        # all modes blink occasionally.
-        blink = (t % (3.0 if mode != "typing" else 2.2)) < 0.16
+        # eyes: black holes + white pupils. active = pupils up at the
+        # brainwave; idle = wanders left/right. both blink occasionally.
+        blink = (t % 3.0) < 0.16
         for ex in (x0 + 20, x0 + 44):
             if blink:
                 fill(ex, y0 + 26, 12, 2, False)
                 continue
             fill(ex, y0 + 21, 12, 12, False)
-            if thinking:
+            if active:
                 fill(ex + 3, y0 + 21, 6, 3)          # pupils up
-            elif typing:
-                fill(ex + 3, y0 + 24, 6, 5)          # straight ahead
             else:
                 px = (0, 3, 6, 3)[int(t / 3) % 4]    # L, C, R, C wander
                 fill(ex + 1 + px, y0 + 24, 5, 5)
 
-        # mouth: typing = equalizer bars, else flat line
-        if typing:
-            for i in range(5):
-                bh = 3 + int(6 * abs(math.sin(t * 5 + i * 1.3)))
-                fill(x0 + 20 + i * 8, y0 + 44 - bh, 5, bh, False)
-        else:
-            fill(x0 + 22, y0 + 42, 30, 2, False)
+        # mouth: flat line in both modes
+        fill(x0 + 22, y0 + 42, 30, 2, False)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         mon = self.focused_monitor()
@@ -456,9 +445,9 @@ class App:
             self.draw_robot(c, mode, t)
             x = 98
             c.text(x, 4, " ".join(agents).upper()[:20], self.font_s)
-            c.text(x, 24, {"typing": "TYPING", "thinking": "THINKING"}
-                  .get(mode, "IDLE"), self.font)
-            if mode != "idle":
+            c.text(x, 24, "ACTIVE" if mode == "active" else "IDLE",
+                   self.font)
+            if mode == "active":
                 dots = int(t * 3) % 4
                 c.text(x, 44, "." * dots, self.font)
         else:
