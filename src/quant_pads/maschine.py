@@ -23,7 +23,7 @@ NI_VID = 0x17CC
 MK2_PID = 0x1140
 
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
-PAD_PRESS_THRESHOLD = 200
+PAD_PRESS_THRESHOLD = 500   # 12-bit pressure; grazes/bounce stay below this
 
 # Pad LEDs are ordered top row first: 13 14 15 16 / 9 10 11 12 / 5 6 7 8 / 1 2 3 4.
 # Pad *input* reports use the same visual index (0 -> pad 13, ..., 15 -> pad 4).

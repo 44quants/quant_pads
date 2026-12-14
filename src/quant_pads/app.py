@@ -185,7 +185,9 @@ class App:
             return
         slot = idx + 1
         now = time.time()
-        double = now - self._last_pad_tap.get(idx, 0) < 0.35
+        # a real second tap is >120ms out; closer together is pad bounce
+        gap = now - self._last_pad_tap.get(idx, -1)
+        double = 0.12 < gap < 0.4
         self._last_pad_tap[idx] = now
         try:
             print(f"pad {maschine.PAD_LABELS[idx]}: focus ws {slot} "
