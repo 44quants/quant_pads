@@ -491,17 +491,18 @@ class App:
     def draw_stats(self, c: lcd.Canvas) -> None:
         s = self.sys_sample
         rows: list[tuple[str, float, str]] = [
-            ("CPU", s.cpu / 100, "%"),
-            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0, "GB"),
+            (g.name, g.util / 100, "%") for g in s.gpus
         ]
-        for g in s.gpus:
-            rows.append((g.name, g.util / 100, "%"))
         vram_used = sum(g.vram_used for g in s.gpus)
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
             rows.append(("VRM", vram_used / vram_total, "GB"))
         if not s.gpus:
             rows.append(("GPU", 0.0, ""))
+        rows += [
+            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0, "GB"),
+            ("CPU", s.cpu / 100, "%"),
+        ]
 
         n = len(rows)
         rh = max(9, lcd.HEIGHT // n)
