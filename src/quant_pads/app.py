@@ -28,6 +28,7 @@ import argparse
 import glob
 import math
 import os
+import random
 import signal
 import sqlite3
 import subprocess
@@ -133,6 +134,8 @@ class App:
         self._io_ema: dict[int, float] = {}
         self._act_streak: dict[int, int] = {}
         self._last_io_log = 0.0
+        self._pupil_x = 3
+        self._pupil_until = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
 
@@ -417,18 +420,21 @@ class App:
                 c.set(xx, yy + 1, False)
 
         # eyes: black holes + white pupils. active = pupils up at the
-        # brainwave; idle = wanders left/right. both blink occasionally.
+        # brainwave; both modes wander to random spots and blink.
         blink = (t % 3.0) < 0.16
+        if t >= self._pupil_until:
+            self._pupil_x = random.choice([x for x in (0, 3, 6)
+                                           if x != self._pupil_x])
+            self._pupil_until = t + random.uniform(0.8, 3.5)
         for ex in (x0 + 20, x0 + 44):
             if blink:
                 fill(ex, y0 + 26, 12, 2, False)
                 continue
             fill(ex, y0 + 21, 12, 12, False)
-            px = (0, 3, 6, 3)[int(t / 3) % 4]        # L, C, R, C wander
             if active:
-                fill(ex + px, y0 + 21, 6, 3)         # pupils up, wandering
+                fill(ex + self._pupil_x, y0 + 21, 6, 3)    # up, wandering
             else:
-                fill(ex + 1 + px, y0 + 24, 5, 5)
+                fill(ex + 1 + self._pupil_x, y0 + 24, 5, 5)
 
         # mouth: flat line in both modes
         fill(x0 + 22, y0 + 42, 30, 2, False)
