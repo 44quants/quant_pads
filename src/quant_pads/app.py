@@ -42,7 +42,7 @@ DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
     "tick": 0.1,                # main loop tick (led/anim refresh)
     "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as typing
-    "agent_io_bps": 200.0,      # rchar+wchar B/s of agent procs = thinking
+    "agent_io_bps": 800.0,      # rchar+wchar B/s of agent procs = thinking
     "agent_io_typing": 4000.0,  # io rate above which it counts as typing
     "agent_think_secs": 6.0,    # log activity this recent = thinking
     "agent_log_dirs": {         # comm -> glob; {pid} expands to tree pids
@@ -129,6 +129,7 @@ class App:
         self.ws_io: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
+        self._last_logged_state: dict[int, str] = {}
         self._screen_hash = [None, None]
         self.sleeping = False
 
@@ -243,6 +244,12 @@ class App:
                 elif io > self.cfg["agent_io_bps"] or any(
                         self._agent_fresh(a, tree_pids, now) for a in agents):
                     self.ws_state[ws_id] = "thinking"
+                st = self.ws_state.get(ws_id, "idle")
+                if st != self._last_logged_state.get(ws_id):
+                    self._last_logged_state[ws_id] = st
+                    print(f"ws {ws_id} {','.join(sorted(agents))}: {st} "
+                          f"(cpu={self.ws_cpu[ws_id]:.0f}% "
+                          f"io={io:.0f}B/s)", file=sys.stderr, flush=True)
         self.sys_sample = self.sys.sample()
 
     def _agent_fresh(self, comm: str, pids: set[int], now: float) -> bool:
