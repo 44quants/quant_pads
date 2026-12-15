@@ -76,6 +76,11 @@ everything else is dimmed.
 - **Right LCD** — on an agent workspace: a robot (idle = blinking
   wander + occasional smile; active = brainwave + pupils tracking) and
   the agent names. Otherwise the workspace's app titles.
+- **Info mode** — `CONTROL` toggles it, holding `SHIFT` peeks. NI-style
+  help layout: boxed captions for the 4 display buttons across the top
+  (derived from each binding's command, or an explicit `label` field in
+  buttons.toml), the pad/jog/group/lock cheat-sheet between solid
+  dividers, and knob captions along the bottom under each knob.
 
 ## How it works
 

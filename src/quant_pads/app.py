@@ -91,6 +91,26 @@ STATE_PATH = os.path.join(
 DEVIN_DIR = os.path.expanduser("~/.local/share/devin/cli")
 OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
+# info-mode captions: index = knob 1..8 ("" = unassigned)
+KNOB_INFO = [
+    "VOL", "YT-10s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
+]
+# info-mode middle lines: left screen / right screen (26 cols max)
+INFO_LINES = (
+    (
+        "PAD TAP:WS  2xTAP:TERMINAL",
+        "PAD HOLD:BROWSER JOG:CYCLE",
+        "JOG CLICK:CLOSE GRP A-H:MON",
+        "DIM 0%:LOCK  100%:UNLOCK",
+    ),
+    (
+        "PAD13 TAP:MEDIA PLAY/PAUSE",
+        "PAD16 HOLD:DICT 2xTAP:ENTER",
+        "REC BLINKS RED GRN:ENTER",
+        "CTRL:INFO SHIFT-HELD:PEEK",
+    ),
+)
+
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "other", "term", "empty"]
 COLORS = {
@@ -181,6 +201,7 @@ class App:
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
         self._screens_off = False     # brightness knob at zero
+        self._info = False            # help screens (CONTROL toggles)
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
         self._enc_engaged: set[int] = set()      # encoders mid-turn
         self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
@@ -368,6 +389,11 @@ class App:
             return
         if not down:
             return
+        if name == "control":
+            self._info = not self._info
+            print(f"info {'on' if self._info else 'off'}",
+                  file=sys.stderr, flush=True)
+            return
         if name.startswith("display"):
             self._display_button(name)
             return
@@ -438,6 +464,27 @@ class App:
             except (OSError, tomllib.TOMLDecodeError) as e:
                 print(f"buttons.toml: {e}", file=sys.stderr, flush=True)
         return self._button_specs
+
+    def _button_caption(self, name: str) -> str:
+        """Short info-mode caption for a display button, derived from its
+        buttons.toml spec (explicit `label` wins; else qfit-style names,
+        omarchy-launch-* suffix, or the command basename)."""
+        spec = self._buttons().get(name)
+        if not spec:
+            return ""
+        if spec.get("label"):
+            return str(spec["label"]).upper()[:7]
+        src = " ".join(str(spec.get(k, "")) for k in ("run", "serve", "open"))
+        bases = [os.path.basename(t)
+                 for t in src.replace('"', " ").split()]
+        q = next((b for b in bases
+                  if len(b) >= 4 and b[0] == "q" and b[1:].isalpha()), None)
+        if q:
+            return q.upper()[:7]
+        l = next((b for b in bases if b.startswith("omarchy-launch-")), None)
+        if l:
+            return l[15:].upper()[:7]
+        return bases[0].upper()[:7] if bases else ""
 
     @staticmethod
     def _port_up(port: int) -> bool:
@@ -1087,14 +1134,46 @@ class App:
 
     # -- screens ----------------------------------------------------------------
 
+    def draw_info(self, c: lcd.Canvas, half: int) -> None:
+        """Help screen: boxed captions for the 4 display buttons on top,
+        shortcut lines in the middle, knob captions along the bottom —
+        each column aligned with its physical control (NI-style)."""
+        f = self.font_s
+        colw = lcd.WIDTH // 4                     # 64px per control column
+        for i in range(4):
+            cap = self._button_caption(f"display{half * 4 + i + 1}")
+            if not cap:
+                continue
+            x0 = i * colw
+            tw = len(cap) * (f.width + 1)
+            c.fill_rect(x0 + 2, 0, colw - 4, f.height + 2)
+            c.text(x0 + (colw - tw) // 2, 1, cap, f, on=False)
+        y1 = f.height + 3
+        c.fill_rect(0, y1, lcd.WIDTH, 1)
+        for i, ln in enumerate(INFO_LINES[half]):
+            c.text(3, y1 + 2 + i * (f.height + 1), ln, f)
+        y2 = lcd.HEIGHT - f.height - 4
+        c.fill_rect(0, y2, lcd.WIDTH, 1)
+        for i in range(4):
+            cap = KNOB_INFO[half * 4 + i]
+            if not cap:
+                continue
+            x0 = i * colw
+            tw = len(cap) * (f.width + 1)
+            c.text(x0 + (colw - tw) // 2, y2 + 2, cap, f)
+
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens or self._screens_off:
             return
         t = time.time()
         left = lcd.Canvas()
         right = lcd.Canvas()
-        self.draw_stats(left)
-        self.draw_right(right, t)
+        if self._info or self.dev.shift_held():
+            self.draw_info(left, 0)
+            self.draw_info(right, 1)
+        else:
+            self.draw_stats(left)
+            self.draw_right(right, t)
         for disp, canv in ((0, left), (1, right)):
             h = hash(bytes(canv.buf))
             if h != self._screen_hash[disp]:

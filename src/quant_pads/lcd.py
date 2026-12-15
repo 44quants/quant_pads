@@ -112,7 +112,8 @@ class Canvas:
             else:
                 self.buf[i] &= ~(0x80 >> (x & 7)) & 0xFF
 
-    def text(self, x: int, y: int, s: str, font: Font) -> None:
+    def text(self, x: int, y: int, s: str, font: Font,
+             on: bool = True) -> None:
         for ch in s:
             g = font.glyph(ch)
             for row in range(font.height):
@@ -120,8 +121,14 @@ class Canvas:
                     byte = g[row * font.bpr + b] if row * font.bpr + b < len(g) else 0
                     for bit in range(8):
                         if byte >> (7 - bit) & 1:
-                            self.set(x + b * 8 + bit, y + row)
+                            self.set(x + b * 8 + bit, y + row, on)
             x += font.width + 1
+
+    def fill_rect(self, x: int, y: int, w: int, h: int,
+                  on: bool = True) -> None:
+        for yy in range(max(0, y), min(y + h, HEIGHT)):
+            for xx in range(max(0, x), min(x + w, WIDTH)):
+                self.set(xx, yy, on)
 
     def hbar(self, x: int, y: int, w: int, h: int, frac: float) -> None:
         """Horizontal bar, frac 0..1."""
