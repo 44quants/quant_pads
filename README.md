@@ -17,6 +17,19 @@ Tested on Omarchy (Arch + Hyprland). The Hyprland glue lives in one
 module, so porting to another compositor or binding different actions
 is straightforward — see *Customization*.
 
+## Motivation
+
+The Maschine MK2 is excellent hardware — 16 velocity pads, a jog wheel,
+8 endless encoders and two LCDs, all metal — that Native Instruments
+abandoned to a proprietary driver stack. quant_pads gives it a second
+life as a first-class **Linux controller**: a dumb hidraw protocol, no
+MIDI, no NI runtime — every surface mapped onto your desktop instead of
+a DAW. And because a desk full of agent terminals is the modern studio,
+it has particular support for **agent harnesses**: pads light up red
+when the model on that workspace is actually working (not just when the
+terminal chatters), the LCDs show who's thinking and who's idle, and
+the knobs drive the tools around them.
+
 ## Hardware map
 
 ```
