@@ -182,8 +182,8 @@ class App:
         self._jog_dirty = False       # wheel turned around/while pressed
         self._jog_dir = 0             # queued jog direction (drained on tick)
         self._jog_ctx = None          # frozen window order during a jog walk
-        self._jog_win = None          # last window the jog focused — the
-                                      # walk continues while it's still active
+        self._jog_win = None          # last window the jog focused
+        self._jog_step_at = 0.0       # time of the last jog focus jump
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._vol_acc = 0.0           # pending volume % (flushed on tick)
@@ -706,17 +706,28 @@ class App:
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
-        # Freeze the ordering while the walk is "in progress" — focus
-        # still sits on the window the last step placed. Recomputing per
-        # step would reshuffle ranks (focusing a window makes its ws the
-        # monitor's active one) and ping-pong between two workspaces.
-        if self._jog_ctx is None or st.active_win != self._jog_win:
+        now = time.time()
+        # Freeze the ordering while the walk is "in progress". The anchor
+        # is the window the last step placed — focus still sits there,
+        # or it was stolen back within ~0.8s (follow_mouse refocuses the
+        # window under the cursor when a ws flips). A stale anchor would
+        # reshuffle ranks per step and ping-pong between workspaces.
+        valid = {c.address for c in st.clients}
+        anchored = (
+            self._jog_ctx is not None
+            and self._jog_win in valid
+            and (st.active_win == self._jog_win
+                 or now - self._jog_step_at < 0.8))
+        if not anchored:
             self._jog_ctx = self._win_ctx(st)
+            anchor = st.active_win
+        else:
+            anchor = self._jog_win
         wins = self._ordered_wins(st, self._jog_ctx)
         if not wins or not step:
             return
         cur = next(
-            (i for i, c in enumerate(wins) if c.address == st.active_win), None
+            (i for i, c in enumerate(wins) if c.address == anchor), None
         )
         if cur is None:
             cur = -step
@@ -725,6 +736,7 @@ class App:
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
         self._jog_win = nxt.address
+        self._jog_step_at = now
 
     def _jog_after_close(self) -> None:
         """Focus the window right after the just-closed one in jog order."""
@@ -740,6 +752,7 @@ class App:
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
         self._jog_win = nxt.address
+        self._jog_step_at = time.time()
 
     # -- state poll ------------------------------------------------------------
 
