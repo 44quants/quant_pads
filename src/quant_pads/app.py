@@ -161,6 +161,8 @@ class App:
         self._follow_key = None       # sort key of the closed window
         self._screens_off = False     # brightness knob at zero
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
+        self._enc_engaged: set[int] = set()      # encoders mid-turn
+        self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
         self._enc_last: dict[int, float] = {}    # last step time per encoder
 
         try:
@@ -284,25 +286,40 @@ class App:
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
-    def _enc_step(self, idx: int, delta: int, ticks: int = 48,
-                  min_gap: float = 0.20) -> int:
-        """Accumulate fine encoder ticks, emit -1/0/+1 per real twist.
+    def _enc_step(self, idx: int, delta: int, engage: int = 8,
+                  cadence: float = 0.25, idle: float = 0.15) -> int:
+        """Time-normalized stepping: -1/0/+1 per `cadence` while turning.
 
-        The MK2 knobs are detent-free and high-resolution, so a casual
-        nudge is already dozens of ticks: require `ticks` accumulated
-        travel and at least `min_gap` seconds since the last step.
+        The MK2 knobs are detent-free high-resolution encoders, so tick
+        count is proportional to how fast you spin, not how far you want
+        to go.  Once `engage` ticks of travel arrive the knob counts as
+        turning; from then on it emits a step every `cadence` seconds —
+        a slow turn and a wild spin both walk at the same pace.  Motion
+        since the last step decides direction, so reversing mid-turn
+        works; `idle` without ticks disengages.
         """
-        acc = self._enc_accum.get(idx, 0.0) + delta
         now = time.time()
-        if (abs(acc) >= ticks
-                and now - self._enc_last.get(idx, 0.0) >= min_gap):
-            step = 1 if acc > 0 else -1
+        if now - self._enc_last_tick.get(idx, 0.0) > idle:
+            self._enc_accum[idx] = 0.0
+            self._enc_engaged.discard(idx)
+        self._enc_last_tick[idx] = now
+        acc = self._enc_accum.get(idx, 0.0) + delta
+
+        if idx not in self._enc_engaged:
+            self._enc_accum[idx] = acc
+            if abs(acc) < engage:
+                return 0
+            self._enc_engaged.add(idx)
             self._enc_accum[idx] = 0.0
             self._enc_last[idx] = now
-            return step
-        # clamp so a fast spin can't queue up extra steps
-        self._enc_accum[idx] = max(-ticks, min(ticks, acc))
-        return 0
+            return 1 if acc > 0 else -1
+
+        self._enc_accum[idx] = acc
+        if now - self._enc_last.get(idx, 0.0) < cadence:
+            return 0
+        self._enc_accum[idx] = 0.0
+        self._enc_last[idx] = now
+        return 1 if (acc or delta) > 0 else -1
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 7:
