@@ -160,6 +160,7 @@ class App:
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
         self._screens_off = False     # brightness knob at zero
+        self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
 
         try:
             dev.brightness = max(
@@ -282,22 +283,36 @@ class App:
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
+    def _enc_step(self, idx: int, delta: int, ticks: int = 4) -> int:
+        """Accumulate fine encoder ticks, emit -1/0/+1 per full detent."""
+        acc = self._enc_accum.get(idx, 0.0) + delta
+        if abs(acc) < ticks:
+            self._enc_accum[idx] = acc
+            return 0
+        step = 1 if acc > 0 else -1
+        self._enc_accum[idx] = acc - step * ticks
+        return step
+
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 7:
             # 2nd from right: move active window through the ws slots of
             # its monitor's block, wrapping last -> first
-            try:
-                self._move_window_ws(1 if delta > 0 else -1)
-            except Exception as e:
-                print(f"move ws failed: {e}", file=sys.stderr, flush=True)
+            step = self._enc_step(idx, delta)
+            if step:
+                try:
+                    self._move_window_ws(step)
+                except Exception as e:
+                    print(f"move ws failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 6:
             # 3rd from right: move active window to the active ws of the
             # next/prev monitor in spatial order, wrapping around
-            try:
-                self._move_window_mon(1 if delta > 0 else -1)
-            except Exception as e:
-                print(f"move mon failed: {e}", file=sys.stderr, flush=True)
+            step = self._enc_step(idx, delta)
+            if step:
+                try:
+                    self._move_window_mon(step)
+                except Exception as e:
+                    print(f"move mon failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 8:
             # rightmost knob: global LED brightness; at zero the LCDs blank too
