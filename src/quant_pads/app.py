@@ -94,6 +94,7 @@ DICTATION_PAD = 15        # bottom-right pad: push-to-talk / Enter
 DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
+DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
 
 # comm -> display name on the right screen
 AGENT_NAMES = {
@@ -169,7 +170,8 @@ class App:
         self._enc_engaged: set[int] = set()      # encoders mid-turn
         self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
         self._enc_last: dict[int, float] = {}    # last step time per encoder
-        self._dictation = False                  # dictation pad held
+        self._dictation = False                  # dictation recording live
+        self._dict_flash_until = 0.0             # green Enter flash until
 
         try:
             dev.brightness = max(
@@ -212,15 +214,16 @@ class App:
         if self._screens_off:
             return                      # locked: only the dimmer works
         if idx == DICTATION_PAD:
-            # hold >=DICTATION_HOLD -> dictate (visual from first touch);
-            # released sooner -> tap, and two taps send Enter.  Never
-            # touches focus.
+            # hold >=DICTATION_HOLD -> dictate (pad red while recording);
+            # released sooner -> tap (no visual), and two taps send
+            # Enter + a brief green flash.  Never touches focus.
             now = time.time()
             if down:
                 self._pad_held[idx] = now
                 gap = now - self._last_pad_tap.get(idx, -1)
                 self._last_pad_tap[idx] = now
                 if 0.12 < gap < 0.4:
+                    self._dict_flash_until = now + 0.4
                     try:
                         print("dictation pad: enter",
                               file=sys.stderr, flush=True)
@@ -714,9 +717,12 @@ class App:
         mon = self.focused_monitor()
         for idx in range(16):
             if idx == DICTATION_PAD:
-                live = (self._dictation
-                        or DICTATION_PAD in self._pad_held)
-                rgb = DICTATION_LIVE if live else DICTATION_IDLE
+                if self._dictation:
+                    rgb = DICTATION_LIVE
+                elif time.time() < self._dict_flash_until:
+                    rgb = DICTATION_FLASH
+                else:
+                    rgb = DICTATION_IDLE
                 self.dev.set_pad_rgb(idx, *rgb)
                 continue
             if mon is None or idx > 9:
