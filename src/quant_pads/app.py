@@ -344,25 +344,29 @@ class App:
                     print(f"move mon failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 8:
-            # rightmost knob: global LED brightness; at zero the LCDs blank too
-            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.05))
-            if b != self.dev.brightness:
-                self.dev.brightness = b
-                print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
-                # lcd hysteresis: off at 0%, back on only at 100%
-                if b <= 0.0 and not self._screens_off:
-                    self._screens_off = True
-                    self.dev.set_display_backlight(False)
-                elif b >= 1.0 and self._screens_off:
-                    self._screens_off = False
-                    self.dev.set_display_backlight(True)
-                    self._screen_hash = [None, None]   # repaint next tick
-                try:
-                    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-                    with open(STATE_PATH, "w") as fh:
-                        fh.write(f"{b:.3f}")
-                except OSError:
-                    pass
+            # rightmost knob: global LED brightness in 5% steps; at zero
+            # the LCDs blank too
+            step = self._enc_step(idx, delta)
+            if step:
+                b = max(0.0, min(1.0, self.dev.brightness + step * 0.05))
+                if b != self.dev.brightness:
+                    self.dev.brightness = b
+                    print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
+                    # lcd hysteresis: off at 0%, back on only at 100%
+                    if b <= 0.0 and not self._screens_off:
+                        self._screens_off = True
+                        self.dev.set_display_backlight(False)
+                    elif b >= 1.0 and self._screens_off:
+                        self._screens_off = False
+                        self.dev.set_display_backlight(True)
+                        self._screen_hash = [None, None]  # repaint tick
+                    try:
+                        os.makedirs(os.path.dirname(STATE_PATH),
+                                    exist_ok=True)
+                        with open(STATE_PATH, "w") as fh:
+                            fh.write(f"{b:.3f}")
+                    except OSError:
+                        pass
             return
         if idx == 0:
             now = time.time()
