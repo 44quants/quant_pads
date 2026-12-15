@@ -283,6 +283,22 @@ class App:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
     def _on_encoder(self, idx: int, delta: int) -> None:
+        if idx == 7:
+            # 2nd from right: move active window through the ws slots of
+            # its monitor's block, wrapping last -> first
+            try:
+                self._move_window_ws(1 if delta > 0 else -1)
+            except Exception as e:
+                print(f"move ws failed: {e}", file=sys.stderr, flush=True)
+            return
+        if idx == 6:
+            # 3rd from right: move active window to the active ws of the
+            # next/prev monitor in spatial order, wrapping around
+            try:
+                self._move_window_mon(1 if delta > 0 else -1)
+            except Exception as e:
+                print(f"move mon failed: {e}", file=sys.stderr, flush=True)
+            return
         if idx == 8:
             # rightmost knob: global LED brightness; at zero the LCDs blank too
             b = max(0.0, min(1.0, self.dev.brightness + delta * 0.05))
@@ -316,6 +332,35 @@ class App:
                 self._jog_cycle(1 if delta > 0 else -1)
             except Exception as e:
                 print(f"jog failed: {e}", file=sys.stderr, flush=True)
+
+    def _move_window_ws(self, direction: int) -> None:
+        st = hypr.poll()
+        win = next((c for c in st.clients if c.address == st.active_win),
+                   None)
+        if win is None:
+            return
+        slot = (win.workspace_id - 1) % 10 + 1
+        new_slot = (slot - 1 + direction) % 10 + 1
+        print(f"move win -> slot {new_slot}", file=sys.stderr, flush=True)
+        hypr.move_window_slot(new_slot)
+
+    def _move_window_mon(self, direction: int) -> None:
+        st = hypr.poll()
+        if len(st.monitors) < 2:
+            return
+        win = next((c for c in st.clients if c.address == st.active_win),
+                   None)
+        cur = next(
+            (m for m in st.monitors
+             if win is not None and m.active_ws == win.workspace_id),
+            None) or next((m for m in st.monitors if m.focused), None)
+        if cur is None:
+            return
+        target = st.monitors[
+            (st.monitors.index(cur) + direction) % len(st.monitors)]
+        print(f"move win -> mon {target.group} ({target.name})",
+              file=sys.stderr, flush=True)
+        hypr.move_window_monitor(target.name)
 
     def _win_order(self, st) -> dict[int, int]:
         return {m.block: i for i, m in enumerate(st.monitors)}

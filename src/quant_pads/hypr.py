@@ -158,6 +158,18 @@ def close_active() -> None:
     _repl("hl.dispatch(hl.dsp.window.close())")
 
 
+def move_window_slot(slot: int) -> None:
+    """Move the active window to ws slot (1-10) on the focused monitor."""
+    _repl(f"o.workspaces.move_window({slot})()")
+
+
+def move_window_monitor(monitor_name: str) -> None:
+    """Move the focused window to the workspace shown on a monitor."""
+    _repl(
+        f'hl.dispatch(hl.dsp.window.move({{ monitor = "{monitor_name}" }}))'
+    )
+
+
 def spawn_terminal() -> None:
     """Open the default terminal on the focused workspace (SUPER+Enter)."""
     _repl('hl.exec_cmd("omarchy-launch-terminal")')
