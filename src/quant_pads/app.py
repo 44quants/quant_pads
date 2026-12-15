@@ -93,7 +93,7 @@ OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
 # info-mode captions: index = knob 1..8 ("" = unassigned)
 KNOB_INFO = [
-    "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
+    "VOL", "YT-1s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
 # priority order: index = rank, first = highest
@@ -189,6 +189,7 @@ class App:
         self._screens_off = False     # brightness knob at zero
         self._info = False            # help screens (CONTROL toggles)
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
+        self._yt_acc = 0                          # knob2 steps toward a 5s seek
         self._enc_engaged: set[int] = set()      # encoders mid-turn
         self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
         self._enc_last: dict[int, float] = {}    # last step time per encoder
@@ -541,23 +542,31 @@ class App:
                 print(f"volume failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 2:
-            # 2nd from left: seek a playing YouTube video -/+5s (arrows).
-            # Only when a YouTube window is focused, otherwise the keys
-            # would land as stray letters in whatever is.
+            # 2nd from left: seek a playing YouTube video ~-/+1s per
+            # step. YT's arrow keys only do 5s jumps, so 5 steps fire
+            # one arrow — a slow turn scrubs in 5s chunks but the knob
+            # rate is ~1s/detent. Only when a YouTube window is focused,
+            # otherwise the keys would land in whatever is.
             step = self._enc_step(idx, delta, engage=8, cadence=0.12)
             if step:
-                try:
-                    st = self.state
-                    win = next(
-                        (c for c in st.clients
-                         if c.address == st.active_win), None)
-                    if win is not None and "youtube" in win.title.lower():
-                        hypr.send_key("Right" if step > 0 else "Left")
-                    else:
-                        print("seek: focused window is not YouTube",
-                              file=sys.stderr, flush=True)
-                except Exception as e:
-                    print(f"seek failed: {e}", file=sys.stderr, flush=True)
+                self._yt_acc = (step if self._yt_acc * step < 0
+                                else self._yt_acc + step)
+                if abs(self._yt_acc) >= 5:
+                    fwd = self._yt_acc > 0
+                    self._yt_acc = 0
+                    try:
+                        st = self.state
+                        win = next(
+                            (c for c in st.clients
+                             if c.address == st.active_win), None)
+                        if win is not None and "youtube" in win.title.lower():
+                            hypr.send_key("Right" if fwd else "Left")
+                        else:
+                            print("seek: focused window is not YouTube",
+                                  file=sys.stderr, flush=True)
+                    except Exception as e:
+                        print(f"seek failed: {e}", file=sys.stderr,
+                              flush=True)
             return
         if idx == 7:
             # 2nd from right: move active window through the ws slots of
@@ -1186,7 +1195,7 @@ class App:
     def _info_pads(self, c: lcd.Canvas, y0: int) -> None:
         """Pad pictogram + gesture columns for the left info screen."""
         f = self.font_s
-        gx, gy, s = 6, y0 + 2, 5
+        gx, gy, s = 6, y0 + 8, 5
         for r in range(4):
             for col in range(4):
                 x, y = gx + col * (s + 1), gy + r * (s + 1)
