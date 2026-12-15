@@ -286,7 +286,7 @@ class App:
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
-    def _enc_step(self, idx: int, delta: int, engage: int = 16,
+    def _enc_step(self, idx: int, delta: int, engage: int = 32,
                   cadence: float = 0.25, idle: float = 0.15) -> int:
         """Time-normalized stepping: -1/0/+1 per `cadence` while turning.
 
@@ -336,7 +336,7 @@ class App:
         if idx == 6:
             # 3rd from right: move active window to the active ws of the
             # next/prev monitor in spatial order, wrapping around
-            step = self._enc_step(idx, delta, engage=32)
+            step = self._enc_step(idx, delta, engage=64)
             if step:
                 try:
                     self._move_window_mon(step)
