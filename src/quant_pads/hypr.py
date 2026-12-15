@@ -183,3 +183,8 @@ def spawn_browser() -> None:
 def dictation(action: str) -> None:
     """Push-to-talk dictation: omarchy-dictation start|stop."""
     _repl(f'hl.exec_cmd("omarchy-dictation {action}")')
+
+
+def send_enter() -> None:
+    """Emulate an Enter keypress in the focused window."""
+    _repl('hl.exec_cmd("wtype -k Return")')

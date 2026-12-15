@@ -90,7 +90,8 @@ COLORS = {
     "empty":      (10, 10, 12),
 }
 
-DICTATION_PAD = 15        # bottom-right pad: push-to-talk
+DICTATION_PAD = 15        # bottom-right pad: push-to-talk / Enter
+DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
 
@@ -211,15 +212,33 @@ class App:
         if self._screens_off:
             return                      # locked: only the dimmer works
         if idx == DICTATION_PAD:
-            # push-to-talk: hold to record, release to stop; never
-            # touches focus, only the pad LED reacts
-            self._dictation = down
-            try:
-                print(f"dictation {'start' if down else 'stop'}",
-                      file=sys.stderr, flush=True)
-                hypr.dictation("start" if down else "stop")
-            except Exception as e:
-                print(f"dictation failed: {e}", file=sys.stderr, flush=True)
+            # hold >=DICTATION_HOLD -> dictate (visual from first touch);
+            # released sooner -> tap, and two taps send Enter.  Never
+            # touches focus.
+            now = time.time()
+            if down:
+                self._pad_held[idx] = now
+                gap = now - self._last_pad_tap.get(idx, -1)
+                self._last_pad_tap[idx] = now
+                if 0.12 < gap < 0.4:
+                    try:
+                        print("dictation pad: enter",
+                              file=sys.stderr, flush=True)
+                        hypr.send_enter()
+                    except Exception as e:
+                        print(f"enter failed: {e}",
+                              file=sys.stderr, flush=True)
+            else:
+                self._pad_held.pop(idx, None)
+                if self._dictation:
+                    self._dictation = False
+                    try:
+                        print("dictation stop", file=sys.stderr,
+                              flush=True)
+                        hypr.dictation("stop")
+                    except Exception as e:
+                        print(f"dictation failed: {e}",
+                              file=sys.stderr, flush=True)
             return
         if not down:
             self._pad_held.pop(idx, None)
@@ -257,6 +276,17 @@ class App:
             self._pad_held.clear()
             return
         for idx, t0 in list(self._pad_held.items()):
+            if idx == DICTATION_PAD:
+                if not self._dictation and now - t0 >= DICTATION_HOLD:
+                    self._dictation = True
+                    try:
+                        print("dictation start", file=sys.stderr,
+                              flush=True)
+                        hypr.dictation("start")
+                    except Exception as e:
+                        print(f"dictation failed: {e}",
+                              file=sys.stderr, flush=True)
+                continue
             if idx <= 9 and now - t0 >= 0.6:
                 del self._pad_held[idx]
                 try:
@@ -684,8 +714,9 @@ class App:
         mon = self.focused_monitor()
         for idx in range(16):
             if idx == DICTATION_PAD:
-                rgb = (DICTATION_LIVE if self._dictation
-                       else DICTATION_IDLE)
+                live = (self._dictation
+                        or DICTATION_PAD in self._pad_held)
+                rgb = DICTATION_LIVE if live else DICTATION_IDLE
                 self.dev.set_pad_rgb(idx, *rgb)
                 continue
             if mon is None or idx > 9:
