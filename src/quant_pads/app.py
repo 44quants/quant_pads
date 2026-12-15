@@ -181,6 +181,8 @@ class App:
         self._jog_down = False        # jog wheel currently pressed
         self._jog_dirty = False       # wheel turned around/while pressed
         self._jog_dir = 0             # queued jog direction (drained on tick)
+        self._jog_ctx = None          # frozen window order during a jog burst
+        self._jog_ctx_at = 0.0        # ... recomputed after ~1s of silence
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._vol_acc = 0.0           # pending volume % (flushed on tick)
@@ -687,8 +689,8 @@ class App:
         return (order.get(b, 99), rank.get(b, {}).get(c.workspace_id, 99),
                 c.x, c.y, c.address)
 
-    def _ordered_wins(self, st):
-        ctx = self._win_ctx(st)
+    def _ordered_wins(self, st, ctx=None):
+        ctx = ctx or self._win_ctx(st)
         return sorted(st.clients, key=lambda c: self._win_key(c, ctx))
 
     def _active_win_key(self):
@@ -698,12 +700,20 @@ class App:
         return (self._win_key(cl, self._win_ctx(st)) if cl else None)
 
     def _jog_cycle(self, step: int) -> None:
-        """Walk visible-workspace windows: monitor A->H, then position."""
+        """Walk windows in monitor-then-ws order; `step` may be >1 —
+        accumulated wheel detents jump that many windows in one focus."""
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
-        wins = self._ordered_wins(st)
-        if not wins:
+        now = time.time()
+        # freeze the ordering for a whole burst: focusing a window makes
+        # its ws the monitor's "active" one, so a fresh rank map every
+        # step would ping-pong between the two most recent workspaces.
+        if self._jog_ctx is None or now - self._jog_ctx_at > 1.0:
+            self._jog_ctx = self._win_ctx(st)
+        self._jog_ctx_at = now
+        wins = self._ordered_wins(st, self._jog_ctx)
+        if not wins or not step:
             return
         cur = next(
             (i for i, c in enumerate(wins) if c.address == st.active_win), None
@@ -1377,7 +1387,7 @@ class App:
             if self._jog_dir:
                 d, self._jog_dir = self._jog_dir, 0
                 try:
-                    self._jog_cycle(1 if d > 0 else -1)
+                    self._jog_cycle(d)
                 except Exception as e:
                     print(f"jog failed: {e}", file=sys.stderr, flush=True)
             if self._vol_acc:
