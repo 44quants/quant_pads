@@ -25,6 +25,9 @@
 run = "omarchy-launch-files"
 
 [display2]
-serve = "~/.local/bin/qfit serve"
+# serve inside a terminal window: the daemon's agent children (headless
+# opencode etc.) then live in that window's process tree, so the pads
+# keep showing agent activity — and closing the window is the off switch.
+serve = "omarchy-launch-terminal ~/.local/bin/qfit serve"
 port = 8401
 open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quantfit/token)"'

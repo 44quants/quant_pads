@@ -162,7 +162,10 @@ It is re-read on every change, no restart needed.
 run = "omarchy-launch-files"          # plain command, runs on press
 
 [display2]
-serve = "~/.local/bin/qfit serve"     # started only when `port` is down
+# `serve` inside a terminal keeps the daemon's agent children visible
+# to the pads (they'd hang off the session, not a window, otherwise);
+# closing that window is the off switch.
+serve = "omarchy-launch-terminal ~/.local/bin/qfit serve"
 port = 8401
 open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quantfit/token)"'
 ```
