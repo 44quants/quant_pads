@@ -12,8 +12,8 @@ Pad colors (solid, highest priority wins):
     red    — a working AI agent lives there (devin/opencode/... busy)
     blue   — an idle agent lives there
     yellow — a browser window
-    green  — a terminal
     purple — any other window
+    green  — a terminal
     gray   — empty
 
 A group button's LED takes its monitor's highest-priority workspace color.
@@ -80,7 +80,7 @@ DEVIN_DIR = os.path.expanduser("~/.local/share/devin/cli")
 OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
 # priority order: index = rank, first = highest
-PRIORITY = ["agent_busy", "agent_idle", "browser", "term", "other", "empty"]
+PRIORITY = ["agent_busy", "agent_idle", "browser", "other", "term", "empty"]
 COLORS = {
     "agent_busy": (127, 0, 0),
     "agent_idle": (0, 30, 127),
@@ -192,10 +192,10 @@ class App:
         klasses = self.state.ws_klasses.get(ws_id, set())
         if klasses & self.cfg["browser_classes"]:
             return "browser"
-        if klasses & self.cfg["terminal_classes"]:
-            return "term"
         if self.state.ws_windows.get(ws_id, 0) > 0:
-            return "other"
+            if klasses - self.cfg["terminal_classes"]:
+                return "other"
+            return "term"
         return "empty"
 
     # -- maschine events (reader thread) ---------------------------------------
