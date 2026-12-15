@@ -664,40 +664,32 @@ class App:
         hypr.move_window_monitor(target.name)
 
     def _win_ctx(self, st):
-        """(monitor order, chosen ws per monitor) for the jog cycle.
+        """(monitor order, ws rank per monitor) for the jog cycle.
 
-        Each monitor contributes only the windows on its *visible*
-        workspace — crossing to the next monitor lands on the first app
-        of whatever that monitor is showing, not its lowest-numbered
-        workspace. A monitor whose visible ws is empty contributes its
-        first ws that has windows; a monitor with no windows at all
-        contributes nothing.
+        Per monitor, workspaces sort with the *visible* one first, then
+        the rest ascending — so crossing to the next monitor lands on
+        the first app of whatever that monitor is showing, not its
+        lowest-numbered workspace.
         """
         order = {m.block: i for i, m in enumerate(st.monitors)}
-        mon_ws = {m.block: m.active_ws for m in st.monitors}
-        have = {}
-        for c in st.clients:
-            have.setdefault((c.workspace_id - 1) // 10, set()).add(
-                c.workspace_id)
-        chosen = {
-            b: (aws if aws in ws else min(ws))
-            for b, aws in mon_ws.items()
-            if (ws := have.get(b))
-        }
-        return order, chosen
+        rank = {}
+        for m in st.monitors:
+            ws = sorted({c.workspace_id for c in st.clients
+                         if (c.workspace_id - 1) // 10 == m.block})
+            rank[m.block] = {
+                w: i for i, w in enumerate(
+                    [m.active_ws] + [w for w in ws if w != m.active_ws])}
+        return order, rank
 
     def _win_key(self, c, ctx):
-        order, _ = ctx
-        return (order.get((c.workspace_id - 1) // 10, 99),
+        order, rank = ctx
+        b = (c.workspace_id - 1) // 10
+        return (order.get(b, 99), rank.get(b, {}).get(c.workspace_id, 99),
                 c.x, c.y, c.address)
 
     def _ordered_wins(self, st):
         ctx = self._win_ctx(st)
-        _, chosen = ctx
-        return sorted(
-            (c for c in st.clients
-             if c.workspace_id == chosen.get((c.workspace_id - 1) // 10)),
-            key=lambda c: self._win_key(c, ctx))
+        return sorted(st.clients, key=lambda c: self._win_key(c, ctx))
 
     def _active_win_key(self):
         """Sort key of the currently focused window, for post-close jump."""

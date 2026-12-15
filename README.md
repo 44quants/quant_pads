@@ -45,11 +45,13 @@ the knobs drive the tools around them.
  Buttons above the screens    -> user-defined, see "Display buttons" below
    display1..display8 (left to right), bound in buttons.toml
 
- Jog wheel                    -> cycles apps on each monitor's *visible*
-                                 workspace, left->right, mon A->H; a monitor
-                                 whose visible ws is empty lends its first
-                                 ws with windows. Press = close focused
-                                 window, auto-advance to the next app
+ Jog wheel                    -> cycles every app: per monitor, the
+                                 *visible* workspace's apps first, then its
+                                 other workspaces ascending; then the next
+                                 monitor (again active ws first). Windows
+                                 sort left->right, monitors A->H.
+                                 Press = close focused window,
+                                 auto-advance to the next app
  Knob 1 (leftmost)            -> system volume (wpctl)
  Knob 2                       -> YouTube seek -/+5s (arrow keys, one per 3 knob steps; needs the YT window focused)
  Knob 6                       -> move focused window to next/prev monitor
