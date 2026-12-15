@@ -286,17 +286,17 @@ class App:
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
-    def _enc_step(self, idx: int, delta: int, engage: int = 8,
+    def _enc_step(self, idx: int, delta: int, engage: int = 16,
                   cadence: float = 0.25, idle: float = 0.15) -> int:
         """Time-normalized stepping: -1/0/+1 per `cadence` while turning.
 
         The MK2 knobs are detent-free high-resolution encoders, so tick
         count is proportional to how fast you spin, not how far you want
-        to go.  Once `engage` ticks of travel arrive the knob counts as
-        turning; from then on it emits a step every `cadence` seconds —
-        a slow turn and a wild spin both walk at the same pace.  Motion
-        since the last step decides direction, so reversing mid-turn
-        works; `idle` without ticks disengages.
+        to go.  A step needs `engage` ticks of travel and fires no
+        faster than once per `cadence` — a slow turn is tick-limited, a
+        wild spin is cadence-limited.  Motion since the last step
+        decides direction, so reversing mid-turn works; `idle` without
+        ticks disengages.
         """
         now = time.time()
         if now - self._enc_last_tick.get(idx, 0.0) > idle:
@@ -315,11 +315,12 @@ class App:
             return 1 if acc > 0 else -1
 
         self._enc_accum[idx] = acc
-        if now - self._enc_last.get(idx, 0.0) < cadence:
+        if (abs(acc) < engage
+                or now - self._enc_last.get(idx, 0.0) < cadence):
             return 0
         self._enc_accum[idx] = 0.0
         self._enc_last[idx] = now
-        return 1 if (acc or delta) > 0 else -1
+        return 1 if acc > 0 else -1
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 7:
