@@ -102,6 +102,9 @@ DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
 DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
+SPACE_PAD = 12                # bottom-left pad: Space
+SPACE_FLASH = (160, 110, 0)   # brief yellow on tap
+SPACE_DEBOUNCE = 0.15         # ignore re-presses within this window
 
 # comm -> display name on the right screen
 AGENT_NAMES = {
@@ -179,6 +182,8 @@ class App:
         self._enc_last: dict[int, float] = {}    # last step time per encoder
         self._dictation = False                  # dictation recording live
         self._dict_flash_until = 0.0             # green Enter flash until
+        self._space_flash_until = 0.0            # yellow Space flash until
+        self._last_space_tap = 0.0               # debounce for space pad
 
         try:
             dev.brightness = max(
@@ -248,6 +253,22 @@ class App:
                         hypr.dictation("stop")
                     except Exception as e:
                         print(f"dictation failed: {e}",
+                              file=sys.stderr, flush=True)
+            return
+        if idx == SPACE_PAD:
+            # single firm tap -> Space; debounce kills pad bounce so a
+            # hit can't double-fire.  Dark at rest, yellow flash on tap.
+            if down:
+                now = time.time()
+                if now - self._last_space_tap >= SPACE_DEBOUNCE:
+                    self._last_space_tap = now
+                    self._space_flash_until = now + 0.4
+                    try:
+                        print("space pad: key", file=sys.stderr,
+                              flush=True)
+                        hypr.send_space()
+                    except Exception as e:
+                        print(f"space failed: {e}",
                               file=sys.stderr, flush=True)
             return
         if not down:
@@ -742,6 +763,11 @@ class App:
                     rgb = DICTATION_FLASH
                 else:
                     rgb = DICTATION_IDLE
+                self.dev.set_pad_rgb(idx, *rgb)
+                continue
+            if idx == SPACE_PAD:
+                rgb = (SPACE_FLASH if time.time() < self._space_flash_until
+                       else (0, 0, 0))
                 self.dev.set_pad_rgb(idx, *rgb)
                 continue
             if mon is None or idx > 9:

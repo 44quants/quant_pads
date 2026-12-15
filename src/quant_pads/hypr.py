@@ -191,3 +191,8 @@ def dictation(action: str) -> None:
 def send_enter() -> None:
     """Emulate an Enter keypress in the focused window."""
     _repl('hl.exec_cmd("wtype -k Return")')
+
+
+def send_space() -> None:
+    """Emulate a Space keypress in the focused window."""
+    _repl('hl.exec_cmd("wtype -k space")')
