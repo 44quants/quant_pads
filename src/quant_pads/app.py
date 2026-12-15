@@ -542,16 +542,15 @@ class App:
                 print(f"volume failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 2:
-            # 2nd from left: seek a playing YouTube video ~-/+1s per
-            # step. YT's arrow keys only do 5s jumps, so 5 steps fire
-            # one arrow — a slow turn scrubs in 5s chunks but the knob
-            # rate is ~1s/detent. Only when a YouTube window is focused,
-            # otherwise the keys would land in whatever is.
+            # 2nd from left: seek a playing YouTube video. YT's arrow
+            # keys only do 5s jumps, so 3 steps fire one arrow — the
+            # knob rate is ~1.7s/detent. Only when a YouTube window is
+            # focused, otherwise the keys would land in whatever is.
             step = self._enc_step(idx, delta, engage=8, cadence=0.12)
             if step:
                 self._yt_acc = (step if self._yt_acc * step < 0
                                 else self._yt_acc + step)
-                if abs(self._yt_acc) >= 5:
+                if abs(self._yt_acc) >= 3:
                     fwd = self._yt_acc > 0
                     self._yt_acc = 0
                     try:
