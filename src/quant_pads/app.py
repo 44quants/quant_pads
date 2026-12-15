@@ -759,8 +759,10 @@ class App:
                 # signals — their idle process chatter trips the generic
                 # cpu/io thresholds and pins the ws "active" forever.
                 db_agents = agents & {"devin", "opencode"}
+                dlevel = (self._devin_live(tree_pids)
+                          if "devin" in agents else 0)
                 want = (
-                    ("devin" in agents and self._devin_live(tree_pids))
+                    dlevel > 0
                     or ("opencode" in agents and (
                         self._opencode_live(tree_pids)
                         or self._agent_fresh("opencode", tree_pids, now)))
@@ -770,7 +772,9 @@ class App:
                         or any(self._agent_fresh(a, tree_pids, now)
                                for a in agents)))
                 )
-                if want and db_agents:
+                if ("devin" in agents and dlevel == 2) or (
+                        want and "devin" not in agents
+                        and "opencode" in agents):
                     self._db_hold[ws_id] = now
                 # debounce: active only after 2 consecutive active polls;
                 # db agents get an ~8s hold — the model's silent thinking
@@ -874,19 +878,21 @@ class App:
         except sqlite3.Error:
             return False
 
-    def _devin_live(self, pids: set[int]) -> bool:
-        """Any devin session in this tree is mid-turn. Signals, all from
-        sessions.db:
+    def _devin_live(self, pids: set[int]) -> int:
+        """0 = idle, 1 = recent streamed activity, 2 = structurally
+        mid-turn. Signals, all from sessions.db:
 
+        - a prompt is unanswered: the newest message_nodes row is
+          role 'user' — the model owes a response, however long it
+          thinks before streaming anything (capped at 15min so a
+          dead session can't pin the pad forever)
         - a tool is in flight: a recent 'tool:' live row whose
-          tool_call_state row is missing or not yet final (in-flight
-          calls have no completed/failed update yet)
-        - a streamed item began recently: thought:/text:/tool: row
-          started_at is fresh — thinking streams as 'thought:' rows
-        - a prompt was submitted recently: covers the silent span
-          between submit and the first streamed token
-        - sessions.last_activity_at fresh: row/tool commits; it freezes
-          while waiting for user input.
+          tool_call_state row is missing or not yet final
+        - level 1 only: a streamed item began recently
+          (thought:/text:/tool: live rows) or last_activity_at is fresh.
+
+        2 arms the idle-hold; 1 doesn't, so the pad releases ~12s after
+        the final message instead of lingering on stale timestamps.
         """
         sessions = []
         for f in glob.glob(DEVIN_DIR + "/session_locks/*.lock"):
@@ -897,12 +903,25 @@ class App:
             except (OSError, ValueError):
                 continue
         if not sessions:
-            return False
+            return 0
+        level = 0
         try:
             db = sqlite3.connect(
                 f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True)
             try:
                 for s in sessions:
+                    if db.execute(
+                            "SELECT 1 FROM message_nodes"
+                            " WHERE session_id=?"
+                            " AND json_extract(chat_message,'$.role')"
+                            "     ='user'"
+                            " AND created_at > unixepoch('now','-900 seconds')"
+                            " AND created_at > COALESCE((SELECT"
+                            "   max(created_at) FROM message_nodes"
+                            "   WHERE session_id=? AND json_extract("
+                            "     chat_message,'$.role')='assistant'),0)"
+                            " LIMIT 1", (s, s)).fetchone():
+                        return 2
                     if db.execute(
                             "SELECT 1 FROM live_row_times l"
                             " WHERE l.session_id=?"
@@ -917,33 +936,26 @@ class App:
                             "                    '$.status')"
                             "       IN ('completed','failed','cancelled'))"
                             " LIMIT 1", (s,)).fetchone():
-                        return True
-                    if db.execute(
-                            "SELECT 1 FROM live_row_times"
-                            " WHERE session_id=?"
-                            " AND julianday(started_at)"
-                            "     > julianday('now','-15 seconds')"
-                            " LIMIT 1", (s,)).fetchone():
-                        return True
-                    if db.execute(
-                            "SELECT 1 FROM prompt_history"
-                            " WHERE session_id=?"
-                            " AND CAST(timestamp AS INTEGER)"
-                            "     > unixepoch('now','-60 seconds')"
-                            " LIMIT 1", (s,)).fetchone():
-                        return True
+                        return 2
                 ph = ",".join("?" * len(sessions))
                 if db.execute(
+                        f"SELECT 1 FROM live_row_times"
+                        f" WHERE session_id IN ({ph})"
+                        " AND julianday(started_at)"
+                        "     > julianday('now','-12 seconds')"
+                        " LIMIT 1", tuple(sessions)).fetchone():
+                    level = 1
+                elif db.execute(
                         f"SELECT 1 FROM sessions WHERE id IN ({ph})"
                         " AND CAST(last_activity_at AS INTEGER)"
                         "     > unixepoch('now','-12 seconds')"
                         " LIMIT 1", tuple(sessions)).fetchone():
-                    return True
+                    level = 1
             finally:
                 db.close()
         except sqlite3.Error:
             pass
-        return False
+        return level
 
     # -- pads & groups ---------------------------------------------------------
 

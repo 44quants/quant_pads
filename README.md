@@ -120,19 +120,18 @@ A workspace counts as an *agent workspace* when a window class, title or
 process in its tree matches `agent_comms`/`agent_classes`. It is *active*
 when any of these holds for two consecutive polls:
 
-- **Devin / OpenCode** — db-scoped, no heuristics: an in-flight tool call
-  or a turn still streaming. Devin (`sessions.db`): a `tool:` live row
-  without a final `tool_call_state` row (tool in flight), any
-  `live_row_times` row fresh (`thought:`/`text:` items stream live —
-  that's what shows "thinking"), `prompt_history` fresh (covers the
-  silent span between submit and first token), or
-  `sessions.last_activity_at` fresh (it freezes while the session waits
-  for input). OpenCode: a `session_part` in
-  `streaming`/`running`/`pending` state, or the newest assistant message
-  unfinished or ending in `tool-calls` — scoped to the ws via the
-  processes' cwd → `session_v2.directory`; plus `opencode.db` mtime.
-  Both get an ~8s hold below the busy threshold so the model's silent
-  thinking gaps between DB writes don't flap the pad.
+- **Devin / OpenCode** — db-scoped, no heuristics. Devin (`sessions.db`)
+  reports three levels: *mid-turn* = the newest `message_nodes` row is
+  `role:user` (a prompt is owed a response — covers silent thinking
+  before the first token, no timeout) or a `tool:` live row has no
+  final `tool_call_state` row (tool in flight); *streaming* = a
+  `live_row_times` row or `sessions.last_activity_at` is fresh.
+  OpenCode: a `session_part` in `streaming`/`running`/`pending` state,
+  or the newest assistant message unfinished or ending in `tool-calls`
+  — scoped to the ws via the processes' cwd → `session_v2.directory`;
+  plus `opencode.db` mtime. A structurally-open turn gets an ~8s hold
+  so silent gaps between writes don't flap the pad; plain streaming
+  activity doesn't, so the pad releases ~12s after the last output.
 - **everything else** — tree CPU above `agent_busy_cpu`, smoothed io
   above `agent_io_bps`, or a fresh agent log (`agent_log_dirs`).
 
