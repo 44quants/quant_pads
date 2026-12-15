@@ -663,25 +663,50 @@ class App:
               file=sys.stderr, flush=True)
         hypr.move_window_monitor(target.name)
 
-    def _win_order(self, st) -> dict[int, int]:
-        return {m.block: i for i, m in enumerate(st.monitors)}
+    def _win_ctx(self, st):
+        """(monitor order, chosen ws per monitor) for the jog cycle.
 
-    def _win_key(self, c, order):
+        Each monitor contributes only the windows on its *visible*
+        workspace — crossing to the next monitor lands on the first app
+        of whatever that monitor is showing, not its lowest-numbered
+        workspace. A monitor whose visible ws is empty contributes its
+        first ws that has windows; a monitor with no windows at all
+        contributes nothing.
+        """
+        order = {m.block: i for i, m in enumerate(st.monitors)}
+        mon_ws = {m.block: m.active_ws for m in st.monitors}
+        have = {}
+        for c in st.clients:
+            have.setdefault((c.workspace_id - 1) // 10, set()).add(
+                c.workspace_id)
+        chosen = {
+            b: (aws if aws in ws else min(ws))
+            for b, aws in mon_ws.items()
+            if (ws := have.get(b))
+        }
+        return order, chosen
+
+    def _win_key(self, c, ctx):
+        order, _ = ctx
         return (order.get((c.workspace_id - 1) // 10, 99),
-                c.workspace_id, c.x, c.y, c.address)
+                c.x, c.y, c.address)
 
     def _ordered_wins(self, st):
-        order = self._win_order(st)
-        return sorted(st.clients, key=lambda c: self._win_key(c, order))
+        ctx = self._win_ctx(st)
+        _, chosen = ctx
+        return sorted(
+            (c for c in st.clients
+             if c.workspace_id == chosen.get((c.workspace_id - 1) // 10)),
+            key=lambda c: self._win_key(c, ctx))
 
     def _active_win_key(self):
         """Sort key of the currently focused window, for post-close jump."""
         st = hypr.poll()
         cl = next((c for c in st.clients if c.address == st.active_win), None)
-        return (self._win_key(cl, self._win_order(st)) if cl else None)
+        return (self._win_key(cl, self._win_ctx(st)) if cl else None)
 
     def _jog_cycle(self, step: int) -> None:
-        """Walk every open window: monitor A->H, then ws slot, then position."""
+        """Walk visible-workspace windows: monitor A->H, then position."""
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
@@ -692,10 +717,7 @@ class App:
             (i for i, c in enumerate(wins) if c.address == st.active_win), None
         )
         if cur is None:
-            aws = next((m.active_ws for m in st.monitors if m.focused), None)
-            cur = next(
-                (i for i, c in enumerate(wins) if c.workspace_id == aws), -step
-            )
+            cur = -step
         nxt = wins[(cur + step) % len(wins)]
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
@@ -708,8 +730,8 @@ class App:
         if not wins:
             return
         key = self._follow_key
-        order = self._win_order(st)
-        nxt = (next((c for c in wins if self._win_key(c, order) > key), wins[0])
+        ctx = self._win_ctx(st)
+        nxt = (next((c for c in wins if self._win_key(c, ctx) > key), wins[0])
                if key is not None else wins[0])
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
