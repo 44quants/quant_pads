@@ -1190,15 +1190,15 @@ class App:
         for r in range(4):
             for col in range(4):
                 x, y = gx + col * (s + 1), gy + r * (s + 1)
-                n = 13 + col - 4 * r              # MK2: top row 13-16
+                n = 4 * r + col + 1               # MK2: bottom row 13-16
                 if n in (13, 16):
                     c.fill_rect(x, y, s, s)
                 else:
                     c.frame_rect(x, y, s, s)
         for y, a, b in (
-            (y0 + 3, "TAP:WS", "2x:TERM"),
-            (y0 + 15, "HOLD:WEB", "13:MEDIA"),
-            (y0 + 27, "16H:DICT", "16X2:ENT"),
+            (y0 + 3, "TAP:WS", "13:PLAY"),
+            (y0 + 15, "HOLD:WEB", "16:DICT"),
+            (y0 + 27, "2x:TERM", "16X2:ENTER"),
         ):
             c.text(38, y, a, f)
             c.text(140, y, b, f)
@@ -1207,10 +1207,10 @@ class App:
         """Icon rows for the non-pad controls (right info screen)."""
         f = self.font_s
         for i, (icon, a, b) in enumerate((
-            ("jog", "TURN:CYCLE", "CLICK:CLOSE"),
             ("grp", "A-H:MONITOR", None),
-            ("lock", "0%:LOCK", "100%:UNLOCK"),
+            ("jog", "WHEEL:CYCLE", "CLICK:CLOSE"),
             ("info", "CTRL:INFO", "SHIFT:PEEK"),
+            ("lock", "DIM 0%:LOCK", "100%:UNLOCK"),
         )):
             y = y0 + 1 + i * 10
             self._icon(c, 4, y, icon)
