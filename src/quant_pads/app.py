@@ -93,23 +93,8 @@ OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
 # info-mode captions: index = knob 1..8 ("" = unassigned)
 KNOB_INFO = [
-    "VOL", "YT-10s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
+    "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
-# info-mode middle lines: left screen / right screen (26 cols max)
-INFO_LINES = (
-    (
-        "PAD TAP:WS  2xTAP:TERMINAL",
-        "PAD HOLD:BROWSER JOG:CYCLE",
-        "JOG CLICK:CLOSE GRP A-H:MON",
-        "DIM 0%:LOCK  100%:UNLOCK",
-    ),
-    (
-        "PAD13 TAP:MEDIA PLAY/PAUSE",
-        "PAD16 HOLD:DICT 2xTAP:ENTER",
-        "REC BLINKS RED GRN:ENTER",
-        "CTRL:INFO SHIFT-HELD:PEEK",
-    ),
-)
 
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "other", "term", "empty"]
@@ -555,7 +540,7 @@ class App:
                 print(f"volume failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 2:
-            # 2nd from left: seek a playing YouTube video -/+10s (j/l).
+            # 2nd from left: seek a playing YouTube video -/+5s (arrows).
             # Only when a YouTube window is focused, otherwise the keys
             # would land as stray letters in whatever is.
             step = self._enc_step(idx, delta, engage=8, cadence=0.12)
@@ -566,7 +551,7 @@ class App:
                         (c for c in st.clients
                          if c.address == st.active_win), None)
                     if win is not None and "youtube" in win.title.lower():
-                        hypr.send_key("l" if step > 0 else "j")
+                        hypr.send_key("Right" if step > 0 else "Left")
                     else:
                         print("seek: focused window is not YouTube",
                               file=sys.stderr, flush=True)
@@ -1150,8 +1135,10 @@ class App:
             c.text(x0 + (colw - tw) // 2, 1, cap, f, on=False)
         y1 = f.height + 3
         c.fill_rect(0, y1, lcd.WIDTH, 1)
-        for i, ln in enumerate(INFO_LINES[half]):
-            c.text(3, y1 + 2 + i * (f.height + 1), ln, f)
+        if half == 0:
+            self._info_pads(c, y1 + 1)
+        else:
+            self._info_ctrls(c, y1 + 1)
         y2 = lcd.HEIGHT - f.height - 4
         c.fill_rect(0, y2, lcd.WIDTH, 1)
         for i in range(4):
@@ -1161,6 +1148,60 @@ class App:
             x0 = i * colw
             tw = len(cap) * (f.width + 1)
             c.text(x0 + (colw - tw) // 2, y2 + 2, cap, f)
+
+    def _info_pads(self, c: lcd.Canvas, y0: int) -> None:
+        """Pad pictogram + gesture columns for the left info screen."""
+        f = self.font_s
+        gx, gy, s = 6, y0 + 2, 5
+        for r in range(4):
+            for col in range(4):
+                x, y = gx + col * (s + 1), gy + r * (s + 1)
+                n = 13 + col - 4 * r              # MK2: top row 13-16
+                if n in (13, 16):
+                    c.fill_rect(x, y, s, s)
+                else:
+                    c.frame_rect(x, y, s, s)
+        for y, a, b in (
+            (y0 + 3, "TAP:WS", "2x:TERM"),
+            (y0 + 15, "HOLD:WEB", "13:MEDIA"),
+            (y0 + 27, "16H:DICT", "16X2:ENT"),
+        ):
+            c.text(38, y, a, f)
+            c.text(140, y, b, f)
+
+    def _info_ctrls(self, c: lcd.Canvas, y0: int) -> None:
+        """Icon rows for the non-pad controls (right info screen)."""
+        f = self.font_s
+        for i, (icon, a, b) in enumerate((
+            ("jog", "TURN:CYCLE", "CLICK:CLOSE"),
+            ("grp", "A-H:MONITOR", None),
+            ("lock", "0%:LOCK", "100%:UNLOCK"),
+            ("info", "CTRL:INFO", "SHIFT:PEEK"),
+        )):
+            y = y0 + 1 + i * 10
+            self._icon(c, 4, y, icon)
+            c.text(16, y, a, f)
+            if b:
+                c.text(132, y, b, f)
+
+    def _icon(self, c: lcd.Canvas, x: int, y: int, kind: str) -> None:
+        if kind == "jog":
+            for i in range(8):
+                for j in range(8):
+                    d2 = (i - 3.5) ** 2 + (j - 3.5) ** 2
+                    if 5 <= d2 <= 12:
+                        c.set(x + i, y + j)
+            c.set(x + 6, y)
+            c.set(x + 7, y + 1)
+        elif kind == "grp":
+            for dx, dy in ((0, 0), (5, 0), (0, 5), (5, 5)):
+                c.fill_rect(x + dx, y + dy, 3, 3)
+        elif kind == "lock":
+            c.frame_rect(x + 2, y, 4, 4)
+            c.fill_rect(x + 1, y + 3, 6, 5)
+        elif kind == "info":
+            c.frame_rect(x, y, 8, 8)
+            c.text(x + 3, y + 1, "i", self.font_s)
 
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens or self._screens_off:

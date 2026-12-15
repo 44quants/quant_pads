@@ -35,7 +35,7 @@ is straightforward — see *Customization*.
  Jog wheel                    -> global window cycler (mon A->H, ws, x/y),
                                  press = close focused window, auto-advance
  Knob 1 (leftmost)            -> system volume (wpctl)
- Knob 2                       -> YouTube seek -/+10s (j/l; needs the YT window focused)
+ Knob 2                       -> YouTube seek -/+5s (arrow keys; needs the YT window focused)
  Knob 6                       -> move focused window to next/prev monitor
  Knob 7                       -> move focused window to next/prev ws slot
  Knob 8 (rightmost)           -> LED brightness; 0% locks the unit, 100% unlocks
@@ -79,7 +79,7 @@ everything else is dimmed.
 - **Info mode** — `CONTROL` toggles it, holding `SHIFT` peeks. NI-style
   help layout: boxed captions for the 4 display buttons across the top
   (derived from each binding's command, or an explicit `label` field in
-  buttons.toml), the pad/jog/group/lock cheat-sheet between solid
+  buttons.toml), the pad pictogram + icon cheat-sheet between solid
   dividers, and knob captions along the bottom under each knob.
 
 ## How it works
