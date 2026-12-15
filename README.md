@@ -45,11 +45,12 @@ the knobs drive the tools around them.
  Buttons above the screens    -> user-defined, see "Display buttons" below
    display1..display8 (left to right), bound in buttons.toml
 
- Jog wheel                    -> cycles every app: per monitor, the
-                                 *visible* workspace's apps first, then its
-                                 other workspaces ascending; then the next
-                                 monitor (again active ws first). Windows
-                                 sort left->right, monitors A->H.
+ Jog wheel                    -> cycles every app: monitors A->H,
+                                 workspaces ascending inside each, windows
+                                 left->right inside each ws. Guest
+                                 workspaces (kept on a host monitor after
+                                 theirs was unplugged) sort under the host;
+                                 scratchpad apps ride at the tail.
                                  Press = close focused window,
                                  auto-advance to the next app
  Knob 1 (leftmost)            -> system volume (wpctl)

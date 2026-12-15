@@ -199,10 +199,14 @@ class MaschineMK2:
             if new == old:
                 continue
             delta = new - old
-            if delta > wraps[i] // 2:
+            half = wraps[i] // 2
+            if delta > half:
                 delta -= wraps[i]
-            elif delta < -wraps[i] // 2:
+            elif delta < -half:
                 delta += wraps[i]
+            elif delta == half or delta == -half:
+                # exactly half a wrap — direction is unknowable
+                delta = 0
             self._enc_values[i] = new
             if delta:
                 self.on_encoder(i, max(-4, min(4, delta)))

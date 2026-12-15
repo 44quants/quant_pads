@@ -61,6 +61,7 @@ class Client:
 class State:
     monitors: list[Monitor] = field(default_factory=list)
     ws_windows: dict[int, int] = field(default_factory=dict)   # ws id -> windows
+    ws_monitor: dict[int, str] = field(default_factory=dict)   # ws id -> host
     ws_pids: dict[int, set[int]] = field(default_factory=dict)  # ws id -> pids
     ws_klasses: dict[int, set[str]] = field(default_factory=dict)
     clients: list[Client] = field(default_factory=list)
@@ -112,14 +113,13 @@ def poll() -> State:
         for ws in json.loads(_hyprctl("workspaces", "-j") or "[]"):
             if ws["id"] > 0:
                 st.ws_windows[ws["id"]] = ws.get("windows", 0)
+                st.ws_monitor[ws["id"]] = ws.get("monitor", "")
     except (json.JSONDecodeError, KeyError):
         pass
 
     try:
         for c in json.loads(_hyprctl("clients", "-j") or "[]"):
             ws_id = c.get("workspace", {}).get("id", 0)
-            if ws_id <= 0:
-                continue
             cli = Client(
                 address=c.get("address", ""),
                 pid=c.get("pid", 0),
@@ -130,6 +130,10 @@ def poll() -> State:
                 y=(c.get("at") or [0, 0])[1],
             )
             st.clients.append(cli)
+            # ws_id <= 0 is a special/scratchpad workspace: the jog can
+            # reach those windows, but they carry no pad/agent state
+            if ws_id <= 0:
+                continue
             st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
             st.ws_klasses.setdefault(ws_id, set()).add(cli.klass)
     except (json.JSONDecodeError, KeyError):

@@ -193,6 +193,7 @@ class App:
         self._pad_held: dict[int, float] = {}       # pad idx -> press start
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow_key = None       # sort key of the closed window
+        self._follow_ctx = None       # ordering that key was computed under
         self._screens_off = False     # brightness knob at zero
         self._info = False            # help screens (CONTROL toggles)
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
@@ -373,7 +374,8 @@ class App:
                     try:
                         # anchor BEFORE close: by the time close_active
                         # returns, activewindow may already be cleared
-                        self._follow_key = self._active_win_key()
+                        self._follow_key, self._follow_ctx = \
+                            self._active_win_key()
                         self._follow_at = time.time() + 0.4
                         print("jog click: close window",
                               file=sys.stderr, flush=True)
@@ -634,8 +636,10 @@ class App:
             self._last_jog_at = now
             # queue the step; the main loop drains it at tick rate.
             # hypr.poll() per report would spawn 4 hyprctl calls per
-            # tick — a flood while the wheel spins.
-            self._jog_dir += 1 if delta > 0 else -1
+            # tick — a flood while the wheel spins. Accumulate the real
+            # rotation (delta), not one step per report — a report can
+            # carry several counts when the wheel moves fast.
+            self._jog_dir += delta
 
     def _move_window_ws(self, direction: int) -> None:
         st = hypr.poll()
@@ -667,57 +671,82 @@ class App:
         hypr.move_window_monitor(target.name)
 
     def _win_ctx(self, st):
-        """(monitor order, ws rank per monitor) for the jog cycle.
+        """(monitor order, ws rank per monitor, host lookups) for the jog.
 
-        Per monitor, workspaces sort with the *visible* one first, then
-        the rest ascending — so crossing to the next monitor lands on
-        the first app of whatever that monitor is showing, not its
-        lowest-numbered workspace.
+        Per monitor, workspaces sort plain ascending — a stable,
+        monotonic order that does not depend on which ws is shown.
+        Ranking by the shown ws (first or rotated) is self-mutating:
+        every jogged-to workspace becomes the monitor's active one, so
+        each ctx rebuild reshuffles the cycle mid-walk and hops appear
+        to go backwards. `name_pos`/`ws_monitor` place "guest"
+        workspaces (kept on a host monitor after their own was
+        unplugged — their ids still belong to the absent block) under
+        the monitor actually showing them, instead of a dead tail.
         """
         order = {m.block: i for i, m in enumerate(st.monitors)}
+        name_pos = {m.name: i for i, m in enumerate(st.monitors)}
         rank = {}
         for m in st.monitors:
             ws = sorted({c.workspace_id for c in st.clients
                          if (c.workspace_id - 1) // 10 == m.block})
-            rank[m.block] = {
-                w: i for i, w in enumerate(
-                    [m.active_ws] + [w for w in ws if w != m.active_ws])}
-        return order, rank
+            rank[m.block] = {w: i for i, w in enumerate(ws)}
+        return order, rank, name_pos, st.ws_monitor
 
     def _win_key(self, c, ctx):
-        order, rank = ctx
+        order, rank, name_pos, ws_mon = ctx
         b = (c.workspace_id - 1) // 10
-        return (order.get(b, 99), rank.get(b, {}).get(c.workspace_id, 99),
-                c.x, c.y, c.address)
+        if b in order:
+            return (order[b], rank.get(b, {}).get(c.workspace_id, 99),
+                    c.x, c.y, c.address)
+        # unowned block (guest ws or a scratchpad): sort under the
+        # monitor actually hosting the workspace, after its own
+        return (name_pos.get(ws_mon.get(c.workspace_id, ""), 99),
+                99, c.x, c.y, c.address)
 
     def _ordered_wins(self, st, ctx=None):
         ctx = ctx or self._win_ctx(st)
         return sorted(st.clients, key=lambda c: self._win_key(c, ctx))
 
     def _active_win_key(self):
-        """Sort key of the currently focused window, for post-close jump."""
+        """(sort key, ctx) of the focused window, for post-close jump.
+
+        The ctx is kept alongside the key: comparing keys from two
+        different ctx snapshots is meaningless — ranks shift whenever
+        the workspace set changes between the two polls.
+        """
         st = hypr.poll()
+        ctx = self._win_ctx(st)
         cl = next((c for c in st.clients if c.address == st.active_win), None)
-        return (self._win_key(cl, self._win_ctx(st)) if cl else None)
+        return (self._win_key(cl, ctx) if cl else None), ctx
 
     def _jog_cycle(self, step: int) -> None:
         """Walk windows in monitor-then-ws order; `step` may be >1 —
-        accumulated wheel detents jump that many windows in one focus."""
+        accumulated wheel counts jump that many windows in one focus."""
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
         now = time.time()
         # Freeze the ordering while the walk is "in progress". The anchor
         # is the window the last step placed — focus still sits there,
-        # or it was stolen back within ~0.8s (follow_mouse refocuses the
-        # window under the cursor when a ws flips). A stale anchor would
-        # reshuffle ranks per step and ping-pong between workspaces.
+        # it was stolen back within ~0.8s, or it moved to *another window
+        # on the same ws* — the signature of follow_mouse refocusing the
+        # window under the cursor when a ws flips (that steal has no
+        # time limit; a slow turn would otherwise re-anchor on the
+        # cursor's window every detent and ping-pong). A stale anchor
+        # would reshuffle ranks per step and ping-pong between
+        # workspaces. The ctx still expires after ~30s: a walk left idle
+        # that long re-enters on a fresh ordering.
         valid = {c.address for c in st.clients}
+        ws_of = {c.address: c.workspace_id for c in st.clients}
+        jog_ws = ws_of.get(self._jog_win)
         anchored = (
             self._jog_ctx is not None
             and self._jog_win in valid
+            and now - self._jog_step_at < 30.0
             and (st.active_win == self._jog_win
-                 or now - self._jog_step_at < 0.8))
+                 or now - self._jog_step_at < 0.8
+                 or (jog_ws is not None
+                     and ws_of.get(st.active_win) == jog_ws)))
         if not anchored:
             self._jog_ctx = self._win_ctx(st)
             anchor = st.active_win
@@ -730,8 +759,13 @@ class App:
             (i for i, c in enumerate(wins) if c.address == anchor), None
         )
         if cur is None:
-            cur = -step
-        nxt = wins[(cur + step) % len(wins)]
+            # anchor isn't a cycleable window (no focus, transient):
+            # fall back to the last jogged window for continuity, else
+            # the list edge in the direction of travel
+            cur = next((i for i, c in enumerate(wins)
+                        if c.address == self._jog_win), None)
+        nxt = (wins[(cur + step) % len(wins)] if cur is not None
+               else wins[0] if step > 0 else wins[-1])
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
@@ -741,11 +775,14 @@ class App:
     def _jog_after_close(self) -> None:
         """Focus the window right after the just-closed one in jog order."""
         st = hypr.poll()   # fresh: self.state lags the just-closed window
-        ctx = self._jog_ctx = self._win_ctx(st)
+        # compare keys under the SAME ordering they were taken in — the
+        # close may have flipped a monitor's visible ws, rebuilding ranks
+        ctx = self._jog_ctx = self._follow_ctx or self._win_ctx(st)
+        self._follow_ctx = None
         wins = self._ordered_wins(st, ctx)
         if not wins:
             return
-        key = self._follow_key
+        key, self._follow_key = self._follow_key, None
         nxt = (next((c for c in wins if self._win_key(c, ctx) > key), wins[0])
                if key is not None else wins[0])
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
