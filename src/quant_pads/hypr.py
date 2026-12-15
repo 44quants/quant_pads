@@ -196,3 +196,8 @@ def send_enter() -> None:
 def send_space() -> None:
     """Emulate a Space keypress in the focused window."""
     _repl('hl.exec_cmd("wtype -k space")')
+
+
+def send_media_play() -> None:
+    """Press the XF86AudioPlay media key (focus-independent play/pause)."""
+    _repl('hl.exec_cmd("wtype -k XF86AudioPlay")')

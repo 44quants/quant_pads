@@ -20,7 +20,7 @@ Pad colors (solid, highest priority wins):
     gray   — empty
 
 A group button's LED takes its monitor's highest-priority workspace
-color.  Pad 13 (bottom-left) sends Space on a debounced tap; pad 16
+color.  Pad 13 (bottom-left) is a debounced media play/pause tap; pad 16
 (bottom-right) is push-to-talk dictation with a double-tap Enter.
 The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
@@ -103,7 +103,7 @@ DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
 DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
-SPACE_PAD = 12                # bottom-left pad: Space
+SPACE_PAD = 12                # bottom-left pad: media play/pause
 SPACE_FLASH = (160, 110, 0)   # brief yellow on tap
 SPACE_DEBOUNCE = 0.15         # ignore re-presses within this window
 
@@ -257,19 +257,20 @@ class App:
                               file=sys.stderr, flush=True)
             return
         if idx == SPACE_PAD:
-            # single firm tap -> Space; debounce kills pad bounce so a
-            # hit can't double-fire.  Dark at rest, yellow flash on tap.
+            # single firm tap -> XF86AudioPlay (works on YouTube & media
+            # apps without needing player focus, unlike Space); debounce
+            # kills pad bounce.  Dark at rest, yellow flash on tap.
             if down:
                 now = time.time()
                 if now - self._last_space_tap >= SPACE_DEBOUNCE:
                     self._last_space_tap = now
                     self._space_flash_until = now + 0.4
                     try:
-                        print("space pad: key", file=sys.stderr,
+                        print("media pad: play/pause", file=sys.stderr,
                               flush=True)
-                        hypr.send_space()
+                        hypr.send_media_play()
                     except Exception as e:
-                        print(f"space failed: {e}",
+                        print(f"media key failed: {e}",
                               file=sys.stderr, flush=True)
             return
         if not down:
