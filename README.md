@@ -29,6 +29,9 @@ is straightforward — see *Customization*.
    [ 9][10][ .][ .]
    [PLY][ .][ .][DICT]        pad 13 = play/pause · pad 16 = dictation / Enter
 
+ Buttons above the screens    -> user-defined, see "Display buttons" below
+   display1..display8 (left to right), bound in buttons.toml
+
  Jog wheel                    -> global window cycler (mon A->H, ws, x/y),
                                  press = close focused window, auto-advance
  Knob 1 (leftmost)            -> system volume (wpctl)
@@ -136,6 +139,35 @@ node — grant your user access with a udev rule for `17cc:1140`, e.g.
 `TAG+="uaccess"` on the device.
 
 ## Customization
+
+### Display buttons
+
+The 8 buttons above the screens (`display1`–`display8`, left to right)
+are bound per user in `~/.config/quant_pads/buttons.toml` — the file
+is **not** part of the repo (`examples/buttons.toml` is a template).
+It is re-read on every change, no restart needed.
+
+```toml
+[display1]
+run = "omarchy-launch-files"          # plain command, runs on press
+
+[display2]
+serve = "~/.local/bin/qfit serve"     # started only when `port` is down
+port = 8401
+open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quantfit/token)"'
+```
+
+| Field | Meaning |
+|---|---|
+| `run` | shell command to execute on press |
+| `open` | command that opens the UI (shell-expanded — `$(...)` works for tokens) |
+| `serve` | server command, started only when `port` isn't accepting |
+| `port` | TCP port that marks the server as up |
+| `wait_s` | max wait for the port after `serve` (default 20) |
+
+Press semantics: `run` fires; else if `port` is up → `open`; else
+`serve` and `open` once the port comes up. LED: bright flash on press,
+blink while a server is starting, dim while its port is up.
 
 ### Config file
 

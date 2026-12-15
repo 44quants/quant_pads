@@ -25,9 +25,11 @@ color.  Pad 13 (bottom-left) is a debounced media play/pause tap; pad 16
 The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
 volume, 6/7 move the focused window across monitors/workspaces, 8 is
-brightness — at 0% the unit locks until turned back to 100%.  Left LCD
-shows system stats; right LCD shows an animated robot on agent
-workspaces, else the workspace's app titles.
+brightness — at 0% the unit locks until turned back to 100%.  The 8
+buttons above the screens run user bindings from
+~/.config/quant_pads/buttons.toml (run/serve+port/open specs).
+Left LCD shows system stats; right LCD shows an animated robot on
+agent workspaces, else the workspace's app titles.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ import math
 import os
 import random
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -81,6 +84,7 @@ DEFAULTS = {
 }
 
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
+BUTTONS_PATH = os.path.expanduser("~/.config/quant_pads/buttons.toml")
 STATE_PATH = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "quant_pads", "brightness")
@@ -185,6 +189,12 @@ class App:
         self._dict_flash_until = 0.0             # green Enter flash until
         self._space_flash_until = 0.0            # yellow Space flash until
         self._last_space_tap = 0.0               # debounce for space pad
+        self._button_specs: dict = {}
+        self._buttons_mtime = 0.0
+        self._btn_flash: dict[str, float] = {}   # display btn -> flash until
+        self._btn_starting: set[str] = set()     # display btns awaiting port
+        self._port_state: dict[int, bool] = {}   # port -> up, ~1s refresh
+        self._ports_at = 0.0
 
         try:
             dev.brightness = max(
@@ -358,6 +368,9 @@ class App:
             return
         if not down:
             return
+        if name.startswith("display"):
+            self._display_button(name)
+            return
         if not name.startswith("group_"):
             print(f"button {name}", file=sys.stderr, flush=True)
             return
@@ -406,6 +419,80 @@ class App:
         self._enc_accum[idx] = 0.0
         self._enc_last[idx] = now
         return 1 if acc > 0 else -1
+
+    # -- display buttons (user-configurable, ~/.config/quant_pads/buttons.toml)
+
+    def _buttons(self) -> dict:
+        """Display-button specs, re-read whenever the file changes."""
+        try:
+            mt = os.path.getmtime(BUTTONS_PATH)
+        except OSError:
+            if self._button_specs:
+                self._button_specs = {}
+            return self._button_specs
+        if mt != self._buttons_mtime:
+            try:
+                with open(BUTTONS_PATH, "rb") as fh:
+                    self._button_specs = tomllib.load(fh)
+                self._buttons_mtime = mt
+            except (OSError, tomllib.TOMLDecodeError) as e:
+                print(f"buttons.toml: {e}", file=sys.stderr, flush=True)
+        return self._button_specs
+
+    @staticmethod
+    def _port_up(port: int) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), 0.25):
+                return True
+        except OSError:
+            return False
+
+    def _display_button(self, name: str) -> None:
+        spec = self._buttons().get(name)
+        if not spec:
+            print(f"button {name}: unbound", file=sys.stderr, flush=True)
+            return
+        self._btn_flash[name] = time.time() + 0.4
+        run, open_cmd = spec.get("run"), spec.get("open")
+        port, serve = spec.get("port"), spec.get("serve")
+        wait = float(spec.get("wait_s", 20))
+        try:
+            if run:
+                print(f"button {name}: run {run}",
+                      file=sys.stderr, flush=True)
+                hypr.exec_cmd(run)
+            elif open_cmd and (port is None or self._port_up(port)):
+                print(f"button {name}: open", file=sys.stderr, flush=True)
+                hypr.exec_cmd(open_cmd)
+            elif serve:
+                print(f"button {name}: serve {serve}",
+                      file=sys.stderr, flush=True)
+                hypr.exec_cmd(serve)
+                if open_cmd and port is not None:
+                    self._btn_starting.add(name)
+                    threading.Thread(
+                        target=self._serve_then_open,
+                        args=(name, port, open_cmd, wait),
+                        daemon=True).start()
+            elif open_cmd:
+                hypr.exec_cmd(open_cmd)
+        except Exception as e:
+            print(f"button {name} failed: {e}", file=sys.stderr, flush=True)
+
+    def _serve_then_open(self, name, port, open_cmd, wait) -> None:
+        try:
+            deadline = time.time() + wait
+            while time.time() < deadline and not self._port_up(port):
+                time.sleep(0.4)
+            if self._port_up(port):
+                print(f"button {name}: open (after serve)",
+                      file=sys.stderr, flush=True)
+                hypr.exec_cmd(open_cmd)
+        except Exception as e:
+            print(f"button {name} serve failed: {e}",
+                  file=sys.stderr, flush=True)
+        finally:
+            self._btn_starting.discard(name)
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if self._screens_off and idx != 8:
@@ -814,6 +901,30 @@ class App:
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
 
+    def update_buttons(self) -> None:
+        """Display-button LEDs: flash on press, dim while a bound
+        server's port is up, blink while a serve is starting."""
+        now = time.time()
+        if now - self._ports_at > 0.75:        # port probes, ~1Hz
+            self._ports_at = now
+            self._port_state = {
+                p: self._port_up(p)
+                for p in {s["port"] for s in self._button_specs.values()
+                          if isinstance(s, dict) and "port" in s}}
+        for i in range(1, 9):
+            name = f"display{i}"
+            spec = self._button_specs.get(name) or {}
+            if now < self._btn_flash.get(name, 0.0):
+                self.dev.set_button_led(name, 60)
+            elif name in self._btn_starting:
+                self.dev.set_button_led(
+                    name, 45 if int(now * 2) % 2 else 0)
+            elif spec.get("port") is not None:
+                self.dev.set_button_led(
+                    name, 18 if self._port_state.get(spec["port"]) else 0)
+            else:
+                self.dev.set_button_led(name, 0)
+
     # -- left screen: system stats ---------------------------------------------
 
     def draw_stats(self, c: lcd.Canvas) -> None:
@@ -1061,6 +1172,8 @@ class App:
             self._pad_long_press()
             self.update_pads()
             self.update_groups()
+            self._buttons()          # pick up buttons.toml edits
+            self.update_buttons()
             self.update_screens()
             self.dev.flush_leds()
             time.sleep(self.cfg["tick"])

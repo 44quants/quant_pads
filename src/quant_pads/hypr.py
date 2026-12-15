@@ -173,6 +173,11 @@ def move_window_monitor(monitor_name: str) -> None:
     )
 
 
+def exec_cmd(cmd: str) -> None:
+    """Run a shell command in the compositor's context."""
+    _repl(f"hl.exec_cmd({json.dumps(cmd)})")
+
+
 def spawn_terminal() -> None:
     """Open the default terminal on the focused workspace (SUPER+Enter)."""
     _repl('hl.exec_cmd("omarchy-launch-terminal")')

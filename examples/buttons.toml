@@ -1,0 +1,30 @@
+# Example display-button bindings.
+# Copy to ~/.config/quant_pads/buttons.toml and edit — that file is
+# per-user and is not part of the repo.
+#
+# The 8 buttons above the screens are display1..display8, left to right.
+# Fields per section:
+#
+#   run    = "cmd"   run a command on press (via hyprland exec)
+#   open   = "cmd"   command that opens the UI; runs through a shell,
+#                    so $(...) expansion works
+#   serve  = "cmd"   server command, run only when `port` is down
+#   port   = N       TCP port marking the server as up
+#   wait_s = N       max seconds to wait for the port (default 20)
+#
+# Press semantics:
+#   run set                      -> run it
+#   open set, port up            -> open
+#   open+serve, port down        -> serve, then open once the port is up
+#   open only, no port           -> open
+#
+# LED: bright flash on press · blink while a serve is starting ·
+# dim while the bound port is up · dark otherwise.
+
+[display1]
+run = "omarchy-launch-files"
+
+[display2]
+serve = "~/.local/bin/qfit serve"
+port = 8401
+open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quantfit/token)"'
