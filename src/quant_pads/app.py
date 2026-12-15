@@ -344,9 +344,9 @@ class App:
                     print(f"move mon failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 8:
-            # rightmost knob: global LED brightness, ~2% per tick; at
+            # rightmost knob: global LED brightness, ~1% per tick; at
             # zero the LCDs blank too
-            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.02))
+            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.01))
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
