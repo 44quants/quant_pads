@@ -346,7 +346,7 @@ class App:
         if idx == 8:
             # rightmost knob: global LED brightness in 5% steps; at zero
             # the LCDs blank too
-            step = self._enc_step(idx, delta)
+            step = self._enc_step(idx, delta, engage=8, cadence=0.1)
             if step:
                 b = max(0.0, min(1.0, self.dev.brightness + step * 0.05))
                 if b != self.dev.brightness:
