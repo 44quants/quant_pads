@@ -203,6 +203,8 @@ class App:
     # -- maschine events (reader thread) ---------------------------------------
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
+        if self._screens_off:
+            return                      # locked: only the dimmer works
         if not down:
             self._pad_held.pop(idx, None)
             return
@@ -231,6 +233,8 @@ class App:
 
     def _pad_long_press(self) -> None:
         """Pad held >=600ms -> open browser on that pad's workspace."""
+        if self._screens_off:
+            return                      # locked
         now = time.time()
         mon = self.focused_monitor()
         if mon is None:
@@ -248,6 +252,8 @@ class App:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
+        if self._screens_off:
+            return                      # locked: only the dimmer works
         if name == "main":
             # jog click: close on release, but only if the wheel stayed
             # still — pressing it usually twists a notch, and a turn that
@@ -323,6 +329,8 @@ class App:
         return 1 if acc > 0 else -1
 
     def _on_encoder(self, idx: int, delta: int) -> None:
+        if self._screens_off and idx != 8:
+            return                      # locked: only the dimmer works
         if idx == 7:
             # 2nd from right: move active window through the ws slots of
             # its monitor's block, wrapping last -> first
@@ -354,6 +362,10 @@ class App:
                 if b <= 0.0 and not self._screens_off:
                     self._screens_off = True
                     self.dev.set_display_backlight(False)
+                    # drop any in-flight press state so unlocking into a
+                    # half-finished click/hold can't misfire
+                    self._jog_down = self._jog_dirty = False
+                    self._pad_held.clear()
                 elif b >= 1.0 and self._screens_off:
                     self._screens_off = False
                     self.dev.set_display_backlight(True)
