@@ -718,7 +718,9 @@ class App:
         for idx in range(16):
             if idx == DICTATION_PAD:
                 if self._dictation:
-                    rgb = DICTATION_LIVE
+                    # steady recording-dot blink, ~0.5s per phase
+                    rgb = (DICTATION_LIVE
+                           if int(time.time() * 2) % 2 else (0, 0, 0))
                 elif time.time() < self._dict_flash_until:
                     rgb = DICTATION_FLASH
                 else:
