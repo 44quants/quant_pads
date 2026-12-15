@@ -161,6 +161,7 @@ class App:
         self._follow_key = None       # sort key of the closed window
         self._screens_off = False     # brightness knob at zero
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
+        self._enc_last: dict[int, float] = {}    # last step time per encoder
 
         try:
             dev.brightness = max(
@@ -283,15 +284,25 @@ class App:
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
-    def _enc_step(self, idx: int, delta: int, ticks: int = 4) -> int:
-        """Accumulate fine encoder ticks, emit -1/0/+1 per full detent."""
+    def _enc_step(self, idx: int, delta: int, ticks: int = 48,
+                  min_gap: float = 0.20) -> int:
+        """Accumulate fine encoder ticks, emit -1/0/+1 per real twist.
+
+        The MK2 knobs are detent-free and high-resolution, so a casual
+        nudge is already dozens of ticks: require `ticks` accumulated
+        travel and at least `min_gap` seconds since the last step.
+        """
         acc = self._enc_accum.get(idx, 0.0) + delta
-        if abs(acc) < ticks:
-            self._enc_accum[idx] = acc
-            return 0
-        step = 1 if acc > 0 else -1
-        self._enc_accum[idx] = acc - step * ticks
-        return step
+        now = time.time()
+        if (abs(acc) >= ticks
+                and now - self._enc_last.get(idx, 0.0) >= min_gap):
+            step = 1 if acc > 0 else -1
+            self._enc_accum[idx] = 0.0
+            self._enc_last[idx] = now
+            return step
+        # clamp so a fast spin can't queue up extra steps
+        self._enc_accum[idx] = max(-ticks, min(ticks, acc))
+        return 0
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         if idx == 7:
