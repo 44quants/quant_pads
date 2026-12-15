@@ -93,7 +93,7 @@ OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
 # info-mode captions: index = knob 1..8 ("" = unassigned)
 KNOB_INFO = [
-    "VOL", "YT-1s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
+    "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
 # priority order: index = rank, first = highest
