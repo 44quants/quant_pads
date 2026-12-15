@@ -20,8 +20,9 @@ Pad colors (solid, highest priority wins):
     gray   — empty
 
 A group button's LED takes its monitor's highest-priority workspace
-color.  Pad 16 (bottom-right) is push-to-talk dictation with a
-double-tap Enter.  The jog wheel cycles every open window (monitors
+color.  Pad 13 (bottom-left) sends Space on a debounced tap; pad 16
+(bottom-right) is push-to-talk dictation with a double-tap Enter.
+The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
 volume, 6/7 move the focused window across monitors/workspaces, 8 is
 brightness — at 0% the unit locks until turned back to 100%.  Left LCD

@@ -27,7 +27,7 @@ is straightforward — see *Customization*.
    [ 1][ 2][ 3][ 4]           slots 1-10 of the focused monitor's
    [ 5][ 6][ 7][ 8]           workspace block. 11-14 free.
    [ 9][10][ .][ .]
-   [ .][ .][ .][DICT]         pad 16 = dictation / Enter
+   [SPC][ .][ .][DICT]        pad 13 = Space · pad 16 = dictation / Enter
 
  Jog wheel                    -> global window cycler (mon A->H, ws, x/y),
                                  press = close focused window, auto-advance
@@ -44,6 +44,7 @@ is straightforward — see *Customization*.
 | 1-10 | tap | focus that workspace |
 | 1-10 | double-tap | spawn a terminal there (`omarchy-launch-terminal`) |
 | 1-10 | hold 600 ms | spawn a browser there (`omarchy-launch-browser`) |
+| 13 | tap | send Space to the focused window (`wtype -k space`) |
 | 16 | tap | nothing |
 | 16 | double-tap | send Enter to the focused window (`wtype -k Return`) |
 | 16 | hold 350 ms | dictation start (`omarchy-dictation`), release = stop |
@@ -61,6 +62,7 @@ everything else is dimmed.
 | purple | any other app |
 | green | terminals only |
 | near-dark | empty |
+| (pad 13) | dark idle · yellow flash on Space tap |
 | (pad 16) | faint red idle · green flash on Enter · blinking red while dictating |
 
 ## Screens
