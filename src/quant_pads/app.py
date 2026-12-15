@@ -714,15 +714,20 @@ class App:
                 io = min(self.ws_io[ws_id], self.cfg["agent_io_clip"])
                 ema = self._io_ema[ws_id] = \
                     0.5 * self._io_ema.get(ws_id, 0.0) + 0.5 * io
+                # db-scoped agents (devin/opencode) get precise in-flight
+                # signals — their idle process chatter trips the generic
+                # cpu/io thresholds and pins the ws "active" forever.
+                db_agents = agents & {"devin", "opencode"}
                 want = (
-                    self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
-                    or ema > self.cfg["agent_io_bps"]
-                    or ("devin" in agents
-                        and self._devin_running_tool(tree_pids))
-                    or ("opencode" in agents
-                        and self._opencode_live(tree_pids))
-                    or any(self._agent_fresh(a, tree_pids, now)
-                           for a in agents)
+                    ("devin" in agents and self._devin_live(tree_pids))
+                    or ("opencode" in agents and (
+                        self._opencode_live(tree_pids)
+                        or self._agent_fresh("opencode", tree_pids, now)))
+                    or (not db_agents and (
+                        self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
+                        or ema > self.cfg["agent_io_bps"]
+                        or any(self._agent_fresh(a, tree_pids, now)
+                               for a in agents)))
                 )
                 # debounce: active only after 2 consecutive active polls
                 n = self._act_streak[ws_id] = \
@@ -823,9 +828,11 @@ class App:
         except sqlite3.Error:
             return False
 
-    def _devin_running_tool(self, pids: set[int]) -> bool:
-        """Any devin session in this tree has a tool call in flight
-        (tool_call_state row with no completion update)."""
+    def _devin_live(self, pids: set[int]) -> bool:
+        """Any devin session in this tree is mid-turn: a tool call is in
+        flight (tool_call_state row with no completion update) or the
+        session is streaming/writing (sessions.last_activity_at fresh —
+        it freezes while waiting for user input)."""
         sessions = []
         for f in glob.glob(DEVIN_DIR + "/session_locks/*.lock"):
             try:
@@ -851,6 +858,13 @@ class App:
                             "     > julianday('now','-900 seconds')"
                             " LIMIT 1", (s,)).fetchone():
                         return True
+                ph = ",".join("?" * len(sessions))
+                if db.execute(
+                        f"SELECT 1 FROM sessions WHERE id IN ({ph})"
+                        " AND CAST(last_activity_at AS INTEGER)"
+                        "     > unixepoch('now','-12 seconds')"
+                        " LIMIT 1", tuple(sessions)).fetchone():
+                    return True
             finally:
                 db.close()
         except sqlite3.Error:

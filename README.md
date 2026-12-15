@@ -100,11 +100,21 @@ survives daemon restarts.
 
 A workspace counts as an *agent workspace* when a window class, title or
 process in its tree matches `agent_comms`/`agent_classes`. It is *active*
-when any of these holds for two consecutive polls: tree CPU above
-`agent_busy_cpu`, smoothed io above `agent_io_bps`, a Devin session with
-an in-flight tool (sessions.db), a fresh agent log (`agent_log_dirs`), or
-an OpenCode session whose newest assistant message is unfinished or
-ends in `tool-calls` (opencode.db).
+when any of these holds for two consecutive polls:
+
+- **Devin / OpenCode** — db-scoped, no heuristics: an in-flight tool call
+  or a turn still streaming. Devin: `sessions.db` `tool_call_state` row
+  with no completion, or `sessions.last_activity_at` fresh (it freezes
+  while the session waits for input). OpenCode: a `session_part` in
+  `streaming`/`running`/`pending` state, or the newest assistant message
+  unfinished or ending in `tool-calls` — scoped to the ws via the
+  processes' cwd → `session_v2.directory`; plus `opencode.db` mtime.
+- **everything else** — tree CPU above `agent_busy_cpu`, smoothed io
+  above `agent_io_bps`, or a fresh agent log (`agent_log_dirs`).
+
+The generic io/cpu path is skipped for Devin/OpenCode workspaces: their
+idle process chatter (ACP keepalives, db writes) hovers right at the
+threshold and pinned the state "active" even while waiting for input.
 
 ## Install & run
 
