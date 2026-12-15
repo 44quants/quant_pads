@@ -44,7 +44,7 @@ is straightforward — see *Customization*.
 | 1-10 | tap | focus that workspace |
 | 1-10 | double-tap | spawn a terminal there (`omarchy-launch-terminal`) |
 | 1-10 | hold 600 ms | spawn a browser there (`omarchy-launch-browser`) |
-| 13 | tap | media play/pause (`wtype -k XF86AudioPlay`, works on YouTube & players without focus) |
+| 13 | tap | media play/pause (MPRIS `PlayPause` on the active player — YouTube, Spotify, …) |
 | 16 | tap | nothing |
 | 16 | double-tap | send Enter to the focused window (`wtype -k Return`) |
 | 16 | hold 350 ms | dictation start (`omarchy-dictation`), release = stop |
