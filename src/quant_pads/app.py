@@ -381,11 +381,11 @@ class App:
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
         if idx == 1:
-            # leftmost knob: system volume, ~0.5% per tick
+            # leftmost knob: system volume, ~0.3% per tick
             try:
                 subprocess.run(
                     ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
-                     f"{abs(delta) * 0.5}%{'+' if delta > 0 else '-'}"],
+                     f"{abs(delta) * 0.3}%{'+' if delta > 0 else '-'}"],
                     capture_output=True, timeout=2)
             except Exception as e:
                 print(f"volume failed: {e}", file=sys.stderr, flush=True)
