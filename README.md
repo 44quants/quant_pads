@@ -108,12 +108,18 @@ process in its tree matches `agent_comms`/`agent_classes`. It is *active*
 when any of these holds for two consecutive polls:
 
 - **Devin / OpenCode** — db-scoped, no heuristics: an in-flight tool call
-  or a turn still streaming. Devin: `sessions.db` `tool_call_state` row
-  with no completion, or `sessions.last_activity_at` fresh (it freezes
-  while the session waits for input). OpenCode: a `session_part` in
+  or a turn still streaming. Devin (`sessions.db`): a `tool:` live row
+  without a final `tool_call_state` row (tool in flight), any
+  `live_row_times` row fresh (`thought:`/`text:` items stream live —
+  that's what shows "thinking"), `prompt_history` fresh (covers the
+  silent span between submit and first token), or
+  `sessions.last_activity_at` fresh (it freezes while the session waits
+  for input). OpenCode: a `session_part` in
   `streaming`/`running`/`pending` state, or the newest assistant message
   unfinished or ending in `tool-calls` — scoped to the ws via the
   processes' cwd → `session_v2.directory`; plus `opencode.db` mtime.
+  Both get an ~8s hold below the busy threshold so the model's silent
+  thinking gaps between DB writes don't flap the pad.
 - **everything else** — tree CPU above `agent_busy_cpu`, smoothed io
   above `agent_io_bps`, or a fresh agent log (`agent_log_dirs`).
 

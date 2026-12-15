@@ -170,6 +170,7 @@ class App:
         self._last_logged_state: dict[int, str] = {}
         self._io_ema: dict[int, float] = {}
         self._act_streak: dict[int, int] = {}
+        self._db_hold: dict[int, float] = {}   # ws -> last busy tick (db agents)
         self._last_io_log = 0.0
         self._pupil_x = 3
         self._pupil_until = 0.0
@@ -761,10 +762,15 @@ class App:
                         or any(self._agent_fresh(a, tree_pids, now)
                                for a in agents)))
                 )
-                # debounce: active only after 2 consecutive active polls
+                if want and db_agents:
+                    self._db_hold[ws_id] = now
+                # debounce: active only after 2 consecutive active polls;
+                # db agents get an ~8s hold — the model's silent thinking
+                # spans between DB writes would otherwise flap the ws.
                 n = self._act_streak[ws_id] = \
                     self._act_streak.get(ws_id, 0) + 1 if want else 0
-                if n >= 2:
+                if n >= 2 or (db_agents and
+                              now - self._db_hold.get(ws_id, 0) < 8):
                     self.ws_state[ws_id] = "active"
                 st = self.ws_state.get(ws_id, "idle")
                 if st != self._last_logged_state.get(ws_id):
@@ -861,10 +867,19 @@ class App:
             return False
 
     def _devin_live(self, pids: set[int]) -> bool:
-        """Any devin session in this tree is mid-turn: a tool call is in
-        flight (tool_call_state row with no completion update) or the
-        session is streaming/writing (sessions.last_activity_at fresh —
-        it freezes while waiting for user input)."""
+        """Any devin session in this tree is mid-turn. Signals, all from
+        sessions.db:
+
+        - a tool is in flight: a recent 'tool:' live row whose
+          tool_call_state row is missing or not yet final (in-flight
+          calls have no completed/failed update yet)
+        - a streamed item began recently: thought:/text:/tool: row
+          started_at is fresh — thinking streams as 'thought:' rows
+        - a prompt was submitted recently: covers the silent span
+          between submit and the first streamed token
+        - sessions.last_activity_at fresh: row/tool commits; it freezes
+          while waiting for user input.
+        """
         sessions = []
         for f in glob.glob(DEVIN_DIR + "/session_locks/*.lock"):
             try:
@@ -881,13 +896,32 @@ class App:
             try:
                 for s in sessions:
                     if db.execute(
-                            "SELECT 1 FROM tool_call_state t"
-                            " JOIN live_row_times l ON l.session_id=t.session_id"
-                            "  AND l.row_key='tool:' || t.tool_call_id"
-                            " WHERE t.session_id=?"
-                            " AND t.tool_call_update_json IS NULL"
+                            "SELECT 1 FROM live_row_times l"
+                            " WHERE l.session_id=?"
+                            " AND l.row_key LIKE 'tool:%'"
                             " AND julianday(l.started_at)"
                             "     > julianday('now','-900 seconds')"
+                            " AND NOT EXISTS ("
+                            "  SELECT 1 FROM tool_call_state t"
+                            "  WHERE t.session_id=l.session_id"
+                            "   AND t.tool_call_id=substr(l.row_key,6)"
+                            "   AND json_extract(t.tool_call_update_json,"
+                            "                    '$.status')"
+                            "       IN ('completed','failed','cancelled'))"
+                            " LIMIT 1", (s,)).fetchone():
+                        return True
+                    if db.execute(
+                            "SELECT 1 FROM live_row_times"
+                            " WHERE session_id=?"
+                            " AND julianday(started_at)"
+                            "     > julianday('now','-15 seconds')"
+                            " LIMIT 1", (s,)).fetchone():
+                        return True
+                    if db.execute(
+                            "SELECT 1 FROM prompt_history"
+                            " WHERE session_id=?"
+                            " AND CAST(timestamp AS INTEGER)"
+                            "     > unixepoch('now','-60 seconds')"
                             " LIMIT 1", (s,)).fetchone():
                         return True
                 ph = ",".join("?" * len(sessions))
