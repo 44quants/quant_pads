@@ -181,8 +181,9 @@ class App:
         self._jog_down = False        # jog wheel currently pressed
         self._jog_dirty = False       # wheel turned around/while pressed
         self._jog_dir = 0             # queued jog direction (drained on tick)
-        self._jog_ctx = None          # frozen window order during a jog burst
-        self._jog_ctx_at = 0.0        # ... recomputed after ~1s of silence
+        self._jog_ctx = None          # frozen window order during a jog walk
+        self._jog_win = None          # last window the jog focused — the
+                                      # walk continues while it's still active
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._vol_acc = 0.0           # pending volume % (flushed on tick)
@@ -705,13 +706,12 @@ class App:
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
-        now = time.time()
-        # freeze the ordering for a whole burst: focusing a window makes
-        # its ws the monitor's "active" one, so a fresh rank map every
-        # step would ping-pong between the two most recent workspaces.
-        if self._jog_ctx is None or now - self._jog_ctx_at > 1.0:
+        # Freeze the ordering while the walk is "in progress" — focus
+        # still sits on the window the last step placed. Recomputing per
+        # step would reshuffle ranks (focusing a window makes its ws the
+        # monitor's active one) and ping-pong between two workspaces.
+        if self._jog_ctx is None or st.active_win != self._jog_win:
             self._jog_ctx = self._win_ctx(st)
-        self._jog_ctx_at = now
         wins = self._ordered_wins(st, self._jog_ctx)
         if not wins or not step:
             return
@@ -724,20 +724,22 @@ class App:
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
+        self._jog_win = nxt.address
 
     def _jog_after_close(self) -> None:
         """Focus the window right after the just-closed one in jog order."""
         st = hypr.poll()   # fresh: self.state lags the just-closed window
-        wins = self._ordered_wins(st)
+        ctx = self._jog_ctx = self._win_ctx(st)
+        wins = self._ordered_wins(st, ctx)
         if not wins:
             return
         key = self._follow_key
-        ctx = self._win_ctx(st)
         nxt = (next((c for c in wins if self._win_key(c, ctx) > key), wins[0])
                if key is not None else wins[0])
         print(f"jog: focus {nxt.klass or nxt.title} on ws {nxt.workspace_id}",
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
+        self._jog_win = nxt.address
 
     # -- state poll ------------------------------------------------------------
 
