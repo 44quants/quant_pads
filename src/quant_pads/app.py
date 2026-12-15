@@ -336,7 +336,7 @@ class App:
         if idx == 6:
             # 3rd from right: move active window to the active ws of the
             # next/prev monitor in spatial order, wrapping around
-            step = self._enc_step(idx, delta)
+            step = self._enc_step(idx, delta, engage=32)
             if step:
                 try:
                     self._move_window_mon(step)
