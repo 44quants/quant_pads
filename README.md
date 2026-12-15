@@ -93,8 +93,14 @@ everything else is dimmed.
 - **Left LCD** — GPU per-device usage, VRAM, RAM, CPU bars (all GPUs,
   evenly distributed).
 - **Right LCD** — on an agent workspace: a robot (idle = blinking
-  wander + occasional smile; active = brainwave + pupils tracking) and
-  the agent names. Otherwise the workspace's app titles.
+  wander + occasional gestures: smile, wink, side-glance, doze;
+  active = brainwave + pupils tracking) and the agent names. While
+  idle it also looks down at the control you're touching — left for
+  knobs 1-4 and the left button cluster, center for knobs 5-6 and
+  pad columns 1-2, right for knobs 7-8, the jog wheel, pad columns
+  3-4 and the right-side buttons. When an agent finishes working,
+  the robot does a quick relieved "phew" — happy closed eyes and a
+  sweat drop sliding off. Otherwise the workspace's app titles.
 - **Info mode** — `CONTROL` toggles it, holding `SHIFT` peeks. NI-style
   help layout: boxed captions for the 4 display buttons across the top
   (derived from each binding's command, or an explicit `label` field in

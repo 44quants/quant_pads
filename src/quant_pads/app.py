@@ -96,6 +96,25 @@ KNOB_INFO = [
     "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
+RELIEF_SECS = 3.5         # "phew" gesture after a ws drops to idle
+ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
+    "smile": (1.2, 2.0),
+    "wink": (0.6, 0.9),
+    "glance": (1.4, 1.8),
+    "doze": (2.5, 3.5),
+}
+# idle robot looks at the control being touched: button -> side
+# (-1 left, 0 center, +1 right). Default = right (groups, transport,
+# nav/enter cluster all sit right of the screens).
+LOOK_BUTTONS = {
+    **{n: -1 for n in ("volume", "swing", "tempo", "master_left",
+                       "master_right", "shift", "scene", "pattern",
+                       "pad_mode", "grid",
+                       "display1", "display2", "display3", "display4")},
+    **{n: 0 for n in ("control", "step", "browse", "sampling",
+                      "browse_left", "browse_right", "all", "auto_write",
+                      "display5", "display6", "display7", "display8")},
+}
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "other", "term", "empty"]
 COLORS = {
@@ -174,8 +193,13 @@ class App:
         self._last_io_log = 0.0
         self._pupil_x = 3
         self._pupil_until = 0.0
-        self._smile_until = 0.0
-        self._smile_next = 0.0
+        self._anim = ""
+        self._anim_at = 0.0
+        self._anim_until = 0.0
+        self._anim_next = 0.0
+        self._relief_until: dict[int, float] = {}
+        self._look_dir = 0          # -1/0/+1 where the hands are
+        self._look_until = 0.0
         self._screen_hash = [None, None]
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
@@ -249,9 +273,17 @@ class App:
 
     # -- maschine events (reader thread) ---------------------------------------
 
+    def _look(self, side: int) -> None:
+        """Hands on a control — the idle robot looks down at it."""
+        self._look_dir = side
+        self._look_until = time.time() + 1.6
+
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if down:
+            # pad cols 1-2 sit under the screens; cols 3-4 to the right
+            self._look(0 if idx % 4 <= 1 else 1)
         if idx == DICTATION_PAD:
             # hold >=DICTATION_HOLD -> dictate (pad red while recording);
             # released sooner -> tap (no visual), and two taps send
@@ -359,6 +391,8 @@ class App:
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if down:
+            self._look(LOOK_BUTTONS.get(name, 1))
         if name == "main":
             # jog click: close on release, but only if the wheel stayed
             # still — pressing it usually twists a notch, and a turn that
@@ -547,6 +581,15 @@ class App:
     def _on_encoder(self, idx: int, delta: int) -> None:
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
+        # the idle robot looks at the control under your hand: jog is
+        # at the far right, knobs 1-4 left, 5-6 under the screens,
+        # 7-8 right
+        if idx == 0 or idx >= 7:
+            self._look(1)
+        elif idx >= 5:
+            self._look(0)
+        else:
+            self._look(-1)
         if idx == 1:
             # leftmost knob: system volume, ~0.3% per tick. Deltas pile
             # up here and the main loop flushes one wpctl per tick —
@@ -862,6 +905,10 @@ class App:
                               now - self._db_hold.get(ws_id, 0) < 8):
                     self.ws_state[ws_id] = "active"
                 st = self.ws_state.get(ws_id, "idle")
+                if st == "idle" and \
+                        self._last_logged_state.get(ws_id) == "active":
+                    # work just ended — the robot takes a breather
+                    self._relief_until[ws_id] = now + RELIEF_SECS
                 if st != self._last_logged_state.get(ws_id):
                     self._last_logged_state[ws_id] = st
                     print(f"ws {ws_id} {','.join(sorted(agents))}: {st} "
@@ -1132,11 +1179,16 @@ class App:
 
     # -- right screen: robot / workspace info -----------------------------------
 
-    def draw_robot(self, c: lcd.Canvas, mode: str, t: float) -> None:
-        """1bpp robot head on the left ~90px. mode: idle|active."""
+    def draw_robot(self, c: lcd.Canvas, mode: str, t: float,
+                   relief_t: float = 0.0) -> None:
+        """1bpp robot head on the left ~90px.
+
+        mode: active | idle | relief (a brief "phew" right after work).
+        """
         x0, y0 = 6, 4
         cx = x0 + 37
         active = mode == "active"
+        relief = mode == "relief"
 
         def fill(x, y, w, hh, on=True):
             for yy in range(y, y + hh):
@@ -1165,6 +1217,21 @@ class App:
                 c.set(xx, yy, False)
                 c.set(xx, yy + 1, False)
 
+        # idle only: pick a little gesture now and then (never the same
+        # twice in a row); relief and active skip the rotation, and
+        # looking at a touched control postpones the next pick
+        looking = not active and not relief and t < self._look_until
+        if not active and not relief and not looking \
+                and t >= self._anim_next:
+            self._anim = random.choice(
+                [a for a in ROBOT_ANIMS if a != self._anim])
+            self._anim_at = t
+            self._anim_until = t + random.uniform(*ROBOT_ANIMS[self._anim])
+            self._anim_next = self._anim_until + random.uniform(18, 55)
+        anim = (self._anim
+                if not active and not relief and not looking
+                and t < self._anim_until else "")
+
         # eyes: black holes + white pupils. active = pupils up at the
         # brainwave; both modes wander to random spots and blink.
         blink = (t % 3.0) < 0.16
@@ -1172,23 +1239,45 @@ class App:
             self._pupil_x = random.choice([x for x in (0, 3, 6)
                                            if x != self._pupil_x])
             self._pupil_until = t + random.uniform(0.8, 3.5)
-        for ex in (x0 + 20, x0 + 44):
-            if blink:
+        px = self._pupil_x
+        py = y0 + 24
+        if anim == "glance":
+            # one smooth sweep across both eyes and back
+            ph = (t - self._anim_at) / max(0.01,
+                                           self._anim_until - self._anim_at)
+            px = int(round(3 + 3 * math.sin(2 * math.pi * ph)))
+        if looking:
+            # pupils down at the control, pushed toward its side
+            px = (0, 3, 6)[self._look_dir + 1]
+            py = y0 + 27
+        for i, ex in enumerate((x0 + 20, x0 + 44)):
+            if relief:
+                # happy closed arcs ^^
+                for xx in range(ex + 1, ex + 11):
+                    dy = int(3 * (1 - ((xx - ex - 5.5) / 5.5) ** 2))
+                    c.set(xx, y0 + 26 - dy, False)
+                    c.set(xx, y0 + 27 - dy, False)
+                continue
+            if blink or (anim == "wink" and i == 1):
                 fill(ex, y0 + 26, 12, 2, False)
+                continue
+            if anim == "doze":
+                fill(ex, y0 + 23, 12, 5, False)    # heavy lids, no pupil
                 continue
             fill(ex, y0 + 21, 12, 12, False)
             if active:
-                fill(ex + self._pupil_x, y0 + 21, 6, 3)    # up, wandering
+                fill(ex + px, y0 + 21, 6, 3)       # up, wandering
             else:
-                fill(ex + 1 + self._pupil_x, y0 + 24, 5, 5)
+                fill(ex + 1 + px, py, 5, 5)
 
-        # mouth: flat line; while idle it smiles gently now and then
-        smiling = False
-        if not active:
-            if t >= self._smile_next:
-                self._smile_until = t + random.uniform(1.2, 2.0)
-                self._smile_next = t + random.uniform(20, 60)
-            smiling = t < self._smile_until
+        # mouth: flat line; smiling during smile/relief
+        smiling = relief or anim == "smile"
+        if relief:
+            # a bead of sweat sliding down the temple — the "phew"
+            dy = y0 + 8 + int(min(1.0, relief_t / 2.0) * 18)
+            for row, w in ((0, 2), (1, 4), (2, 4), (3, 2)):
+                fill(x0 + 59 - w // 2, dy + row, w, 1, False)
+            fill(x0 + 63, y0 + 12, 2, 2, False)     # a second tiny drop
         if smiling:
             cxm = x0 + 37
             for xx in range(x0 + 22, x0 + 52):
@@ -1220,7 +1309,11 @@ class App:
         agents = sorted(self.ws_agents.get(ws, set()))
         f = self.font_s
         if agents:
-            self.draw_robot(c, self.ws_state.get(ws, "idle"), t)
+            mode = self.ws_state.get(ws, "idle")
+            remain = self._relief_until.get(ws, 0.0) - t
+            if mode == "idle" and remain > 0:
+                mode = "relief"
+            self.draw_robot(c, mode, t, relief_t=RELIEF_SECS - max(0, remain))
             x = 98
             maxw = (lcd.WIDTH - 8 - x) // (f.width + 1)
             names = [self._agent_name(a) for a in agents]
