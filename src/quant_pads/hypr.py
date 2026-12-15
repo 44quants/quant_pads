@@ -147,17 +147,20 @@ def poll() -> State:
 
 def focus_workspace(slot: int, monitor_name: str | None = None) -> None:
     """Focus workspace slot (1-10) on a monitor, like SUPER+<slot>."""
-    arg = f'{slot}, "{monitor_name}"' if monitor_name else str(slot)
+    arg = (f'{int(slot)}, {json.dumps(monitor_name)}'
+           if monitor_name else str(int(slot)))
     _repl(f"o.workspaces.focus({arg})()")
 
 
 def focus_monitor(monitor_name: str) -> None:
-    _repl(f'hl.dispatch(hl.dsp.focus({{ monitor = "{monitor_name}" }}))')
+    _repl(f'hl.dispatch(hl.dsp.focus({{ monitor = '
+          f'{json.dumps(monitor_name)} }}))')
 
 
 def focus_window(address: str) -> None:
     """Focus a window by address; switches workspace and monitor as needed."""
-    _repl(f'hl.dispatch(hl.dsp.focus({{ window = "address:{address}" }}))')
+    _repl(f'hl.dispatch(hl.dsp.focus({{ window = '
+          f'{json.dumps("address:" + address)} }}))')
 
 
 def close_active() -> None:
@@ -167,13 +170,14 @@ def close_active() -> None:
 
 def move_window_slot(slot: int) -> None:
     """Move the active window to ws slot (1-10) on the focused monitor."""
-    _repl(f"o.workspaces.move_window({slot})()")
+    _repl(f"o.workspaces.move_window({int(slot)})()")
 
 
 def move_window_monitor(monitor_name: str) -> None:
     """Move the focused window to the workspace shown on a monitor."""
     _repl(
-        f'hl.dispatch(hl.dsp.window.move({{ monitor = "{monitor_name}" }}))'
+        'hl.dispatch(hl.dsp.window.move({ monitor = '
+        f'{json.dumps(monitor_name)} }}))'
     )
 
 
@@ -194,7 +198,7 @@ def spawn_browser() -> None:
 
 def dictation(action: str) -> None:
     """Push-to-talk dictation: omarchy-dictation start|stop."""
-    _repl(f'hl.exec_cmd("omarchy-dictation {action}")')
+    _repl(f'hl.exec_cmd({json.dumps("omarchy-dictation " + action)})')
 
 
 def send_enter() -> None:
@@ -204,7 +208,7 @@ def send_enter() -> None:
 
 def send_key(key: str) -> None:
     """Emulate a key press in the focused window (wtype keysym name)."""
-    _repl(f'hl.exec_cmd("wtype -k {key}")')
+    _repl(f'hl.exec_cmd({json.dumps("wtype -k " + key)})')
 
 
 def send_space() -> None:
