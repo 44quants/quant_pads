@@ -444,6 +444,11 @@ class App:
         try:
             mt = os.path.getmtime(BUTTONS_PATH)
         except OSError:
+            if not hasattr(self, "_buttons_hint_done"):
+                self._buttons_hint_done = True
+                print(f"no {BUTTONS_PATH} — display buttons unbound; "
+                      "see examples/buttons.toml",
+                      file=sys.stderr, flush=True)
             if self._button_specs:
                 self._button_specs = {}
             return self._button_specs
@@ -1418,10 +1423,14 @@ def main() -> None:
         dev = maschine.MaschineMK2.open(args.device)
     except FileNotFoundError as e:
         print(e, file=sys.stderr)
+        print("is the controller plugged in?",
+              file=sys.stderr)
         sys.exit(1)
     except PermissionError:
         print(
-            f"cannot open {args.device or maschine.find_hidraw()}: permission denied",
+            f"cannot open {args.device or maschine.find_hidraw()}: "
+            "permission denied — install the udev rule "
+            "(examples/99-maschine-mk2.rules, see README)",
             file=sys.stderr,
         )
         sys.exit(1)

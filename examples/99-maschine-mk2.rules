@@ -1,0 +1,9 @@
+# Maschine MK2 (Native Instruments 17cc:1140) — give the logged-in
+# user read/write access to the hidraw node.
+#
+#   sudo cp 99-maschine-mk2.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#   sudo udevadm trigger
+# then replug the controller (or reboot).
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="17cc", ATTRS{idProduct}=="1140", TAG+="uaccess"

@@ -139,37 +139,83 @@ The generic io/cpu path is skipped for Devin/OpenCode workspaces: their
 idle process chatter (ACP keepalives, db writes) hovers right at the
 threshold and pinned the state "active" even while waiting for input.
 
-## Install & run
+## Setup
+
+### Requirements
+
+- a **Maschine MK2** (USB id `17cc:1140`), **Python ≥ 3.11**, **Hyprland**
+  with Omarchy's Lua API (`hyprctl repl`). Python dependencies: none —
+  the daemon is standard-library only.
+- External tools, used per feature (a missing one only disables its
+  feature — the rest keeps working):
+
+  | Tool | Needed for |
+  |---|---|
+  | `hyprctl` | everything — the compositor glue |
+  | `wpctl` | volume knob |
+  | `wtype` | dictation Enter, YouTube seek keys |
+  | `gdbus`, `busctl` | media play/pause (MPRIS), suspend watch |
+  | `omarchy-launch-terminal` / `-browser` / `-files` | pad gestures, example button |
+  | `omarchy-dictation` | pad 16 push-to-talk |
+  | `nvidia-smi` | NVIDIA GPU stats (AMD GPUs read sysfs instead) |
+
+### Install
 
 ```bash
-uv sync
-uv run quant-pads            # foreground
-uv run quant-pads --selftest # cycle LEDs, print raw events
+git clone <this repo> && cd quant_pads
+
+uv sync                        # or: python -m venv .venv && .venv/bin/pip install .
+uv run quant-pads --selftest   # cycle LEDs, print raw events — verify hardware
 ```
 
-As a systemd user service (runs on login, survives restarts):
-
-```ini
-[Unit]
-Description=quant_pads Maschine controller
-After=graphical-session.target
-
-[Service]
-ExecStart=/path/to/quant_pads/.venv/bin/quant-pads
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-```
+For a permanent install on PATH (what the systemd unit below expects):
 
 ```bash
+uv tool install .              # or: pipx install .
+```
+
+### Device permission
+
+The daemon needs read/write access to the controller's `/dev/hidrawN`
+node. A ready udev rule is shipped — it grants the logged-in user access:
+
+```bash
+sudo cp examples/99-maschine-mk2.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+Replug the controller once, then `uv run quant-pads` (or `--selftest`)
+should find it. A "permission denied" message after this means the rule
+didn't apply — check `udevadm info -a /dev/hidrawN` shows the 17cc:1140
+ids.
+
+### Configure (optional)
+
+```bash
+mkdir -p ~/.config/quant_pads
+cp examples/buttons.toml ~/.config/quant_pads/   # display-button bindings
+cp examples/config.toml  ~/.config/quant_pads/   # tunables (all optional)
+```
+
+Both files are re-read live — no restart on edits. Without
+`buttons.toml` the 8 display buttons are simply unbound; everything else
+works.
+
+### Run
+
+```bash
+uv run quant-pads              # foreground (Ctrl-C stops cleanly)
+```
+
+As a systemd user service — a ready unit is shipped:
+
+```bash
+cp examples/quant-pads.service ~/.config/systemd/user/
+# edit ExecStart inside if the binary isn't at ~/.local/bin/quant-pads
+systemctl --user daemon-reload
 systemctl --user enable --now quant-pads
 journalctl --user -u quant-pads -f   # watch decisions/actions
 ```
-
-The daemon needs read/write access to the controller's `/dev/hidrawN`
-node — grant your user access with a udev rule for `17cc:1140`, e.g.
-`TAG+="uaccess"` on the device.
 
 ## Customization
 

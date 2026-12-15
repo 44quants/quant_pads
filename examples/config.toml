@@ -1,0 +1,41 @@
+# quant_pads user config — copy to ~/.config/quant_pads/config.toml.
+# Every key is optional; these are the shipped defaults.
+
+poll_interval = 0.5    # hyprland + cpu poll, seconds
+tick = 0.1             # main loop tick (led/anim refresh)
+
+# --- agent activity -----------------------------------------------------------
+agent_busy_cpu = 8.0   # cpu% above which an agent counts as active
+agent_io_bps = 800.0   # smoothed tree io B/s = active
+agent_io_clip = 1000.0 # single-poll io clipped to this before EMA
+agent_log_secs = 10.0  # log activity this recent = active
+
+# process names counted as agents (matched against /proc/*/comm)
+agent_comms = [
+    "devin", "opencode", "claude", "aider", "codex", "gemini",
+    "ollama", "cursor-agent", "amp", "goose",
+]
+
+# window classes counted as agents / browsers / terminals
+agent_classes = ["devin", "opencode"]
+browser_classes = [
+    "chrome", "google-chrome", "chromium", "firefox", "brave",
+    "vivaldi", "opera", "microsoft-edge", "zen", "qutebrowser",
+    "helium", "epiphany",
+]
+terminal_classes = [
+    "foot", "alacritty", "kitty", "ghostty", "wezterm", "xterm",
+    "st", "urxvt", "rio", "contour", "konsole", "gnome-terminal",
+    "kgx", "tilix", "terminator", "cosmic-term", "yakuake",
+]
+
+# per-agent "recent file activity = active" globs; {pid} expands to the
+# workspace's process-tree pids
+[agent_log_dirs]
+opencode = [
+    "~/.local/share/opencode/log/opencode.log",
+    "~/.local/share/opencode/opencode.db*",
+]
+claude = "~/.claude/projects/*/*.jsonl"
+aider = "~/.aider.chat.history.md"
+codex = "~/.codex/log/codex-tui.log"

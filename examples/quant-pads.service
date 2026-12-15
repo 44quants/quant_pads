@@ -1,0 +1,25 @@
+# quant-pads systemd --user unit.
+#
+#   cp quant-pads.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now quant-pads
+#   journalctl --user -u quant-pads -f     # watch decisions/actions
+#
+# Fix ExecStart to wherever the entry point landed:
+#   <repo>/.venv/bin/quant-pads       (uv sync / pip install in a venv)
+#   ~/.local/bin/quant-pads           (pipx / uv tool install)
+
+[Unit]
+Description=quant_pads - Maschine MK2 Hyprland workspace controller
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/quant-pads
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target
