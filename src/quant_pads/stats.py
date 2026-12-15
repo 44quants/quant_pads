@@ -112,14 +112,20 @@ class SystemStats:
                 )
             except (OSError, subprocess.TimeoutExpired):
                 return []
-            return [
-                Gpu(name=f"G{i}", util=float(c[0]), vram_used=float(c[1]),
-                    vram_total=float(c[2]))
-                for i, c in enumerate(
-                    line.split(",")
-                    for line in out.stdout.strip().splitlines() if "," in line
-                )
-            ]
+            rows = []
+            for line in out.stdout.strip().splitlines():
+                c = line.split(",")
+                if len(c) < 3:
+                    continue
+                try:
+                    rows.append(Gpu(
+                        name=f"G{len(rows)}",
+                        util=float(c[0]),
+                        vram_used=float(c[1]),
+                        vram_total=float(c[2])))
+                except ValueError:
+                    continue        # "[N/A]" etc on headless/hung GPUs
+            return rows
         return []
 
     def _net(self, dt: float) -> float:
@@ -147,14 +153,13 @@ class SystemStats:
                 lines = [l.split() for l in fh if len(l.split()) >= 14]
         except OSError:
             return 0.0
-        names = {f[2] for f in lines}
         for f in lines:
             name = f[2]
             if name.startswith(("loop", "dm-", "md", "sr", "zram", "ram")):
                 continue
-            # partition: another device is a prefix of it (sda->sda1,
-            # nvme0n1->nvme0n1p1, mmcblk0->mmcblk0p1)
-            if any(name != o and name.startswith(o) for o in names):
+            # partitions own a "partition" file in sysfs — a name-prefix
+            # test misfires on nvme0n10 (startswith nvme0n1)
+            if os.path.exists(f"/sys/class/block/{name}/partition"):
                 continue
             sectors += int(f[5]) + int(f[9])  # read + write sectors
         rate = (sectors - self._prev.get("disk", sectors)) * 512 / dt if dt > 0 else 0.0

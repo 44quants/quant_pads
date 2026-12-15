@@ -16,15 +16,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 
 
 def _hyprctl(*args: str) -> str:
-    out = subprocess.run(
-        ["hyprctl", *args], capture_output=True, text=True, timeout=5
-    )
-    return out.stdout
+    try:
+        out = subprocess.run(
+            ["hyprctl", *args], capture_output=True, text=True, timeout=5
+        )
+        return out.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def _repl(lua: str) -> str:
@@ -228,9 +232,8 @@ def send_media_play() -> None:
          "--method", "org.freedesktop.DBus.ListNames"],
         capture_output=True, text=True, timeout=3, env=env).stdout
     names = sorted(
-        n.strip(" '\"")
-        for n in out.strip().strip("()").split(",")
-        if "mpris.MediaPlayer2." in n)
+        n for n in re.findall(r"'([^']+)'", out)
+        if n.startswith("org.mpris.MediaPlayer2."))
     if not names:
         return
 

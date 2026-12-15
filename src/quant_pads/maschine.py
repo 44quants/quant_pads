@@ -145,6 +145,11 @@ class MaschineMK2:
         self.path = path
         self.fd = fd
         self.dead = False
+        # fresh device state: old button/encoder baselines would fire
+        # phantom diffs and one giant encoder jump on the first report
+        self._prev_buttons = bytes(7)
+        self._pad_pressed = [False] * 16
+        self._enc_init = False
         self._pad_leds_dirty = True
         self._group_leds_dirty = True
         self._button_leds_dirty = True
@@ -173,7 +178,7 @@ class MaschineMK2:
             diff = int.from_bytes(cur, "little") ^ int.from_bytes(
                 self._prev_buttons, "little"
             )
-            for bit in range(48):
+            for bit in range(len(BUTTON_NAMES)):
                 if diff >> bit & 1:
                     down = bool(int.from_bytes(cur, "little") >> bit & 1)
                     self.on_button(BUTTON_NAMES[bit], down)
@@ -347,5 +352,9 @@ def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
                 break
             try:
                 dev.dispatch(buf)
-            except Exception:
-                pass
+            except Exception as e:
+                # reports stream ~750/s — log each distinct failure once
+                msg = str(e)
+                if msg != getattr(reader_loop, "_last_err", None):
+                    reader_loop._last_err = msg
+                    print(f"dispatch error: {e}", flush=True)

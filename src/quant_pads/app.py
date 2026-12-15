@@ -180,8 +180,12 @@ class App:
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
         self._jog_dirty = False       # wheel turned around/while pressed
+        self._jog_dir = 0             # queued jog direction (drained on tick)
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
+        self._vol_acc = 0.0           # pending volume % (flushed on tick)
+        self._bwrite_at = 0.0         # last brightness state-file write
+        self._b_pending = False       # brightness change not yet persisted
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
         self._pad_held: dict[int, float] = {}       # pad idx -> press start
         self._follow_at = 0.0         # pending post-close focus jump
@@ -447,9 +451,9 @@ class App:
             try:
                 with open(BUTTONS_PATH, "rb") as fh:
                     self._button_specs = tomllib.load(fh)
-                self._buttons_mtime = mt
             except (OSError, tomllib.TOMLDecodeError) as e:
                 print(f"buttons.toml: {e}", file=sys.stderr, flush=True)
+            self._buttons_mtime = mt   # retry only on the next save
         return self._button_specs
 
     def _button_caption(self, name: str) -> str:
@@ -457,7 +461,7 @@ class App:
         buttons.toml spec (explicit `label` wins; else qfit-style names,
         omarchy-launch-* suffix, or the command basename)."""
         spec = self._buttons().get(name)
-        if not spec:
+        if not isinstance(spec, dict):
             return ""
         if spec.get("label"):
             return str(spec["label"]).upper()[:7]
@@ -483,7 +487,7 @@ class App:
 
     def _display_button(self, name: str) -> None:
         spec = self._buttons().get(name)
-        if not spec:
+        if not isinstance(spec, dict):
             print(f"button {name}: unbound", file=sys.stderr, flush=True)
             return
         self._btn_flash[name] = time.time() + 0.4
@@ -491,18 +495,20 @@ class App:
         port, serve = spec.get("port"), spec.get("serve")
         wait = float(spec.get("wait_s", 20))
         try:
+            up = port is not None and self._port_up(port)
             if run:
                 print(f"button {name}: run {run}",
                       file=sys.stderr, flush=True)
                 hypr.exec_cmd(run)
-            elif open_cmd and (port is None or self._port_up(port)):
+            elif open_cmd and (port is None or up):
                 print(f"button {name}: open", file=sys.stderr, flush=True)
                 hypr.exec_cmd(open_cmd)
-            elif serve:
+            elif serve and not up:
                 print(f"button {name}: serve {serve}",
                       file=sys.stderr, flush=True)
                 hypr.exec_cmd(serve)
-                if open_cmd and port is not None:
+                if (open_cmd and port is not None
+                        and name not in self._btn_starting):
                     self._btn_starting.add(name)
                     threading.Thread(
                         target=self._serve_then_open,
@@ -532,14 +538,10 @@ class App:
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
         if idx == 1:
-            # leftmost knob: system volume, ~0.3% per tick
-            try:
-                subprocess.run(
-                    ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
-                     f"{abs(delta) * 0.3}%{'+' if delta > 0 else '-'}"],
-                    capture_output=True, timeout=2)
-            except Exception as e:
-                print(f"volume failed: {e}", file=sys.stderr, flush=True)
+            # leftmost knob: system volume, ~0.3% per tick. Deltas pile
+            # up here and the main loop flushes one wpctl per tick —
+            # spawning per HID report (~750/s) is a process storm.
+            self._vol_acc += delta * 0.3
             return
         if idx == 2:
             # 2nd from left: seek a playing YouTube video. YT's arrow
@@ -612,13 +614,7 @@ class App:
                     self._screens_off = False
                     self.dev.set_display_backlight(True)
                     self._screen_hash = [None, None]  # repaint tick
-                try:
-                    os.makedirs(os.path.dirname(STATE_PATH),
-                                exist_ok=True)
-                    with open(STATE_PATH, "w") as fh:
-                        fh.write(f"{b:.3f}")
-                except OSError:
-                    pass
+                self._b_pending = True
             return
         if idx == 0:
             now = time.time()
@@ -628,10 +624,10 @@ class App:
             if now < self._jog_mute_until:
                 return                      # release jitter
             self._last_jog_at = now
-            try:
-                self._jog_cycle(1 if delta > 0 else -1)
-            except Exception as e:
-                print(f"jog failed: {e}", file=sys.stderr, flush=True)
+            # queue the step; the main loop drains it at tick rate.
+            # hypr.poll() per report would spawn 4 hyprctl calls per
+            # tick — a flood while the wheel spins.
+            self._jog_dir += 1 if delta > 0 else -1
 
     def _move_window_ws(self, direction: int) -> None:
         st = hypr.poll()
@@ -910,17 +906,16 @@ class App:
                 f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True)
             try:
                 for s in sessions:
-                    if db.execute(
-                            "SELECT 1 FROM message_nodes"
-                            " WHERE session_id=?"
-                            " AND json_extract(chat_message,'$.role')"
-                            "     ='user'"
-                            " AND created_at > unixepoch('now','-900 seconds')"
-                            " AND created_at > COALESCE((SELECT"
-                            "   max(created_at) FROM message_nodes"
-                            "   WHERE session_id=? AND json_extract("
-                            "     chat_message,'$.role')='assistant'),0)"
-                            " LIMIT 1", (s, s)).fetchone():
+                    # newest committed node being 'user' = a prompt is
+                    # owed a response (assistant nodes commit per step)
+                    row = db.execute(
+                            "SELECT json_extract(chat_message,'$.role'),"
+                            "       created_at"
+                            " FROM message_nodes WHERE session_id=?"
+                            " ORDER BY created_at DESC, row_id DESC"
+                            " LIMIT 1", (s,)).fetchone()
+                    if (row and row[0] == 'user'
+                            and row[1] > time.time() - 900):
                         return 2
                     if db.execute(
                             "SELECT 1 FROM live_row_times l"
@@ -1358,6 +1353,26 @@ class App:
                 time.sleep(self.cfg["tick"])
                 continue
             self._pad_long_press()
+            # queued encoder work — the reader thread only accumulates;
+            # subprocess spawning happens here, once per tick at most
+            if self._jog_dir:
+                d, self._jog_dir = self._jog_dir, 0
+                try:
+                    self._jog_cycle(1 if d > 0 else -1)
+                except Exception as e:
+                    print(f"jog failed: {e}", file=sys.stderr, flush=True)
+            if self._vol_acc:
+                acc, self._vol_acc = self._vol_acc, 0.0
+                try:
+                    subprocess.run(
+                        ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
+                         f"{abs(acc):.1f}%{'+' if acc > 0 else '-'}"],
+                        capture_output=True, timeout=2)
+                except Exception as e:
+                    print(f"volume failed: {e}",
+                          file=sys.stderr, flush=True)
+            if self._b_pending and now - self._bwrite_at > 1.0:
+                self._save_brightness()
             self.update_pads()
             self.update_groups()
             self._buttons()          # pick up buttons.toml edits
@@ -1366,6 +1381,16 @@ class App:
             self.dev.flush_leds()
             time.sleep(self.cfg["tick"])
 
+    def _save_brightness(self) -> None:
+        self._b_pending = False
+        self._bwrite_at = time.time()
+        try:
+            os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+            with open(STATE_PATH, "w") as fh:
+                fh.write(f"{self.dev.brightness:.3f}")
+        except OSError:
+            pass
+
     def shutdown(self) -> None:
         self.stop.set()
         if self._dictation:
@@ -1373,6 +1398,8 @@ class App:
                 hypr.dictation("stop")
             except Exception:
                 pass
+        if self._b_pending:
+            self._save_brightness()
         self.dev.blackout()
         self.dev.set_display_backlight(False)
         self.dev.close()
@@ -1408,8 +1435,10 @@ def main() -> None:
     app = App(dev, load_config(), use_screens=not args.no_screens)
 
     def _sig(*_):
-        app.shutdown()
-        os._exit(0)
+        # unwind through run()'s finally -> app.shutdown(). Raising (not
+        # shutting down inline) avoids deadlocking if the signal lands
+        # while the main thread holds the device write lock.
+        raise SystemExit(0)
 
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
