@@ -178,3 +178,8 @@ def spawn_terminal() -> None:
 def spawn_browser() -> None:
     """Open the default browser on the focused workspace (SUPER+SHIFT+Enter)."""
     _repl('hl.exec_cmd("omarchy-launch-browser")')
+
+
+def dictation(action: str) -> None:
+    """Push-to-talk dictation: omarchy-dictation start|stop."""
+    _repl(f'hl.exec_cmd("omarchy-dictation {action}")')

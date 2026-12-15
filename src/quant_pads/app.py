@@ -90,6 +90,10 @@ COLORS = {
     "empty":      (10, 10, 12),
 }
 
+DICTATION_PAD = 15        # bottom-right pad: push-to-talk
+DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
+DICTATION_LIVE = (180, 0, 0)
+
 # comm -> display name on the right screen
 AGENT_NAMES = {
     "devin": "Devin", "opencode": "OpenCode", "claude": "Claude",
@@ -164,6 +168,7 @@ class App:
         self._enc_engaged: set[int] = set()      # encoders mid-turn
         self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
         self._enc_last: dict[int, float] = {}    # last step time per encoder
+        self._dictation = False                  # dictation pad held
 
         try:
             dev.brightness = max(
@@ -205,6 +210,17 @@ class App:
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if idx == DICTATION_PAD:
+            # push-to-talk: hold to record, release to stop; never
+            # touches focus, only the pad LED reacts
+            self._dictation = down
+            try:
+                print(f"dictation {'start' if down else 'stop'}",
+                      file=sys.stderr, flush=True)
+                hypr.dictation("start" if down else "stop")
+            except Exception as e:
+                print(f"dictation failed: {e}", file=sys.stderr, flush=True)
+            return
         if not down:
             self._pad_held.pop(idx, None)
             return
@@ -366,6 +382,12 @@ class App:
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
                     self._pad_held.clear()
+                    if self._dictation:
+                        self._dictation = False
+                        try:
+                            hypr.dictation("stop")
+                        except Exception:
+                            pass
                 elif b >= 1.0 and self._screens_off:
                     self._screens_off = False
                     self.dev.set_display_backlight(True)
@@ -661,6 +683,11 @@ class App:
     def update_pads(self) -> None:
         mon = self.focused_monitor()
         for idx in range(16):
+            if idx == DICTATION_PAD:
+                rgb = (DICTATION_LIVE if self._dictation
+                       else DICTATION_IDLE)
+                self.dev.set_pad_rgb(idx, *rgb)
+                continue
             if mon is None or idx > 9:
                 self.dev.set_pad_rgb(idx, 0, 0, 0)
                 continue
@@ -937,6 +964,11 @@ class App:
 
     def shutdown(self) -> None:
         self.stop.set()
+        if self._dictation:
+            try:
+                hypr.dictation("stop")
+            except Exception:
+                pass
         self.dev.blackout()
         self.dev.set_display_backlight(False)
         self.dev.close()
