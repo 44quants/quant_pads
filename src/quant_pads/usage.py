@@ -1,3 +1,6 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Per-window CPU accounting.
 
 Each Hyprland client gives us a surface pid; the work happens in its process

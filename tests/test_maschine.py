@@ -1,3 +1,6 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Protocol unit tests — no hardware needed."""
 
 import threading

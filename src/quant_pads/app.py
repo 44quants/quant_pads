@@ -1,3 +1,6 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """quant_pads — Maschine MK2 as a Hyprland/Omarchy workspace controller.
 
 Group buttons A-H select a monitor (spatial order, top-left to bottom-right).
@@ -16,10 +19,14 @@ Pad colors (solid, highest priority wins):
     green  — a terminal
     gray   — empty
 
-A group button's LED takes its monitor's highest-priority workspace color.
-Jog wheel cycles workspaces on the focused monitor. Left LCD shows system
-stats; right LCD shows an animated robot when the active workspace hosts
-an agent.
+A group button's LED takes its monitor's highest-priority workspace
+color.  Pad 16 (bottom-right) is push-to-talk dictation with a
+double-tap Enter.  The jog wheel cycles every open window (monitors
+A->H, then ws slot, then position) and clicks to close; knob 1 is
+volume, 6/7 move the focused window across monitors/workspaces, 8 is
+brightness — at 0% the unit locks until turned back to 100%.  Left LCD
+shows system stats; right LCD shows an animated robot on agent
+workspaces, else the workspace's app titles.
 """
 
 from __future__ import annotations

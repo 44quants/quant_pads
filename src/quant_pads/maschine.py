@@ -1,7 +1,12 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Maschine MK2 (17cc:1140) hidraw protocol.
 
-Reverse-engineered report layout (from shaduzlabs/cabl and the device's own
-HID report descriptor):
+Reverse-engineered report layout, from shaduzlabs/cabl (input/output
+reports) and elmokki/maschine-synth-editor's docs/PROTOCOL.md (display
+feature reports), verified against the device's own HID report
+descriptor — see THIRD_PARTY_NOTICES.md:
 
   in  0x01 : 7 bytes button bitmask, 1 byte jog encoder (4-bit), 8 x u16 encoders
   in  0x20 : 32 x u16 pad readings (pad index in high nibble, 12-bit pressure)
