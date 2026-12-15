@@ -420,6 +420,25 @@ class App:
             except Exception as e:
                 print(f"volume failed: {e}", file=sys.stderr, flush=True)
             return
+        if idx == 2:
+            # 2nd from left: seek a playing YouTube video -/+10s (j/l).
+            # Only when a YouTube window is focused, otherwise the keys
+            # would land as stray letters in whatever is.
+            step = self._enc_step(idx, delta, engage=8, cadence=0.12)
+            if step:
+                try:
+                    st = self.state
+                    win = next(
+                        (c for c in st.clients
+                         if c.address == st.active_win), None)
+                    if win is not None and "youtube" in win.title.lower():
+                        hypr.send_key("l" if step > 0 else "j")
+                    else:
+                        print("seek: focused window is not YouTube",
+                              file=sys.stderr, flush=True)
+                except Exception as e:
+                    print(f"seek failed: {e}", file=sys.stderr, flush=True)
+            return
         if idx == 7:
             # 2nd from right: move active window through the ws slots of
             # its monitor's block, wrapping last -> first

@@ -32,6 +32,7 @@ is straightforward — see *Customization*.
  Jog wheel                    -> global window cycler (mon A->H, ws, x/y),
                                  press = close focused window, auto-advance
  Knob 1 (leftmost)            -> system volume (wpctl)
+ Knob 2                       -> YouTube seek -/+10s (j/l; needs the YT window focused)
  Knob 6                       -> move focused window to next/prev monitor
  Knob 7                       -> move focused window to next/prev ws slot
  Knob 8 (rightmost)           -> LED brightness; 0% locks the unit, 100% unlocks

@@ -193,6 +193,11 @@ def send_enter() -> None:
     _repl('hl.exec_cmd("wtype -k Return")')
 
 
+def send_key(key: str) -> None:
+    """Emulate a key press in the focused window (wtype keysym name)."""
+    _repl(f'hl.exec_cmd("wtype -k {key}")')
+
+
 def send_space() -> None:
     """Emulate a Space keypress in the focused window."""
     _repl('hl.exec_cmd("wtype -k space")')
