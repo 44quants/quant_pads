@@ -45,9 +45,12 @@ DEFAULTS = {
     "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as active
     "agent_io_bps": 800.0,      # smoothed rchar+wchar B/s = active
     "agent_io_clip": 1000.0,    # single-poll io clipped to this before EMA
-    "agent_log_secs": 6.0,      # log activity this recent = active
-    "agent_log_dirs": {         # comm -> glob; {pid} expands to tree pids
-        "opencode": "~/.local/share/opencode/log/opencode.log",
+    "agent_log_secs": 10.0,     # log activity this recent = active
+    "agent_log_dirs": {         # comm -> glob(s); {pid} expands to tree pids
+        "opencode": [
+            "~/.local/share/opencode/log/opencode.log",
+            "~/.local/share/opencode/opencode.db*",
+        ],
         "claude": "~/.claude/projects/*/*.jsonl",
         "aider": "~/.aider.chat.history.md",
         "codex": "~/.codex/log/codex-tui.log",
@@ -74,6 +77,7 @@ STATE_PATH = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "quant_pads", "brightness")
 DEVIN_DIR = os.path.expanduser("~/.local/share/devin/cli")
+OPENCODE_DB = os.path.expanduser("~/.local/share/opencode/opencode.db")
 
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "term", "other", "empty"]
@@ -411,6 +415,8 @@ class App:
                     or ema > self.cfg["agent_io_bps"]
                     or ("devin" in agents
                         and self._devin_running_tool(tree_pids))
+                    or ("opencode" in agents
+                        and self._opencode_live(tree_pids))
                     or any(self._agent_fresh(a, tree_pids, now)
                            for a in agents)
                 )
@@ -435,14 +441,18 @@ class App:
         self.sys_sample = self.sys.sample()
 
     def _agent_fresh(self, comm: str, pids: set[int], now: float) -> bool:
-        """Was this agent's log/state file touched within think_secs?"""
-        pat = self.cfg["agent_log_dirs"].get(comm)
-        if not pat:
+        """Was this agent's log/state file touched recently?"""
+        pats = self.cfg["agent_log_dirs"].get(comm)
+        if not pats:
             return False
-        pat = os.path.expanduser(pat)
-        pats = ([pat.replace("{pid}", str(p)) for p in pids]
-                if "{pid}" in pat else [pat])
-        for p in pats:
+        if isinstance(pats, str):
+            pats = [pats]
+        hits = []
+        for pat in pats:
+            pat = os.path.expanduser(pat)
+            hits.extend([pat.replace("{pid}", str(p)) for p in pids]
+                        if "{pid}" in pat else [pat])
+        for p in hits:
             for f in glob.glob(p):
                 try:
                     if now - os.path.getmtime(f) < self.cfg["agent_log_secs"]:
@@ -450,6 +460,64 @@ class App:
                 except OSError:
                     continue
         return False
+
+    def _opencode_live(self, pids: set[int]) -> bool:
+        """An opencode session run from this tree's cwd is generating or
+        running a tool (opencode.db: newest assistant message without
+        time.completed, or a session_part in flight).
+
+        Scopes sessions to the workspace via the cwds of this tree's
+        opencode processes — the directories they were launched in."""
+        cwds = set()
+        for p in pids:
+            try:
+                with open(f"/proc/{p}/comm") as fh:
+                    if fh.read().strip() == "opencode":
+                        cwds.add(os.readlink(f"/proc/{p}/cwd"))
+            except OSError:
+                pass
+        if not cwds:
+            return False
+        try:
+            db = sqlite3.connect(
+                f"file:{OPENCODE_DB}?mode=ro", uri=True)
+            try:
+                ph = ",".join("?" * len(cwds))
+                sids = [r[0] for r in db.execute(
+                    f"SELECT id FROM session_v2 WHERE directory IN ({ph})",
+                    tuple(cwds))]
+                if not sids:
+                    return False
+                ph = ",".join("?" * len(sids))
+                if db.execute(
+                        f"SELECT 1 FROM session_part WHERE session_id IN ({ph})"
+                        " AND json_extract(data,'$.state.status')"
+                        " IN ('streaming','running','pending') LIMIT 1",
+                        tuple(sids)).fetchone():
+                    return True
+                # run still going while the newest assistant message is
+                # unfinished or ended requesting tool calls (the model's
+                # next turn hasn't landed yet); done on finish='stop'.
+                # 30min bound keeps stale killed sessions from sticking.
+                recent_ms = (time.time() - 1800) * 1000
+                for sid in sids:
+                    row = db.execute(
+                        "SELECT time_created,"
+                        "       json_extract(data,'$.time.completed'),"
+                        "       json_extract(data,'$.finish')"
+                        " FROM session_message WHERE session_id=?"
+                        " AND type='assistant'"
+                        " ORDER BY time_created DESC LIMIT 1", (sid,)
+                    ).fetchone()
+                    if (row and row[0] > recent_ms
+                            and (row[1] is None
+                                 or (row[2] or "") == "tool-calls")):
+                        return True
+                return False
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return False
 
     def _devin_running_tool(self, pids: set[int]) -> bool:
         """Any devin session in this tree has a tool call in flight
