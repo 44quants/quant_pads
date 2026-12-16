@@ -83,6 +83,7 @@ class AudioMode:
         self._tape = 0.15                # tape position 0..1 (pack L->R)
         self._side = "A"                 # flips each time tape wraps
         self._last_trackid = ""          # track change -> flip side
+        self._flip_to: float | None = None  # animated tape target
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
         self._last_eq_band = -1          # band being turned right now
         self._play_flash_at = 0.0        # set by App's PLAY handler
@@ -259,13 +260,13 @@ class AudioMode:
                 tid = meta.get("trackid") or \
                     "|".join((meta.get("title", ""),
                               meta.get("artist", "")))
-                # new track -> flip the cassette over; mirroring the
-                # tape position keeps the pack physics honest (the
-                # wound pack is now on the other reel)
+                # new track -> flip the cassette over; the packs
+                # swap sides as an animated rewind (tick() eases
+                # _tape toward _flip_to and spins the reels fast)
                 if self._last_trackid and tid \
                         and tid != self._last_trackid:
                     self._side = "B" if self._side == "A" else "A"
-                    self._tape = 1.0 - self._tape
+                    self._flip_to = 1.0 - self._tape
                 if tid:
                     self._last_trackid = tid
                 self._meta = meta
@@ -278,8 +279,10 @@ class AudioMode:
             self.eq.recover_default()
         # reels roll on real signal: a muted or backgrounded tab can
         # keep MPRIS at 'Playing', so gate on spectrum energy instead
-        # (raw levels — the pads' dead zone would stall the tape)
-        target = 2.4 if max(self.spectrum.raw, default=0.0) > 0.03 else 0.0
+        # (raw levels — the pads' dead zone would stall the tape).
+        # A side flip spins them like a fast rewind.
+        target = 14.0 if self._flip_to is not None else (
+            2.4 if max(self.spectrum.raw, default=0.0) > 0.03 else 0.0)
         dt = min(0.5, now - self._reel_at) if self._reel_at else 0.0
         self._reel_at = now
         self._reel_v += (target - self._reel_v) * min(1.0, dt * 4.0)
@@ -287,6 +290,13 @@ class AudioMode:
         # tape position drifts L->R as the take-up reel winds (~3min/side);
         # a wrap flips the cassette to the other side
         self._tape += self._reel_v * dt / (2 * math.pi * 25)
+        if self._flip_to is not None:
+            # animated flip: packs ease across ~0.7s while the reels
+            # whir — a rewind between sides, not an instant swap
+            self._tape += (self._flip_to - self._tape) * min(1.0, dt * 7.0)
+            if abs(self._flip_to - self._tape) < 0.01:
+                self._tape = self._flip_to
+                self._flip_to = None
         if self._tape >= 1.0:
             self._tape -= 1.0
             self._side = "B" if self._side == "A" else "A"
@@ -481,7 +491,8 @@ class AudioMode:
             c.set(px, py, False)
         # -- cassette label strip: ruled lines + boxed side letter ----
         c.frame_rect(8, 5, 15, 13)
-        c.text(11, 7, self._side, self.font_s)
+        c.text(11, 7, self._side, self.font_s,
+               on=self._flip_to is None or int(t * 10) % 2 == 0)
         c.fill_rect(28, 7, 207, 1)
         c.fill_rect(28, 11, 207, 1)
         self._circle(c, 243, 9, 2); c.set(243, 9)
