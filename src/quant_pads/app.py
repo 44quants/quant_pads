@@ -1574,6 +1574,37 @@ class App:
                     x, y = gx + col * (s + 3), gy + r * (s + 3)
                     (right.fill_rect if col == sweep
                      else right.frame_rect)(x, y, s, s)
+            # signal bus: stub out of the pad grid -> riser -> trunk
+            # over the antennas -> a fork dropping toward each robot
+            # (ends 2px above the antenna ball)
+            cxs = [106 + i * 44 for i in range(4)]
+            tx, ty, drop = 74, 8, 13
+            right.fill_rect(68, 32, tx - 68, 1)     # feed stub
+            right.fill_rect(tx, ty, 1, 33 - ty)     # riser
+            right.fill_rect(tx, ty, cxs[-1] - tx + 1, 1)  # trunk
+            for cx in cxs:
+                right.fill_rect(cx, ty, 1, drop)    # fork down
+            # packets drifting pads -> robots: one conveyor of 4px
+            # gaps (antenna-ball size) evenly spaced 28px apart along
+            # the whole route; each packet turns off at its assigned
+            # fork and vanishes at the tip above the antenna
+            rise = 33 - ty
+            span_max = rise + (cxs[-1] - tx) + drop
+            for i in range(12):
+                tgt = cxs[i % 4]
+                span = rise + (tgt - tx) + drop
+                d = (t * 52 + i * 28) % (span_max + 28)
+                if d >= span:
+                    continue                    # already delivered
+                if d < rise:
+                    right.fill_rect(tx, int(32 - d), 1, 4, False)
+                elif d < rise + tgt - tx:
+                    right.fill_rect(tx + int(d - rise), ty, 4, 1,
+                                    False)
+                else:
+                    right.fill_rect(
+                        tgt, ty + int(d - rise - (tgt - tx)), 1, 4,
+                        False)
             for i in range(4):
                 mini_robot(right, 106 + i * 44, 34, i * 0.7 + 0.3, t)
 
