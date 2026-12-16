@@ -11,7 +11,10 @@ group buttons, jog wheel and encoders onto your desktop:
 - the **jog wheel** cycles every open window and clicks to close,
 - the **8 knobs** move windows, set volume and dim the unit,
 - the **two LCDs** show system stats and a little robot that tells you
-  what your AI agents are doing.
+  what your AI agents are doing,
+- and `CONTROL` flips the whole unit into **Hypr Audio** mode —
+  a parametric EQ on the knobs, a realtime spectrum on the pads, a
+  cassette on the right screen and transport on the arrows and jog wheel.
 
 Tested on Omarchy (Arch + Hyprland). The Hyprland glue lives in one
 module, so porting to another compositor or binding different actions
@@ -40,12 +43,20 @@ the knobs drive the tools around them.
    [ 1][ 2][ 3][ 4]           slots 1-10 of the focused monitor's
    [ 5][ 6][ 7][ 8]           workspace block. 11-14 free.
    [ 9][10][ .][ .]
-   [PLY][ .][ .][DICT]        pad 13 = play/pause · pad 16 = dictation / Enter
+   [ .][ .][ .][DICT]        pad 16 = dictation / Enter
+
+ PLAY button (transport)      -> media play/pause — MPRIS PlayPause on the
+                                 active player. LED is green whenever a
+                                 player exists (brighter while Playing);
+                                 works in both modes and dims with the rest.
 
  Buttons above the screens    -> user-defined, see "Display buttons" below
    display1..display8 (left to right), bound in buttons.toml
 
  Enter button (nav cluster)   -> toggle fullscreen on the focused window (SUPER+F)
+
+ CONTROL button               -> switch mode: Hypr Control <-> Hypr Audio
+                                 (see "Hypr Audio mode" below)
 
  Jog wheel                    -> cycles every app: monitors A->H,
                                  workspaces ascending inside each, windows
@@ -69,7 +80,6 @@ the knobs drive the tools around them.
 | 1-10 | tap | focus that workspace |
 | 1-10 | double-tap | spawn a terminal there (`omarchy-launch-terminal`) |
 | 1-10 | hold 600 ms | spawn a browser there (`omarchy-launch-browser`) |
-| 13 | tap | media play/pause (MPRIS `PlayPause` on the active player — YouTube, Spotify, …) |
 | 16 | tap | nothing |
 | 16 | double-tap | send Enter to the focused window (`wtype -k Return`) |
 | 16 | hold 350 ms | dictation start (`omarchy-dictation`), release = stop |
@@ -87,7 +97,6 @@ everything else is dimmed.
 | purple | any other app |
 | green | terminals only |
 | near-dark | empty |
-| (pad 13) | dark idle · yellow flash on play/pause tap |
 | (pad 16) | faint red idle · green flash on Enter · blinking red while dictating |
 
 ## Screens
@@ -109,6 +118,61 @@ everything else is dimmed.
   buttons.toml), the pad pictogram + icon cheat-sheet between solid
   dividers, and knob captions along the bottom under each knob.
 
+## Hypr Audio mode
+
+`CONTROL` switches between **Hypr Control** (the workspace controller
+above — the default) and **Hypr Audio**, a media-center mode. On each
+switch the screens clear, the left LCD shows the mode name and the
+right plays a short animation (~1.5s).
+
+- **Left LCD** — the active MPRIS player: name, scrolling title,
+  artist, album, play/pause state.
+- **Right LCD** — a deck-window view of a cassette; the reels roll
+  while audio actually flows through the monitor (a muted tab can sit
+  at MPRIS "Playing" — the tape doesn't lie) and ease to a stop when
+  it's silent. The tape packs drain left-to-right over a side; when
+  the tape wraps, the label's side letter flips A <-> B.
+- **Pads** — a realtime 4-band spectrum of the monitor output
+  (sub-bass / low-mid / high-mid / brilliance, bottom-up bars colored
+  by height: green base to red top).
+- **Knobs 1-7** — 7 EQ bands of an 8-band parametric filter chain,
+  ±12dB per band (60 / 170 / 400 / 1k / 2.5k / 6k / 12k Hz). Knob 8
+  stays the global brightness/lock in every mode.
+- **Jog wheel** — system volume; **press** toggles mute. Both go
+  through `omarchy-audio-output-volume`, so they hit the real output
+  sink (never the EQ node) and raise the Omarchy OSD — exactly like
+  the keyboard's volume keys.
+- **transport < >** and the **master < >** arrows under the jog —
+  seek -/+5s (MPRIS `Seek`; if the player swallows it — Chromium
+  does — the player gets `SetPosition`, then a `h`/`l` -/+10s key
+  is sent straight to the YouTube window, no focus needed);
+  **browse < >** — previous/next track.
+- **Group buttons** — disabled.
+- **display1..display8** — bound in
+  `~/.config/quant_pads/audio_buttons.toml` — same file style as
+  `buttons.toml` (`run`/`open`/`label` only), meant for media apps
+  (e.g. YouTube Music, Flowtunes). They open on the active workspace.
+
+`SHIFT` still peeks — in audio mode the cheat sheet shows the audio
+button captions up top, the EQ band frequencies under each knob, and
+the transport legend in the middle.
+
+### How the EQ works
+
+On first entry the mode spawns `pipewire -c
+~/.config/quant_pads/eq-filter-chain.conf` — a dedicated filter-chain
+daemon, so the main PipeWire instance is never restarted. It registers
+`effect_input.qp_eq` as a sink pinned to your real output; quant_pads
+makes it the session default so audio flows through the EQ (flat at
+0dB). Knobs write `eq_band_N:Gain` via `pw-cli set-param`. The daemon
+is intentionally left running — it keeps the (transparent) EQ in the
+chain even while quant-pads isn't; reboot or kill it to remove.
+
+The spectrum is a `parec` stream of the default sink's monitor folded
+through a small pure-Python FFT — no dependencies. The mode lives in
+`audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
+the workspace controller.
+
 ## How it works
 
 ```
@@ -118,6 +182,10 @@ src/quant_pads/
   lcd.py       1bpp framebuffer + PSF font loading + canvas primitives
   stats.py     /proc + nvidia-smi/amdgpu system sampling
   usage.py     per-workspace process-tree CPU/io metering
+  mpris.py     media players over gdbus: metadata, status, transport
+  spectrum.py  parec monitor capture + pure-Python FFT -> pad bands
+  eq.py        filter-chain EQ daemon: provisioning + band gains
+  audio.py     Hypr Audio mode: handlers, screens, spectrum pads
   app.py       state machine: polls Hyprland, classifies workspaces,
                renders LEDs/screens, handles all input gestures
 ```
@@ -166,9 +234,12 @@ threshold and pinned the state "active" even while waiting for input.
   | Tool | Needed for |
   |---|---|
   | `hyprctl` | everything — the compositor glue |
-  | `wpctl` | volume knob |
+  | `wpctl` | EQ default-sink routing |
+  | `omarchy-audio-output-volume` | volume/mute + OSD (keyboard path) |
   | `wtype` | dictation Enter, YouTube seek keys |
   | `gdbus`, `busctl` | media play/pause (MPRIS), suspend watch |
+  | `parec`, `pactl` | spectrum capture, sink resolution (audio mode) |
+  | `pipewire`, `pw-cli`, `pw-dump` | audio-mode EQ daemon + band gains |
   | `omarchy-launch-terminal` / `-browser` / `-files` | pad gestures, example button |
   | `omarchy-dictation` | pad 16 push-to-talk |
   | `nvidia-smi` | NVIDIA GPU stats (AMD GPUs read sysfs instead) |
@@ -209,6 +280,7 @@ ids.
 mkdir -p ~/.config/quant_pads
 cp examples/buttons.toml ~/.config/quant_pads/   # display-button bindings
 cp examples/config.toml  ~/.config/quant_pads/   # tunables (all optional)
+cp examples/audio_buttons.toml ~/.config/quant_pads/   # audio-mode buttons
 ```
 
 Both files are re-read live — no restart on edits. Without

@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass, field
+
+from . import mpris
 
 
 def _hyprctl(*args: str) -> str:
@@ -225,11 +226,36 @@ def send_space() -> None:
     _repl('hl.exec_cmd("wtype -k space")')
 
 
-def _dbus_env() -> dict:
-    env = dict(os.environ)
-    env.setdefault("DBUS_SESSION_BUS_ADDRESS",
-                   f"unix:path=/run/user/{os.getuid()}/bus")
-    return env
+def send_shortcut(key: str, window: str) -> bool:
+    """Send a key straight to a window — no focus needed.
+
+    `window` is a Hyprland selector: 'address:0x...', 'title:^regex$',
+    'class:^regex$'. Returns True if a window matched and accepted it.
+    """
+    spec = ("{ key = " + json.dumps(key) + ", mods = 0, window = "
+            + json.dumps(window) + " }")
+    out = _repl(
+        "local r = hl.dispatch(hl.dsp.send_shortcut(" + spec + "));"
+        " if r then io.write(r.ok and 'ok' or 'fail') end")
+    return out.strip().endswith("ok")
+
+
+def output_volume(delta_pct: int) -> None:
+    """Volume +/- on the real output sink, with the Omarchy OSD — the
+    same path the keyboard's volume keys take (resolves through DSP
+    sinks like qp_eq, which ignore node volume themselves)."""
+    if not delta_pct:
+        return
+    subprocess.run(
+        ["omarchy-audio-output-volume", f"{delta_pct:+d}"],
+        capture_output=True, timeout=3)
+
+
+def output_mute() -> None:
+    """Mute-toggle on the real output sink + OSD (keyboard path)."""
+    subprocess.run(
+        ["omarchy-audio-output-volume", "mute-toggle"],
+        capture_output=True, timeout=3)
 
 
 def send_media_play() -> None:
@@ -238,30 +264,4 @@ def send_media_play() -> None:
     A media keypress can't reach an unfocused player, so this goes
     through D-Bus: pick the player that is Playing, else the first one.
     """
-    env = _dbus_env()
-    out = subprocess.run(
-        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
-         "--object-path", "/org/freedesktop/DBus",
-         "--method", "org.freedesktop.DBus.ListNames"],
-        capture_output=True, text=True, timeout=3, env=env).stdout
-    names = sorted(
-        n for n in re.findall(r"'([^']+)'", out)
-        if n.startswith("org.mpris.MediaPlayer2."))
-    if not names:
-        return
-
-    def status(name: str) -> str:
-        return subprocess.run(
-            ["gdbus", "call", "--session", "--dest", name,
-             "--object-path", "/org/mpris/MediaPlayer2",
-             "--method", "org.freedesktop.DBus.Properties.Get",
-             "org.mpris.MediaPlayer2.Player", "PlaybackStatus"],
-            capture_output=True, text=True, timeout=3, env=env).stdout
-
-    target = next(
-        (n for n in names if "Playing" in status(n)), names[0])
-    subprocess.run(
-        ["gdbus", "call", "--session", "--dest", target,
-         "--object-path", "/org/mpris/MediaPlayer2",
-         "--method", "org.mpris.MediaPlayer2.Player.PlayPause"],
-        capture_output=True, timeout=3, env=env)
+    mpris.play_pause()

@@ -1,0 +1,208 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""8-band parametric EQ backed by PipeWire's filter-chain.
+
+A dedicated `pipewire -c <conf>` process hosts the EQ (no restart of
+the user's PipeWire needed): it registers effect_input.qp_eq as an
+Audio/Sink whose output auto-links to the real sink. The conf file is
+generated on first use; band gains are written live through
+`pw-cli set-param <id> Props '{ params = [ ... ] }'`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+
+# knob i -> (filter node, center Hz, shelf shape, peek caption)
+BANDS = (
+    ("eq_band_1", 60.0, "bq_lowshelf", "60"),
+    ("eq_band_2", 170.0, "bq_peaking", "170"),
+    ("eq_band_3", 400.0, "bq_peaking", "400"),
+    ("eq_band_4", 1000.0, "bq_peaking", "1K"),
+    ("eq_band_5", 2500.0, "bq_peaking", "2.5K"),
+    ("eq_band_6", 6000.0, "bq_peaking", "6K"),
+    ("eq_band_7", 12000.0, "bq_peaking", "12K"),
+    ("eq_band_8", 16000.0, "bq_highshelf", "16K"),
+)
+IN_NODE = "effect_input.qp_eq"
+CONF_PATH = os.path.expanduser("~/.config/quant_pads/eq-filter-chain.conf")
+DEFAULT_SINK_FALLBACK = "alsa_output"   # name prefix for a real sink
+
+
+def _default_sink() -> str:
+    out = _run(["pactl", "get-default-sink"]).strip()
+    if out and out != IN_NODE:
+        return out
+    # pactl down or EQ already default — never point the EQ at itself,
+    # that feeds output into input
+    return _hw_sink()
+
+
+def _conf(target: str) -> str:
+    nodes, links, params = [], [], []
+    for i, (name, freq, shape, _cap) in enumerate(BANDS):
+        nodes.append(
+            f'{{ type = builtin name = {name} label = {shape}\n'
+            f'  control = {{ "Freq" = {freq} "Q" = 1.0 "Gain" = 0.0 }} }}')
+        if i:
+            links.append(f'{{ output = "{BANDS[i-1][0]}:Out" '
+                         f'input = "{name}:In" }}')
+        params.append(f'{name} = {{ "Freq" = {freq} "Q" = 1.0 '
+                      f'"Gain" = 0.0 }}')
+    return f"""context.properties = {{ log.level = 2 }}
+context.spa-libs = {{
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}}
+context.modules = [
+    {{ name = libpipewire-module-rt
+        args = {{ rt.prio = 83 rt.time.soft = -1 rt.time.hard = -1 }}
+        flags = [ ifexists nofail ]
+    }}
+    {{ name = libpipewire-module-protocol-native }}
+    {{ name = libpipewire-module-client-node }}
+    {{ name = libpipewire-module-adapter }}
+    {{ name = libpipewire-module-filter-chain
+        args = {{
+            node.description = "QP EQ"
+            media.name       = "QP EQ"
+            filter.graph = {{
+                nodes = [ {', '.join(nodes)} ]
+                links = [ {', '.join(links)} ]
+            }}
+            audio.channels = 2
+            audio.position = [ FL FR ]
+            capture.props = {{
+                node.name   = "{IN_NODE}"
+                media.class = Audio/Sink
+            }}
+            playback.props = {{
+                node.name    = "effect_output.qp_eq"
+                node.passive = true
+                {f'target.object = "{target}"' if target else ""}
+            }}
+        }}
+    }}
+]
+"""
+
+
+def _run(cmd: list[str], timeout: float = 4.0) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _nodes() -> list[dict]:
+    """[(id, node.name, media.class, priority.session)] from pw-dump."""
+    try:
+        dump = json.loads(_run(["pw-dump"]) or "[]")
+    except json.JSONDecodeError:
+        return []
+    out = []
+    for o in dump:
+        props = o.get("info", {}).get("props", {})
+        out.append((o.get("id"), props.get("node.name", ""),
+                    props.get("media.class", ""),
+                    props.get("priority.session") or 0))
+    return out
+
+
+def _hw_sink() -> str:
+    """Best real output: highest priority.session among hw sinks —
+    mirrors what WirePlumber itself would pick as default."""
+    best, best_p = "", -1
+    for _nid, name, kls, prio in _nodes():
+        if kls == "Audio/Sink" and name != IN_NODE \
+                and name.startswith(DEFAULT_SINK_FALLBACK) \
+                and prio > best_p:
+            best, best_p = name, prio
+    return best
+
+
+class FilterEQ:
+    """Lazy lifecycle for the qp_eq filter-chain sink."""
+
+    def __init__(self):
+        self._id: int | None = None
+        self._proc: subprocess.Popen | None = None
+        self._checked_at = 0.0
+        self.made_default = False
+
+    def _find(self) -> int | None:
+        for nid, name, kls, _p in _nodes():
+            if name == IN_NODE:
+                return nid
+        return None
+
+    def _spawn_daemon(self) -> None:
+        os.makedirs(os.path.dirname(CONF_PATH), exist_ok=True)
+        with open(CONF_PATH, "w") as fh:
+            fh.write(_conf(_default_sink()))
+        try:
+            self._proc = subprocess.Popen(
+                ["pipewire", "-c", CONF_PATH],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+        except OSError as e:
+            print(f"eq: cannot start pipewire -c: {e}",
+                  flush=True)
+
+    def ensure(self, make_default: bool = True) -> int | None:
+        """Return the EQ input node id, spawning the daemon if needed.
+
+        `make_default` routes apps through the EQ once (the node stays
+        the session default after that — it's transparent at 0dB).
+        """
+        nid = self._find()
+        if nid is None and time.time() > self._checked_at + 10:
+            self._checked_at = time.time()
+            print("eq: qp_eq missing — starting filter-chain daemon",
+                  flush=True)
+            self._spawn_daemon()
+            deadline = time.time() + 4.0
+            while time.time() < deadline and nid is None:
+                time.sleep(0.3)
+                nid = self._find()
+        self._id = nid
+        if nid is not None and make_default and not self.made_default:
+            _run(["wpctl", "set-default", str(nid)])
+            self.made_default = True
+            print(f"eq: default sink -> {IN_NODE} ({nid})",
+                  flush=True)
+        return nid
+
+    def set_band(self, band: int, gain_db: float) -> bool:
+        """band: 0-7 -> eq_band_1..8; gain in dB (clamped +-12)."""
+        if not 0 <= band < len(BANDS):
+            return False
+        if self._id is None and self.ensure() is None:
+            return False
+        gain = max(-12.0, min(12.0, gain_db))
+        name = BANDS[band][0]
+        out = _run(["pw-cli", "set-param", str(self._id), "Props",
+                    f'{{ params = [ "{name}:Gain" {gain:.2f} ] }}'])
+        if "error" in out.lower():
+            self._id = None            # node died; re-resolve next time
+            return False
+        return True
+
+    def recover_default(self) -> None:
+        """If the EQ was default and died, hand default back to hw."""
+        if not self.made_default or self._find() is not None:
+            return
+        name = _hw_sink()
+        if name:
+            nid = next((nid for nid, n, kls, _p in _nodes()
+                        if n == name), None)
+            if nid is not None:
+                _run(["wpctl", "set-default", str(nid)])
+                print(f"eq: {IN_NODE} gone — default -> {name}",
+                      flush=True)
+                self.made_default = False

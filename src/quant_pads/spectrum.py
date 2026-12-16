@@ -1,0 +1,233 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Realtime audio spectrum for the Hypr Audio pad visualizer.
+
+`parec` streams the default sink's monitor (what's actually playing)
+as raw s16le mono PCM; a reader thread keeps a rolling window and a
+small pure-Python FFT folds it into 4 bands every tick. No deps.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+import subprocess
+import threading
+import time
+
+RATE = 16000                # parec sample rate; FFT spans 0-8kHz
+N = 512                     # fft size (32ms window)
+# 4 bands (hz) -> pad columns left->right: sub kick / bass body /
+# mid / high. The kick fundamental (60-100Hz) owns column 1.
+BANDS = ((30.0, 100.0), (100.0, 300.0), (300.0, 2500.0),
+         (2500.0, 8000.0))
+PEAK_RELEASE = 0.05         # peak-cap fall, slower -> lingering cap
+# Measured on real streams (Radioactive-level loudness): band RMS
+# swings -35..-3dB; kicks must land near the top of the map so an
+# onset has headroom to spike. -16dB had raw pegged 1.0 -> no beats.
+FLOOR_DB = -32.0            # inter-beat lows map mid-scale, noise is 0
+CEIL_DB = -4.0              # kick peaks reach ~0.95, leaving rise room
+# Beat model (spectral-flux onset detection): a beat is a sudden
+# frame-over-frame energy RISE, not a level — works even when the
+# band is saturated (Speakerbox: sub-bass pins raw ~0.8 and the kick
+# is a +0.1 jump on top). Threshold adapts to the band's own rise
+# rate so steady jitter never fires. Bars show the event envelope.
+AVG_RATE = 0.05             # EMA of positive deltas ~0.6s at 33Hz
+ONSET_FLOOR = 0.06          # minimum delta that can ever fire
+ONSET_RATIO = 2.5           # delta must exceed 2.5x the running avg
+ONSET_GAIN = 4.0            # impulse height per unit of rise
+# per-band envelope fall, longest on the left: sub holds a bit longer
+# than bass so a kick reads as a wave, then progressive falloff to
+# highs — gentle gradient, distinct hits still show
+ENV_DECAY = (0.90, 0.87, 0.82, 0.76)
+BASE_SQ = 0.30              # soft glow for sustained level (lvl^2 * g)
+DEAD_ZONE = 0.10            # below this nothing lights — the bottom
+                          # pad shouldn't idle-glow during music
+
+
+def _fft(x: list[complex]) -> list[complex]:
+    """Iterative radix-2 FFT; len(x) must be a power of two."""
+    n = len(x)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            x[i], x[j] = x[j], x[i]
+    m = 2
+    while m <= n:
+        wm = complex(math.cos(-2 * math.pi / m),
+                     math.sin(-2 * math.pi / m))
+        half = m >> 1
+        for k in range(0, n, m):
+            w = 1 + 0j
+            for i in range(k, k + half):
+                t = w * x[i + half]
+                u = x[i]
+                x[i] = u + t
+                x[i + half] = u - t
+                w *= wm
+        m <<= 1
+    return x
+
+
+_HANN = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1))
+         for i in range(N)]
+_BIN = RATE / N
+_BAND_BINS = [range(max(1, int(lo / _BIN)),
+                    min(N // 2, int(hi / _BIN)))
+              for lo, hi in BANDS]
+
+
+def _default_monitor() -> str | None:
+    try:
+        out = subprocess.run(["pactl", "get-default-sink"],
+                             capture_output=True, text=True, timeout=3)
+        name = out.stdout.strip()
+        return name + ".monitor" if name else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+class SpectrumAnalyzer:
+    """Owns the parec stream; levels() -> 4 smoothed band magnitudes."""
+
+    def __init__(self):
+        self.available = False
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._win = [0.0] * N
+        self._levels = [0.0] * len(BANDS)
+        self._peaks = [0.0] * len(BANDS)
+        self._prev = [0.0] * len(BANDS)  # previous level per band
+        self._davg = [0.0] * len(BANDS)  # running avg of positive deltas
+        self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
+        self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
+        self._retry_at = 0.0
+        self._source: str | None = None
+        self._warned = False
+        self._data_at = 0.0           # last PCM chunk timestamp
+
+    # -- stream ---------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        p, self._proc = self._proc, None
+        if p:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        self.available = False
+
+    def _spawn(self) -> subprocess.Popen | None:
+        mon = _default_monitor()
+        if mon is None:
+            return None
+        self._source = mon
+        try:
+            return subprocess.Popen(
+                ["parec", "-d", mon, "--format=s16le",
+                 f"--rate={RATE}", "--channels=1",
+                 "--latency-msec=25"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            if not self._warned:
+                self._warned = True
+                print("spectrum: parec unavailable",
+                      flush=True)
+            return None
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            p = self._proc = self._spawn()
+            if p is None:
+                self.available = False
+                time.sleep(3.0)
+                continue
+            self.available = True
+            buf = b""
+            while not self._stop.is_set() and p.poll() is None:
+                try:
+                    chunk = p.stdout.read(4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
+                self._data_at = time.time()
+                whole = len(buf) - len(buf) % 2
+                if whole >= 2:
+                    samples = struct.unpack(
+                        f"<{whole // 2}h", buf[:whole])
+                    buf = buf[whole:]
+                    with self._lock:
+                        self._win = (self._win + [
+                            s / 32768.0 for s in samples])[-N:]
+            self.available = False
+            time.sleep(1.0)
+
+    # -- bands ----------------------------------------------------------------
+
+    def levels(self) -> tuple[list[float], list[float]]:
+        """(levels, peaks) per band, 0..1, with gravity decay."""
+        with self._lock:
+            win = self._win[:]
+        X = _fft([complex(v * _HANN[i]) for i, v in enumerate(win)])
+        mags = [abs(X[k]) for k in range(N // 2)]
+        out = []
+        for i, bins in enumerate(_BAND_BINS):
+            if not bins:
+                out.append(0.0)
+                continue
+            # band RMS from the one-sided power spectrum: for a real
+            # signal, mean-square = 2*sum|Xk|^2 / N^2 (k in band), and
+            # the Hann window's 0.5 coherent gain needs a x2 back. A
+            # full-scale sine (A=1) lands at rms = 1/sqrt(2) = -3dB.
+            e = sum(mags[k] * mags[k] for k in bins)
+            # paused playback stalls the monitor — the last window
+            # would otherwise freeze the bars at their final levels
+            if time.time() - self._data_at > 0.3:
+                e = 0.0
+            rms = math.sqrt(8.0 * e) / N
+            db = 20 * math.log10(rms + 1e-9)
+            lvl = max(0.0, min(1.0,
+                               (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)))
+            self.raw[i] = lvl            # for audio-presence gating
+            # onset = frame-over-frame rise; the adaptive floor is
+            # 2.5x the band's own average rise -> steady jitter and
+            # sustained loud passages never fire, real transients do.
+            # Refires BLEND in (half the old envelope + the impulse):
+            # a kick roll must show every hit — a level-vs-envelope
+            # guard swallowed the second kick of a quick pair
+            d = max(0.0, lvl - self._prev[i])
+            self._prev[i] = lvl
+            self._davg[i] += (d - self._davg[i]) * AVG_RATE
+            if d > max(ONSET_FLOOR, self._davg[i] * ONSET_RATIO):
+                imp = min(1.0, d * ONSET_GAIN)
+                self._env[i] = min(1.0, self._env[i] * 0.55 + imp)
+            self._env[i] *= ENV_DECAY[i]
+            # display = beat envelope + a faint glow for sustained
+            # loudness (quadratic keeps it below mid-grid)
+            cur = min(1.0, self._env[i] + lvl * lvl * BASE_SQ)
+            if cur < DEAD_ZONE:
+                cur = 0.0
+            self._levels[i] = cur
+            pk = self._peaks[i]
+            self._peaks[i] = max(cur, pk - PEAK_RELEASE)
+            out.append(cur)
+        return out, list(self._peaks)

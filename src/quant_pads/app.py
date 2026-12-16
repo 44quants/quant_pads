@@ -20,7 +20,8 @@ Pad colors (solid, highest priority wins):
     gray   — empty
 
 A group button's LED takes its monitor's highest-priority workspace
-color.  Pad 13 (bottom-left) is a debounced media play/pause tap; pad 16
+color.  The dedicated PLAY button toggles media play/pause in both
+modes (green LED while a player exists); pad 16
 (bottom-right) is push-to-talk dictation with a double-tap Enter.
 The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
@@ -31,6 +32,9 @@ buttons above the screens run user bindings from
 nav-cluster Enter button toggles fullscreen on the focused window.
 Left LCD shows system stats; right LCD shows an animated robot on
 agent workspaces, else the workspace's app titles.
+
+CONTROL switches to Hypr Audio mode (audio.py — media center: EQ
+knobs, spectrum pads, cassette screen, transport on arrows + jog).
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ import threading
 import time
 import tomllib
 
-from . import hypr, lcd, maschine, stats, usage
+from . import audio, eq, hypr, lcd, maschine, mpris, stats, usage
 
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
@@ -132,9 +136,70 @@ DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
 DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
-SPACE_PAD = 12                # bottom-left pad: media play/pause
-SPACE_FLASH = (160, 110, 0)   # brief yellow on tap
-SPACE_DEBOUNCE = 0.15         # ignore re-presses within this window
+
+# dedicated PLAY button (bottom-right of the unit): play/pause in both
+# modes; LED is lit green whenever an MPRIS player exists
+PLAY_LED_IDLE = 30           # player present
+PLAY_LED_LIVE = 90           # actually playing
+
+# chunky 5x7 pixel font for the mode-splash logo (big, graffiti-ish)
+LOGO_FONT = {
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+}
+
+
+def logo_text(c: lcd.Canvas, s: str, x: int, y: int,
+              sx: int = 6, sy: int = 4) -> None:
+    """Chunky scaled-up pixel letters with a slight italic lean and a
+    per-letter bounce — reads 'graffiti' at 1bpp."""
+    for i, ch in enumerate(s):
+        g = LOGO_FONT.get(ch)
+        if g is None:
+            x += 3 * sx
+            continue
+        bounce = (i % 2) * 2
+        for row, bits in enumerate(g):
+            lean = (6 - row) // 2
+            for col, b in enumerate(bits):
+                if b == "1":
+                    c.fill_rect(x + col * sx + lean, y + row * sy + bounce,
+                                sx, sy)
+        x += 6 * sx + 2
+
+
+def mini_robot(c: lcd.Canvas, cx: int, cy: int,
+               seed: float, t: float) -> None:
+    """Tiny animated robot head (~22x24px), same family as the big one."""
+    c.fill_rect(cx - 9, cy, 18, 16)
+    for dx, dy in ((0, 0), (17, 0), (0, 15), (17, 15)):
+        c.set(cx - 9 + dx, cy + dy, False)
+    c.fill_rect(cx - 1, cy - 6, 2, 6)                    # antenna stalk
+    c.fill_rect(cx - 2, cy - 8, 4, 3,                    # ball pulses
+                not (int(t * 2 + seed) % 2 == 0))
+    c.fill_rect(cx - 11, cy + 4, 2, 7)                   # ears
+    c.fill_rect(cx + 9, cy + 4, 2, 7)
+    blink = (t + seed * 1.3) % 3.0 < 0.15
+    px = int(round(1.5 + 1.5 * math.sin(t * 0.9 + seed * 2.1)))
+    for ex in (cx - 6, cx + 3):
+        if blink:
+            c.fill_rect(ex, cy + 7, 4, 1, False)
+        else:
+            c.fill_rect(ex, cy + 4, 4, 6, False)
+            c.fill_rect(ex + px, cy + 5, 2, 3)
+    c.fill_rect(cx - 4, cy + 12, 8, 1, False)            # mouth
+
 
 # comm -> display name on the right screen
 AGENT_NAMES = {
@@ -202,6 +267,7 @@ class App:
         self._look_dir = 0          # -1/0/+1 where the hands are
         self._look_until = 0.0
         self._screen_hash = [None, None]
+        self._disp_at = [0.0, 0.0]      # last display upload per screen (fps cap)
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
         self._jog_dirty = False       # wheel turned around/while pressed
@@ -220,6 +286,9 @@ class App:
         self._follow_key = None       # sort key of the closed window
         self._follow_ctx = None       # ordering that key was computed under
         self._screens_off = False     # brightness knob at zero
+        self._mode = "control"                   # "control" | "audio"
+        self._audio = audio.AudioMode(dev, self.font_s, self.font)
+        self._splash_until = 0.0                 # mode-switch splash
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
         self._yt_acc = 0                          # knob2 steps toward a 5s seek
         self._enc_engaged: set[int] = set()      # encoders mid-turn
@@ -227,8 +296,10 @@ class App:
         self._enc_last: dict[int, float] = {}    # last step time per encoder
         self._dictation = False                  # dictation recording live
         self._dict_flash_until = 0.0             # green Enter flash until
-        self._space_flash_until = 0.0            # yellow Space flash until
-        self._last_space_tap = 0.0               # debounce for space pad
+        self._play_flash_at = 0.0                # PLAY button press flash
+        self._has_player = False                 # an MPRIS player exists
+        self._player_playing = False             # ...and reports Playing
+        self._media_at = 0.0                     # last MPRIS poll (~2s)
         self._button_specs: dict = {}
         self._buttons_mtime = 0.0
         self._btn_flash: dict[str, float] = {}   # display btn -> flash until
@@ -281,6 +352,9 @@ class App:
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if self._mode == "audio":
+            self._audio.on_pad(idx, down, pressure)
+            return
         if down:
             # pad cols 1-2 sit under the screens; cols 3-4 to the right
             self._look(0 if idx % 4 <= 1 else 1)
@@ -314,23 +388,6 @@ class App:
                         print(f"dictation failed: {e}",
                               file=sys.stderr, flush=True)
             return
-        if idx == SPACE_PAD:
-            # single firm tap -> XF86AudioPlay (works on YouTube & media
-            # apps without needing player focus, unlike Space); debounce
-            # kills pad bounce.  Dark at rest, yellow flash on tap.
-            if down:
-                now = time.time()
-                if now - self._last_space_tap >= SPACE_DEBOUNCE:
-                    self._last_space_tap = now
-                    self._space_flash_until = now + 0.4
-                    try:
-                        print("media pad: play/pause", file=sys.stderr,
-                              flush=True)
-                        hypr.send_media_play()
-                    except Exception as e:
-                        print(f"media key failed: {e}",
-                              file=sys.stderr, flush=True)
-            return
         if not down:
             self._pad_held.pop(idx, None)
             return
@@ -359,8 +416,8 @@ class App:
 
     def _pad_long_press(self) -> None:
         """Pad held >=600ms -> open browser on that pad's workspace."""
-        if self._screens_off:
-            return                      # locked
+        if self._screens_off or self._mode == "audio":
+            return                      # locked / audio pads don't hold
         now = time.time()
         mon = self.focused_monitor()
         if mon is None:
@@ -388,9 +445,51 @@ class App:
                 except Exception as e:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
 
+    def _switch_mode(self) -> None:
+        """CONTROL button: cycle Hypr Control -> Hypr Audio."""
+        self._mode = "audio" if self._mode == "control" else "control"
+        self._splash_until = time.time() + 1.5
+        self._screen_hash = [None, None]
+        # drop in-flight gestures so a half-finished hold/jog can't
+        # misfire after the switch (dictation is control-mode only)
+        self._pad_held.clear()
+        self._jog_dir = 0
+        self._jog_down = self._jog_dirty = False
+        if self._dictation:
+            self._dictation = False
+            try:
+                hypr.dictation("stop")
+            except Exception:
+                pass
+        print(f"mode -> {self._mode}", file=sys.stderr, flush=True)
+        if self._mode == "audio":
+            self._audio.enter()
+        else:
+            self._audio.exit()
+
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if name == "play":
+            # dedicated transport button — play/pause in both modes
+            if down:
+                self._play_flash_at = time.time() + 0.4
+                self._audio._play_flash_at = self._play_flash_at
+                try:
+                    mpris.play_pause()
+                    print("play: play/pause",
+                          file=sys.stderr, flush=True)
+                except Exception as e:
+                    print(f"play failed: {e}",
+                          file=sys.stderr, flush=True)
+            return
+        if name == "control":
+            if down:
+                self._switch_mode()
+            return
+        if self._mode == "audio":
+            self._audio.on_button(name, down)
+            return
         if down:
             self._look(LOOK_BUTTONS.get(name, 1))
         if name == "main":
@@ -594,11 +693,46 @@ class App:
             self._look(0)
         else:
             self._look(-1)
+        if idx == 8:
+            # rightmost knob: global LED brightness, ~0.5% per tick; at
+            # zero the LCDs blank too — global, works in every mode
+            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.005))
+            if b != self.dev.brightness:
+                self.dev.brightness = b
+                print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
+                # lcd hysteresis: off at 0%, back on only at 100%
+                if b <= 0.0 and not self._screens_off:
+                    self._screens_off = True
+                    self.dev.set_display_backlight(False)
+                    # drop any in-flight press state so unlocking into a
+                    # half-finished click/hold can't misfire
+                    self._jog_down = self._jog_dirty = False
+                    self._pad_held.clear()
+                    if self._dictation:
+                        self._dictation = False
+                        try:
+                            hypr.dictation("stop")
+                        except Exception:
+                            pass
+                elif b >= 1.0 and self._screens_off:
+                    self._screens_off = False
+                    self.dev.set_display_backlight(True)
+                    self._screen_hash = [None, None]  # repaint tick
+                self._b_pending = True
+            if self._mode == "audio":
+                # knob 8 also pops the EQ overlay — its DIM/LK column
+                # shows the brightness bar while it does
+                self._audio._eq_at = time.time()
+                self._audio._last_eq_band = 7
+            return
+        if self._mode == "audio":
+            self._audio.on_encoder(idx, delta)
+            return
         if idx == 1:
-            # leftmost knob: system volume, ~0.3% per tick. Deltas pile
+            # leftmost knob: system volume, ~0.6% per tick. Deltas pile
             # up here and the main loop flushes one wpctl per tick —
             # spawning per HID report (~750/s) is a process storm.
-            self._vol_acc += delta * 0.3
+            self._vol_acc += delta * 0.6
             return
         if idx == 2:
             # 2nd from left: seek a playing YouTube video. YT's arrow
@@ -645,33 +779,6 @@ class App:
                     self._move_window_mon(step)
                 except Exception as e:
                     print(f"move mon failed: {e}", file=sys.stderr, flush=True)
-            return
-        if idx == 8:
-            # rightmost knob: global LED brightness, ~0.5% per tick; at
-            # zero the LCDs blank too
-            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.005))
-            if b != self.dev.brightness:
-                self.dev.brightness = b
-                print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
-                # lcd hysteresis: off at 0%, back on only at 100%
-                if b <= 0.0 and not self._screens_off:
-                    self._screens_off = True
-                    self.dev.set_display_backlight(False)
-                    # drop any in-flight press state so unlocking into a
-                    # half-finished click/hold can't misfire
-                    self._jog_down = self._jog_dirty = False
-                    self._pad_held.clear()
-                    if self._dictation:
-                        self._dictation = False
-                        try:
-                            hypr.dictation("stop")
-                        except Exception:
-                            pass
-                elif b >= 1.0 and self._screens_off:
-                    self._screens_off = False
-                    self.dev.set_display_backlight(True)
-                    self._screen_hash = [None, None]  # repaint tick
-                self._b_pending = True
             return
         if idx == 0:
             now = time.time()
@@ -1087,6 +1194,9 @@ class App:
     # -- pads & groups ---------------------------------------------------------
 
     def update_pads(self) -> None:
+        if self._mode == "audio":
+            self._audio.update_pads()
+            return
         mon = self.focused_monitor()
         for idx in range(16):
             if idx == DICTATION_PAD:
@@ -1100,11 +1210,6 @@ class App:
                     rgb = DICTATION_IDLE
                 self.dev.set_pad_rgb(idx, *rgb)
                 continue
-            if idx == SPACE_PAD:
-                rgb = (SPACE_FLASH if time.time() < self._space_flash_until
-                       else (0, 0, 0))
-                self.dev.set_pad_rgb(idx, *rgb)
-                continue
             if mon is None or idx > 9:
                 self.dev.set_pad_rgb(idx, 0, 0, 0)
                 continue
@@ -1115,6 +1220,9 @@ class App:
             self.dev.set_pad_rgb(idx, *rgb)
 
     def update_groups(self) -> None:
+        if self._mode == "audio":
+            self._audio.update_groups()
+            return
         for gi, mon in enumerate(self.state.monitors[:8]):
             best = "empty"
             for slot in range(1, 11):
@@ -1131,6 +1239,9 @@ class App:
     def update_buttons(self) -> None:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
+        if self._mode == "audio":
+            self._audio.update_buttons()
+            return
         now = time.time()
         if now - self._ports_at > 0.75:        # port probes, ~1Hz
             self._ports_at = now
@@ -1151,6 +1262,18 @@ class App:
                     name, 18 if self._port_state.get(spec["port"]) else 0)
             else:
                 self.dev.set_button_led(name, 0)
+        # PLAY: breathing pulse while playing, solid dim when a
+        # player exists but is paused/stopped
+        if now < self._play_flash_at:
+            led = 127
+        elif self._player_playing:
+            led = int(PLAY_LED_LIVE *
+                      (0.4 + 0.6 * (0.5 + 0.5 * math.sin(now * 3.0))))
+        elif self._has_player:
+            led = PLAY_LED_IDLE
+        else:
+            led = 0
+        self.dev.set_button_led("play", led)
 
     # -- left screen: system stats ---------------------------------------------
 
@@ -1384,12 +1507,12 @@ class App:
             for col in range(4):
                 x, y = gx + col * (s + 1), gy + r * (s + 1)
                 n = 4 * r + col + 1               # MK2: bottom row 13-16
-                if n in (13, 16):
+                if n == 16:
                     c.fill_rect(x, y, s, s)
                 else:
                     c.frame_rect(x, y, s, s)
         for y, a, b in (
-            (y0 + 3, "TAP:WS", "13:PLAY"),
+            (y0 + 3, "TAP:WS", "PLAY:AUDIO"),
             (y0 + 15, "HOLD:WEB", "16:DICT"),
             (y0 + 27, "2x:TERM", "16X2:ENTER"),
         ):
@@ -1430,6 +1553,30 @@ class App:
             c.frame_rect(x, y, 8, 8)
             c.text(x + 3, y + 1, "i", self.font_s)
 
+    def _draw_splash(self, left: lcd.Canvas, right: lcd.Canvas,
+                     t: float) -> None:
+        """Mode-switch splash: chunky logo left, mode vignette right."""
+        word = "AUDIO" if self._mode == "audio" else "CONTROL"
+        pitch = 6 * 6 + 2
+        logo_text(left, "HYPR",
+                  (lcd.WIDTH - (4 * pitch - 2)) // 2, 4)
+        logo_text(left, word,
+                  (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
+        if self._mode == "audio":
+            self._audio.draw_splash_anim(right, t)
+        else:
+            # the control vignette: 4x4 pads sweeping on the left half,
+            # four little robots keeping watch on the right
+            gx, gy, s = 16, 4, 11
+            sweep = int(t * 6) % 4
+            for r in range(4):
+                for col in range(4):
+                    x, y = gx + col * (s + 3), gy + r * (s + 3)
+                    (right.fill_rect if col == sweep
+                     else right.frame_rect)(x, y, s, s)
+            for i in range(4):
+                mini_robot(right, 106 + i * 44, 34, i * 0.7 + 0.3, t)
+
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens or self._screens_off:
             return
@@ -1437,14 +1584,29 @@ class App:
         left = lcd.Canvas()
         right = lcd.Canvas()
         if self.dev.shift_held():
-            self.draw_info(left, 0)
-            self.draw_info(right, 1)
+            if self._mode == "audio":
+                self._audio.draw_info(left, 0)
+                self._audio.draw_info(right, 1)
+            else:
+                self.draw_info(left, 0)
+                self.draw_info(right, 1)
+        elif t < self._splash_until:
+            self._draw_splash(left, right, t)
+        elif self._mode == "audio":
+            self._audio.draw_left(left, t)
+            self._audio.draw_right(right, t)
         else:
             self.draw_stats(left)
             self.draw_right(right, t)
         for disp, canv in ((0, left), (1, right)):
             h = hash(bytes(canv.buf))
             if h != self._screen_hash[disp]:
+                # rate-limit uploads: audio mode ticks at ~30Hz and a
+                # screen write is 8 HID chunks — uncapped, animations
+                # flood the MK2's input side and stall the firmware
+                if t - self._disp_at[disp] < 0.033:
+                    continue            # drop frame, keep stale hash
+                self._disp_at[disp] = t
                 try:
                     self.dev.send_display(disp, canv.buf)
                 except OSError as e:
@@ -1530,6 +1692,17 @@ class App:
             if self.sleeping:
                 time.sleep(self.cfg["tick"])
                 continue
+            if now - self._media_at > 2.0:
+                self._media_at = now
+                try:
+                    p = mpris.pick_player()
+                    self._has_player = p is not None
+                    self._player_playing = (
+                        self._has_player and mpris.status(p) == "Playing")
+                except Exception:
+                    pass
+            if self._mode == "audio":
+                self._audio.tick(now)
             self._pad_long_press()
             # queued encoder work — the reader thread only accumulates;
             # subprocess spawning happens here, once per tick at most
@@ -1542,10 +1715,10 @@ class App:
             if self._vol_acc:
                 acc, self._vol_acc = self._vol_acc, 0.0
                 try:
-                    subprocess.run(
-                        ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
-                         f"{abs(acc):.1f}%{'+' if acc > 0 else '-'}"],
-                        capture_output=True, timeout=2)
+                    # omarchy script, not raw wpctl: it resolves through
+                    # the EQ sink to the real device AND shows the OSD,
+                    # like the keyboard's volume keys
+                    hypr.output_volume(int(round(acc)))
                 except Exception as e:
                     print(f"volume failed: {e}",
                           file=sys.stderr, flush=True)
@@ -1557,7 +1730,11 @@ class App:
             self.update_buttons()
             self.update_screens()
             self.dev.flush_leds()
-            time.sleep(self.cfg["tick"])
+            # audio mode runs ~33Hz — fast enough for spectrum/reel motion,
+            # but display uploads are capped below (MK2 input-side stalls
+            # under a 50Hz two-screen report flood; froze the unit once)
+            time.sleep(0.03 if self._mode == "audio" else
+                       self.cfg["tick"])
 
     def _save_brightness(self) -> None:
         self._b_pending = False
@@ -1571,6 +1748,7 @@ class App:
 
     def shutdown(self) -> None:
         self.stop.set()
+        self._audio.exit()
         if self._dictation:
             try:
                 hypr.dictation("stop")

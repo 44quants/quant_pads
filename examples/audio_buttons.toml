@@ -1,0 +1,20 @@
+# Example audio-mode display-button bindings.
+# Copy to ~/.config/quant_pads/audio_buttons.toml and edit — that file
+# is per-user and is not part of the repo.
+#
+# In Hypr Audio mode the 8 buttons above the screens launch media apps
+# (they land on the active workspace). Fields per section:
+#
+#   run   = "cmd"   run a command on press (via hyprland exec)
+#   open  = "cmd"   same — alias kept for parity with buttons.toml
+#   label = "NAME"  peek-screen caption (else derived from the command)
+#
+# LED: bright flash on press · dark otherwise.
+
+[display1]
+label = "YMUSIC"
+run = "omarchy-launch-or-focus-webapp music.youtube.com https://music.youtube.com/"
+
+[display2]
+label = "FTUNE"
+run = "omarchy-launch-or-focus flowtunes -- flowtunes"
