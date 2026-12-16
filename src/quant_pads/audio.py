@@ -82,6 +82,7 @@ class AudioMode:
         self._reel_at = 0.0
         self._tape = 0.15                # tape position 0..1 (pack L->R)
         self._side = "A"                 # flips each time tape wraps
+        self._last_trackid = ""          # track change -> flip side
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
         self._last_eq_band = -1          # band being turned right now
         self._play_flash_at = 0.0        # set by App's PLAY handler
@@ -254,7 +255,20 @@ class AudioMode:
         if now - self._meta_at > 1.0:
             self._meta_at = now
             try:
-                self._meta = mpris.metadata()
+                meta = mpris.metadata()
+                tid = meta.get("trackid") or \
+                    "|".join((meta.get("title", ""),
+                              meta.get("artist", "")))
+                # new track -> flip the cassette over; mirroring the
+                # tape position keeps the pack physics honest (the
+                # wound pack is now on the other reel)
+                if self._last_trackid and tid \
+                        and tid != self._last_trackid:
+                    self._side = "B" if self._side == "A" else "A"
+                    self._tape = 1.0 - self._tape
+                if tid:
+                    self._last_trackid = tid
+                self._meta = meta
                 self._playing = mpris.playing()
                 pos = mpris.position()
                 if pos is not None:
