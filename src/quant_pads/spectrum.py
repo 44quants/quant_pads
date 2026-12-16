@@ -18,9 +18,11 @@ import time
 
 RATE = 16000                # parec sample rate; FFT spans 0-8kHz
 N = 512                     # fft size (32ms window)
-# 4 bands (hz) -> pad columns left->right: sub kick / bass body /
-# mid / high. The kick fundamental (60-100Hz) owns column 1.
-BANDS = ((30.0, 100.0), (100.0, 300.0), (300.0, 2500.0),
+# 4 bands (hz) -> pad columns left->right: sub / bass / mid / high.
+# Sub & bass deliberately overlap 80-150Hz — the kick fundamental
+# (~60Hz) fires the sub column hardest and its body pulls the bass
+# column along, so the two low columns pulse together, not apart.
+BANDS = ((30.0, 150.0), (80.0, 350.0), (350.0, 2500.0),
          (2500.0, 8000.0))
 PEAK_RELEASE = 0.05         # peak-cap fall, slower -> lingering cap
 # Measured on real streams (Radioactive-level loudness): band RMS
@@ -33,11 +35,17 @@ CEIL_DB = -4.0              # kick peaks reach ~0.95, leaving rise room
 # climbs back slowly, so multi-tick attacks and rapid kick rolls
 # still register one clean onset per hit (fast rolls of kicks used
 # to be swallowed by the per-frame delta + inflating threshold).
-AVG_RATE = 0.05             # EMA of rises ~0.6s at 33Hz
-TROUGH_UP = 0.02            # trough recovery per tick (dip anchors fast)
-ONSET_FLOOR = 0.06          # minimum rise that can ever fire
-ONSET_RATIO = 2.0           # rise must exceed 2x the running avg
+TROUGH_UP = 0.03            # trough recovery per tick (dip anchors fast)
+PEAK_DECAY = 0.90           # peak-rise memory ~0.16s half-life —
+                          # drops fast so sustained sections re-open
+                          # the floor for the next kick
+ONSET_FLOOR = 0.04          # minimum rise — saturated-bass kicks dip
+                          # only ~0.05-0.1 but are still real hits
+ONSET_RATIO = 0.35          # fire when rise > 35% of the recent peak
+                          # rise — adapts to the song's own dynamics
 ONSET_GAIN = 4.0            # impulse height per unit of rise
+LVL_BOOST = 0.35            # a rise landing high is a loud hit even
+                          # when the rise itself was shallow
 # per-band envelope fall, longest on the left: sub holds a bit longer
 # than bass so a kick reads as a wave, then progressive falloff to
 # highs — gentle gradient, distinct hits still show
@@ -107,7 +115,7 @@ class SpectrumAnalyzer:
         self._levels = [0.0] * len(BANDS)
         self._peaks = [0.0] * len(BANDS)
         self._trough = [0.0] * len(BANDS)  # recent dip per band
-        self._davg = [0.0] * len(BANDS)  # running avg of rises
+        self._dmax = [0.0] * len(BANDS)  # decaying peak rise per band
         self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
         self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
         self._retry_at = 0.0
@@ -226,9 +234,15 @@ class SpectrumAnalyzer:
             tr = min(lvl, tr + TROUGH_UP)
             self._trough[i] = tr
             d = max(0.0, lvl - tr)
-            self._davg[i] += (d - self._davg[i]) * AVG_RATE
-            if d > max(ONSET_FLOOR, self._davg[i] * ONSET_RATIO):
-                imp = min(1.0, d * ONSET_GAIN)
+            # threshold = a fraction of the band's recent PEAK rise:
+            # strong songs demand strong rises, quiet ones stay
+            # sensitive — but a busy passage can't inflate the floor
+            self._dmax[i] = max(d, self._dmax[i] * PEAK_DECAY)
+            if d > max(ONSET_FLOOR, self._dmax[i] * ONSET_RATIO):
+                # impulse: rise size + a boost for landing at a high
+                # absolute level — a kick on saturated sub-bass is a
+                # shallow rise but still a hard hit
+                imp = min(1.0, d * ONSET_GAIN + lvl * LVL_BOOST)
                 self._env[i] = min(1.0, self._env[i] * 0.55 + imp)
             self._env[i] *= ENV_DECAY[i]
             # display = beat envelope + a faint glow for sustained
