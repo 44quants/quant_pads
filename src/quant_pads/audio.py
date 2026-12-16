@@ -83,6 +83,7 @@ class AudioMode:
         self._tape = 0.15                # tape position 0..1 (pack L->R)
         self._side = "A"                 # flips each time tape wraps
         self._last_trackid = ""          # track change -> flip side
+        self._pending_tid = ""           # debounce: needs 2 polls
         self._flip_to: float | None = None  # animated tape target
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
         self._last_eq_band = -1          # band being turned right now
@@ -257,18 +258,26 @@ class AudioMode:
             self._meta_at = now
             try:
                 meta = mpris.metadata()
-                tid = meta.get("trackid") or \
-                    "|".join((meta.get("title", ""),
-                              meta.get("artist", "")))
-                # new track -> flip the cassette over; the packs
-                # swap sides as an animated rewind (tick() eases
-                # _tape toward _flip_to and spins the reels fast)
-                if self._last_trackid and tid \
-                        and tid != self._last_trackid:
-                    self._side = "B" if self._side == "A" else "A"
-                    self._flip_to = 1.0 - self._tape
-                if tid:
+                # chromium mints one trackid per SESSION and some
+                # tracks lack a title entirely — identity is
+                # title+artist+album+length, confirmed by seeing the
+                # same value on two consecutive polls so a mid-skip
+                # half-loaded state can't flip-flop the deck
+                tid = "|".join(str(meta.get(k, "")) for k in
+                               ("title", "artist", "album", "length"))
+                if (meta.get("title") or meta.get("artist")) \
+                        and tid == self._pending_tid:
+                    # confirmed identity, different from current ->
+                    # flip the cassette over; packs swap sides as an
+                    # animated rewind (tick() eases _tape toward
+                    # _flip_to and spins the reels fast)
+                    if self._last_trackid and \
+                            tid != self._last_trackid:
+                        self._side = "B" if self._side == "A" else "A"
+                        self._flip_to = 1.0 - self._tape
                     self._last_trackid = tid
+                self._pending_tid = tid \
+                    if (meta.get("title") or meta.get("artist")) else ""
                 self._meta = meta
                 self._playing = mpris.playing()
                 pos = mpris.position()
