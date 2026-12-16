@@ -118,9 +118,12 @@ class SpectrumAnalyzer:
     # -- stream ---------------------------------------------------------------
 
     def start(self) -> None:
-        if self._thread is not None:
+        t = self._thread
+        if t is not None and t.is_alive():
             return
-        self._stop.clear()
+        # fresh event: a zombie thread must keep its old (set) event
+        # and die, never see the new one's cleared state
+        self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run, daemon=True)
         self._thread.start()
@@ -133,6 +136,13 @@ class SpectrumAnalyzer:
                 p.kill()
             except OSError:
                 pass
+        # join: the read() unblocks on parec EOF, so the dead thread
+        # is gone before start() may run — otherwise a quick mode
+        # switch leaves self._thread pointing at a corpse and the
+        # spectrum never comes back
+        t = self._thread
+        if t is not None:
+            t.join(timeout=2.0)
         self.available = False
 
     def _spawn(self) -> subprocess.Popen | None:
