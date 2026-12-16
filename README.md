@@ -132,9 +132,14 @@ right plays a short animation (~1.5s).
   at MPRIS "Playing" — the tape doesn't lie) and ease to a stop when
   it's silent. The tape packs drain left-to-right over a side; when
   the tape wraps, the label's side letter flips A <-> B.
-- **Pads** — a realtime 4-band spectrum of the monitor output
-  (sub-bass / low-mid / high-mid / brilliance, bottom-up bars colored
-  by height: green base to red top).
+- **Pads** — a realtime 4-band spectrum of the monitor output,
+  left-to-right sub (30-100Hz) / bass (100-300) / mid (0.3-2.5k) /
+  high (2.5-8k), lows on the jog side. Bars are onset-driven: a beat
+  is a rise from the band's recent dip (valley-follower + adaptive
+  threshold), shown as an impulse envelope that decays slower for
+  lows, faster for highs — kicks pulse as clean waves, highs flick.
+  Bar color is by height: green base to red top, with red biased to
+  the bass columns.
 - **Knobs 1-7** — 7 EQ bands of an 8-band parametric filter chain,
   ±12dB per band (60 / 170 / 400 / 1k / 2.5k / 6k / 12k Hz). Knob 8
   stays the global brightness/lock in every mode.

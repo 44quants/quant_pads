@@ -28,19 +28,20 @@ PEAK_RELEASE = 0.05         # peak-cap fall, slower -> lingering cap
 # onset has headroom to spike. -16dB had raw pegged 1.0 -> no beats.
 FLOOR_DB = -32.0            # inter-beat lows map mid-scale, noise is 0
 CEIL_DB = -4.0              # kick peaks reach ~0.95, leaving rise room
-# Beat model (spectral-flux onset detection): a beat is a sudden
-# frame-over-frame energy RISE, not a level — works even when the
-# band is saturated (Speakerbox: sub-bass pins raw ~0.8 and the kick
-# is a +0.1 jump on top). Threshold adapts to the band's own rise
-# rate so steady jitter never fires. Bars show the event envelope.
-AVG_RATE = 0.05             # EMA of positive deltas ~0.6s at 33Hz
-ONSET_FLOOR = 0.06          # minimum delta that can ever fire
-ONSET_RATIO = 2.5           # delta must exceed 2.5x the running avg
+# Beat model: a beat is a RISE FROM THE RECENT DIP, not a level and
+# not a single-frame delta — the trough follows dips instantly but
+# climbs back slowly, so multi-tick attacks and rapid kick rolls
+# still register one clean onset per hit (fast rolls of kicks used
+# to be swallowed by the per-frame delta + inflating threshold).
+AVG_RATE = 0.05             # EMA of rises ~0.6s at 33Hz
+TROUGH_UP = 0.02            # trough recovery per tick (dip anchors fast)
+ONSET_FLOOR = 0.06          # minimum rise that can ever fire
+ONSET_RATIO = 2.0           # rise must exceed 2x the running avg
 ONSET_GAIN = 4.0            # impulse height per unit of rise
 # per-band envelope fall, longest on the left: sub holds a bit longer
 # than bass so a kick reads as a wave, then progressive falloff to
 # highs — gentle gradient, distinct hits still show
-ENV_DECAY = (0.90, 0.87, 0.82, 0.76)
+ENV_DECAY = (0.92, 0.87, 0.82, 0.76)
 BASE_SQ = 0.30              # soft glow for sustained level (lvl^2 * g)
 DEAD_ZONE = 0.10            # below this nothing lights — the bottom
                           # pad shouldn't idle-glow during music
@@ -105,8 +106,8 @@ class SpectrumAnalyzer:
         self._win = [0.0] * N
         self._levels = [0.0] * len(BANDS)
         self._peaks = [0.0] * len(BANDS)
-        self._prev = [0.0] * len(BANDS)  # previous level per band
-        self._davg = [0.0] * len(BANDS)  # running avg of positive deltas
+        self._trough = [0.0] * len(BANDS)  # recent dip per band
+        self._davg = [0.0] * len(BANDS)  # running avg of rises
         self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
         self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
         self._retry_at = 0.0
@@ -208,14 +209,13 @@ class SpectrumAnalyzer:
             lvl = max(0.0, min(1.0,
                                (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)))
             self.raw[i] = lvl            # for audio-presence gating
-            # onset = frame-over-frame rise; the adaptive floor is
-            # 2.5x the band's own average rise -> steady jitter and
-            # sustained loud passages never fire, real transients do.
-            # Refires BLEND in (half the old envelope + the impulse):
-            # a kick roll must show every hit — a level-vs-envelope
-            # guard swallowed the second kick of a quick pair
-            d = max(0.0, lvl - self._prev[i])
-            self._prev[i] = lvl
+            # valley follower: trough snaps down on any dip and climbs
+            # back slowly -> 'd' is the rise from the recent dip, so
+            # fast successive kicks each re-anchor and fire
+            tr = self._trough[i]
+            tr = min(lvl, tr + TROUGH_UP)
+            self._trough[i] = tr
+            d = max(0.0, lvl - tr)
             self._davg[i] += (d - self._davg[i]) * AVG_RATE
             if d > max(ONSET_FLOOR, self._davg[i] * ONSET_RATIO):
                 imp = min(1.0, d * ONSET_GAIN)

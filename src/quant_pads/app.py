@@ -1730,10 +1730,10 @@ class App:
             self.update_buttons()
             self.update_screens()
             self.dev.flush_leds()
-            # audio mode runs ~33Hz — fast enough for spectrum/reel motion,
-            # but display uploads are capped below (MK2 input-side stalls
-            # under a 50Hz two-screen report flood; froze the unit once)
-            time.sleep(0.03 if self._mode == "audio" else
+            # audio mode runs ~40Hz — fast beat probing for the
+            # spectrum; display uploads stay capped below (MK2
+            # input-side stalls under a 50Hz two-screen report flood)
+            time.sleep(0.025 if self._mode == "audio" else
                        self.cfg["tick"])
 
     def _save_brightness(self) -> None:
