@@ -1259,6 +1259,8 @@ class App:
     def update_buttons(self) -> None:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
+        # CONTROL is the mode key — keep it lit white in both modes
+        self.dev.set_button_led("control", 30)
         if self._mode == "audio":
             self._audio.update_buttons()
             return
