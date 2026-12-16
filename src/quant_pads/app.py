@@ -1606,16 +1606,15 @@ class App:
             right.fill_rect(tx, ty, cxs[-1] - tx + 1, 1)  # trunk
             for cx in cxs:
                 right.fill_rect(cx, ty, 1, drop)    # fork down
-            # packets drifting pads -> robots: one conveyor of 4px
-            # gaps (antenna-ball size) evenly spaced 28px apart along
-            # the whole route; each packet turns off at its assigned
-            # fork and vanishes at the tip above the antenna
+            # packets drifting pads -> robots: a sparse conveyor of
+            # 4px gaps (antenna-ball size) spaced 64px apart, round-
+            # robin to the four forks; each vanishes at the fork tip
             rise = 33 - ty
             span_max = rise + (cxs[-1] - tx) + drop
-            for i in range(12):
+            for i in range(5):
                 tgt = cxs[i % 4]
                 span = rise + (tgt - tx) + drop
-                d = (t * 52 + i * 28) % (span_max + 28)
+                d = (t * 52 + i * 64) % (span_max + 64)
                 if d >= span:
                     continue                    # already delivered
                 if d < rise:
