@@ -43,6 +43,7 @@ import argparse
 import glob
 import math
 import os
+import queue
 import random
 import signal
 import socket
@@ -288,6 +289,9 @@ class App:
         self._screens_off = False     # brightness knob at zero
         self._mode = "control"                   # "control" | "audio"
         self._audio = audio.AudioMode(dev, self.font_s, self.font)
+        self._mode_q: queue.Queue = queue.Queue()
+        threading.Thread(target=self._mode_worker,
+                         daemon=True).start()
         self._splash_until = 0.0                 # mode-switch splash
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
         self._yt_acc = 0                          # knob2 steps toward a 5s seek
@@ -445,6 +449,20 @@ class App:
                 except Exception as e:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
 
+    def _mode_worker(self) -> None:
+        """Runs audio enter/exit off the HID reader thread; the
+        queue serializes rapid switches in press order."""
+        while True:
+            mode = self._mode_q.get()
+            try:
+                if mode == "audio":
+                    self._audio.enter()
+                else:
+                    self._audio.exit()
+            except Exception as e:
+                print(f"mode worker: {e}",
+                      file=sys.stderr, flush=True)
+
     def _switch_mode(self) -> None:
         """CONTROL button: cycle Hypr Control -> Hypr Audio."""
         self._mode = "audio" if self._mode == "control" else "control"
@@ -462,10 +480,12 @@ class App:
             except Exception:
                 pass
         print(f"mode -> {self._mode}", file=sys.stderr, flush=True)
-        if self._mode == "audio":
-            self._audio.enter()
-        else:
-            self._audio.exit()
+        # enter/exit join the spectrum thread (~1s) — that must NOT
+        # run on the HID reader thread: while it's blocked the
+        # kernel report queue overflows, and a press+release inside
+        # the window nets a zero state diff -> the press is eaten.
+        # The worker serializes rapid switches in press order.
+        self._mode_q.put(self._mode)
 
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:
