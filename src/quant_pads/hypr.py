@@ -172,6 +172,11 @@ def close_active() -> None:
     _repl("hl.dispatch(hl.dsp.window.close())")
 
 
+def toggle_fullscreen() -> None:
+    """Toggle fullscreen on the focused window, like SUPER+F."""
+    _repl('hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen" }))')
+
+
 def move_window_slot(slot: int) -> None:
     """Move the active window to ws slot (1-10) on the focused monitor."""
     _repl(f"o.workspaces.move_window({int(slot)})()")

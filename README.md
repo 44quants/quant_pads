@@ -45,6 +45,8 @@ the knobs drive the tools around them.
  Buttons above the screens    -> user-defined, see "Display buttons" below
    display1..display8 (left to right), bound in buttons.toml
 
+ Enter button (nav cluster)   -> toggle fullscreen on the focused window (SUPER+F)
+
  Jog wheel                    -> cycles every app: monitors A->H,
                                  workspaces ascending inside each, windows
                                  left->right inside each ws. Guest

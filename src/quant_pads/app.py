@@ -27,7 +27,8 @@ A->H, then ws slot, then position) and clicks to close; knob 1 is
 volume, 6/7 move the focused window across monitors/workspaces, 8 is
 brightness — at 0% the unit locks until turned back to 100%.  The 8
 buttons above the screens run user bindings from
-~/.config/quant_pads/buttons.toml (run/serve+port/open specs).
+~/.config/quant_pads/buttons.toml (run/serve+port/open specs); the
+nav-cluster Enter button toggles fullscreen on the focused window.
 Left LCD shows system stats; right LCD shows an animated robot on
 agent workspaces, else the workspace's app titles.
 """
@@ -423,6 +424,15 @@ class App:
             self._info = not self._info
             print(f"info {'on' if self._info else 'off'}",
                   file=sys.stderr, flush=True)
+            return
+        if name == "enter":
+            # nav-cluster Enter: fullscreen toggle on the focused window
+            try:
+                print("enter: toggle fullscreen",
+                      file=sys.stderr, flush=True)
+                hypr.toggle_fullscreen()
+            except Exception as e:
+                print(f"fullscreen failed: {e}", file=sys.stderr, flush=True)
             return
         if name.startswith("display"):
             self._display_button(name)
