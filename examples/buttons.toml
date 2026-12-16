@@ -6,6 +6,7 @@
 # Fields per section:
 #
 #   run    = "cmd"   run a command on press (via hyprland exec)
+#   label  = "NAME"  peek-screen caption (else derived from the command)
 #   open   = "cmd"   command that opens the UI; runs through a shell,
 #                    so $(...) expansion works
 #   serve  = "cmd"   server command, run only when `port` is down

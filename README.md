@@ -254,6 +254,7 @@ open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quan
 | Field | Meaning |
 |---|---|
 | `run` | shell command to execute on press |
+| `label` | peek-screen caption (else derived from the command) |
 | `open` | command that opens the UI (shell-expanded — `$(...)` works for tokens) |
 | `serve` | server command, started only when `port` isn't accepting |
 | `port` | TCP port that marks the server as up |
