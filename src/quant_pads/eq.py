@@ -131,7 +131,6 @@ class FilterEQ:
 
     def __init__(self):
         self._id: int | None = None
-        self._proc: subprocess.Popen | None = None
         self._checked_at = 0.0
         self.made_default = False
 
@@ -146,10 +145,15 @@ class FilterEQ:
         with open(CONF_PATH, "w") as fh:
             fh.write(_conf(_default_sink()))
         try:
-            self._proc = subprocess.Popen(
-                ["pipewire", "-c", CONF_PATH],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                start_new_session=True)
+            # its own transient user service — quant-pads.service is
+            # KillMode=control-group, so a plain child dies on every
+            # restart; qp_eq is the default sink, and losing it kills
+            # whatever is playing
+            subprocess.Popen(
+                ["systemd-run", "--user", "--quiet",
+                 "--unit=quant-pads-eq", "--collect",
+                 "pipewire", "-c", CONF_PATH],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as e:
             print(f"eq: cannot start pipewire -c: {e}",
                   flush=True)
