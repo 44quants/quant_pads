@@ -83,7 +83,8 @@ class AudioMode:
         self._tape = 0.15                # tape position 0..1 (pack L->R)
         self._side = "A"                 # flips each time tape wraps
         self._last_trackid = ""          # track change -> flip side
-        self._pending_tid = ""           # debounce: needs 2 polls
+        self._pending_tid = ""           # title-less tid, unconfirmed
+        self._watch_track_until = 0.0    # fast-poll after our own next/prev
         self._flip_to: float | None = None  # animated tape target
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
         self._last_eq_band = -1          # band being turned right now
@@ -128,6 +129,9 @@ class AudioMode:
                 print(f"audio: {'prev' if prev else 'next'} track",
                       file=sys.stderr, flush=True)
                 (mpris.prev_track if prev else mpris.next_track)()
+                # we know a track change is coming — poll fast for a
+                # few seconds so the cassette flip lands promptly
+                self._watch_track_until = time.time() + 4.0
             elif name.startswith("display"):
                 self._display_button(name)
             # groups + browse + everything else: unbound in audio mode
@@ -254,30 +258,49 @@ class AudioMode:
             except Exception as e:
                 print(f"audio volume failed: {e}",
                       file=sys.stderr, flush=True)
-        if now - self._meta_at > 1.0:
+        # our own next/prev arms a fast-poll window so the deck
+        # flips ~0.4s after the skip, not on the 1s schedule
+        poll_iv = 0.2 if now < self._watch_track_until else 0.5
+        if now - self._meta_at > poll_iv:
             self._meta_at = now
             try:
                 meta = mpris.metadata()
-                # chromium mints one trackid per SESSION and some
-                # tracks lack a title entirely — identity is
-                # title+artist+album+length, confirmed by seeing the
-                # same value on two consecutive polls so a mid-skip
-                # half-loaded state can't flip-flop the deck
-                tid = "|".join(str(meta.get(k, "")) for k in
-                               ("title", "artist", "album", "length"))
-                if (meta.get("title") or meta.get("artist")) \
-                        and tid == self._pending_tid:
-                    # confirmed identity, different from current ->
-                    # flip the cassette over; packs swap sides as an
-                    # animated rewind (tick() eases _tape toward
-                    # _flip_to and spins the reels fast)
-                    if self._last_trackid and \
-                            tid != self._last_trackid:
+                # chromium mints one trackid per SESSION and updates
+                # the fields PIECEMEAL on a skip (title lands before
+                # length/album) — the song's identity is
+                # title|artist (album|length fallback), confirmed by
+                # two consecutive identical polls; single-poll
+                # snapshots flip-flop the deck.
+                # album/length also change mid-song (stream-variant
+                # swap, late album fill) — those are NOT new songs,
+                # so they only count when title+artist are absent.
+                # A snapshot with BOTH title+artist is settled ->
+                # confirm instantly; anything partial (mid-skip)
+                # must repeat before it can flip the deck.
+                if meta.get("title") or meta.get("artist"):
+                    tid = "|".join((meta.get("title", ""),
+                                    meta.get("artist", "")))
+                else:
+                    tid = "|".join(str(meta.get(k, "")) for k in
+                                   ("album", "length"))
+                if not (meta.get("title") or meta.get("artist")
+                        or meta.get("album") or meta.get("length")):
+                    self._pending_tid = ""
+                elif tid == self._last_trackid:
+                    self._pending_tid = tid
+                elif (meta.get("title") and meta.get("artist")) \
+                        or tid == self._pending_tid:
+                    # confirmed new track -> flip the cassette;
+                    # packs swap sides as an animated rewind
+                    # (tick() eases _tape and spins the reels)
+                    if self._last_trackid:
                         self._side = "B" if self._side == "A" else "A"
                         self._flip_to = 1.0 - self._tape
                     self._last_trackid = tid
-                self._pending_tid = tid \
-                    if (meta.get("title") or meta.get("artist")) else ""
+                    self._pending_tid = ""
+                    self._watch_track_until = 0.0
+                else:
+                    self._pending_tid = tid
                 self._meta = meta
                 self._playing = mpris.playing()
                 pos = mpris.position()
