@@ -96,6 +96,7 @@ class MaschineMK2:
         self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         self.dead = False
+        self.last_in = time.time()       # last input report timestamp
         self._wlock = threading.Lock()
 
         self._pad_leds = bytearray(48)   # 16 x RGB, PAD_LABELS order
@@ -167,6 +168,7 @@ class MaschineMK2:
     def dispatch(self, buf: bytes) -> None:
         if not buf:
             return
+        self.last_in = time.time()
         if buf[0] == 0x01 and len(buf) >= 25:
             self._dispatch_buttons(buf)
         elif buf[0] == 0x20 and len(buf) >= 65:
@@ -345,6 +347,14 @@ def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
             continue
         r, _, _ = select.select([dev.fd], [], [], 0.05)
         if not r:
+            # input silence: if no report for >4s the MK2's IN side
+            # stalled — snapshot semantics then eat whole presses
+            silent = time.time() - getattr(dev, "last_in", time.time())
+            if silent > 4 and \
+                    getattr(reader_loop, "_sil_logged", -1) != int(silent):
+                reader_loop._sil_logged = int(silent)
+                print(f"reader: no input for {silent:.0f}s",
+                      flush=True)
             continue
         while not stop.is_set():
             try:
