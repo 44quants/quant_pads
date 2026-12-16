@@ -220,7 +220,6 @@ class App:
         self._follow_key = None       # sort key of the closed window
         self._follow_ctx = None       # ordering that key was computed under
         self._screens_off = False     # brightness knob at zero
-        self._info = False            # help screens (CONTROL toggles)
         self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
         self._yt_acc = 0                          # knob2 steps toward a 5s seek
         self._enc_engaged: set[int] = set()      # encoders mid-turn
@@ -419,11 +418,6 @@ class App:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
         if not down:
-            return
-        if name == "control":
-            self._info = not self._info
-            print(f"info {'on' if self._info else 'off'}",
-                  file=sys.stderr, flush=True)
             return
         if name == "enter":
             # nav-cluster Enter: fullscreen toggle on the focused window
@@ -1408,7 +1402,7 @@ class App:
         for i, (icon, a, b) in enumerate((
             ("grp", "A-H:MONITOR", None),
             ("jog", "WHEEL:CYCLE", "CLICK:CLOSE"),
-            ("info", "CTRL:INFO", "SHIFT:PEEK"),
+            ("info", "SHIFT:PEEK", None),
             ("lock", "DIM 0%:LOCK", "100%:UNLOCK"),
         )):
             y = y0 + 1 + i * 10
@@ -1442,7 +1436,7 @@ class App:
         t = time.time()
         left = lcd.Canvas()
         right = lcd.Canvas()
-        if self._info or self.dev.shift_held():
+        if self.dev.shift_held():
             self.draw_info(left, 0)
             self.draw_info(right, 1)
         else:

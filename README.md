@@ -103,7 +103,7 @@ everything else is dimmed.
   3-4 and the right-side buttons. When an agent finishes working,
   the robot does a quick relieved "phew" — happy closed eyes and a
   sweat drop sliding off. Otherwise the workspace's app titles.
-- **Info mode** — `CONTROL` toggles it, holding `SHIFT` peeks. NI-style
+- **Info mode** — hold `SHIFT` to peek. NI-style
   help layout: boxed captions for the 4 display buttons across the top
   (derived from each binding's command, or an explicit `label` field in
   buttons.toml), the pad pictogram + icon cheat-sheet between solid
