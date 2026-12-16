@@ -639,14 +639,16 @@ class AudioMode:
             c.text(x0 + (colw - tw) // 2, 1, cap, f, on=False)
         y1 = f.height + 3
         c.fill_rect(0, y1, lcd.WIDTH, 1)
-        rows = ("PLAY:AUDIO", "KNOBS 1-7 = EQ +-12dB") \
+        rows = ("WHEEL = VOL, CLICK = MUTE",
+                "KNOBS 1-7 = EQ +-12dB",
+                "KNOB 8 = DIM/LOCK") \
             if half == 0 else \
-               ("JOG = VOL, CLICK = MUTE", "ARROWS = SEEK, BRW = TRACK")
+               ("BRW ARROWS = NEXT/PREV TRACK",
+                "SEEK ARROWS = -/+5s")
         y2 = lcd.HEIGHT - f.height - 4
         step = (y2 - y1 - 2) // len(rows)
         for i, s in enumerate(rows):
-            tw = len(s) * (f.width + 1)
-            c.text((lcd.WIDTH - tw) // 2, y1 + 3 + i * step, s, f)
+            c.text(10, y1 + 3 + i * step, s, f)
         c.fill_rect(0, y2, lcd.WIDTH, 1)
         # knobs 1-7 = EQ bands; knob 8 is always the dimmer/lock
         caps = ([eq.BANDS[i][3] for i in range(4)] if half == 0
