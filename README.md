@@ -221,9 +221,10 @@ when any of these holds for two consecutive polls:
   OpenCode: a `session_part` in `streaming`/`running`/`pending` state,
   or the newest assistant message unfinished or ending in `tool-calls`
   — scoped to the ws via the processes' cwd → `session_v2.directory`;
-  plus `opencode.db` mtime. A structurally-open turn gets an ~8s hold
-  so silent gaps between writes don't flap the pad; plain streaming
-  activity doesn't, so the pad releases ~12s after the last output.
+  plus `opencode.db` mtime. The TUI heartbeat bridges the long silent
+  thinks, so db agents only need a ~3s hold past the last sign of life
+  to absorb a stutter — the pad releases ~1–3s after the TUI stops
+  animating rather than lingering.
 - **everything else** — tree CPU above `agent_busy_cpu`, smoothed io
   above `agent_io_bps`, or a fresh agent log (`agent_log_dirs`).
 

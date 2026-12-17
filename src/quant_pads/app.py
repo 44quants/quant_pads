@@ -104,6 +104,10 @@ KNOB_INFO = [
 ]
 
 RELIEF_SECS = 3.5         # "phew" gesture after a ws drops to idle
+DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
+                          # last sign of life — the pty heartbeat
+                          # bridges the long silent thinks, the hold
+                          # just absorbs a stutter in either signal
 ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
     "smile": (1.2, 2.0),
     "wink": (0.6, 0.9),
@@ -1037,17 +1041,15 @@ class App:
                         or any(self._agent_fresh(a, tree_pids, now)
                                for a in agents)))
                 )
-                if ("devin" in agents and dlevel == 2) or (
-                        want and "devin" not in agents
-                        and "opencode" in agents):
+                if want and db_agents:
                     self._db_hold[ws_id] = now
                 # debounce: active only after 2 consecutive active polls;
-                # db agents get an ~8s hold — the model's silent thinking
-                # spans between DB writes would otherwise flap the ws.
+                # db agents get a short hold past the last sign of life
                 n = self._act_streak[ws_id] = \
                     self._act_streak.get(ws_id, 0) + 1 if want else 0
                 if n >= 2 or (db_agents and
-                              now - self._db_hold.get(ws_id, 0) < 8):
+                              now - self._db_hold.get(ws_id, 0)
+                              < DB_HOLD_SECS):
                     self.ws_state[ws_id] = "active"
                 st = self.ws_state.get(ws_id, "idle")
                 if st == "idle" and \
