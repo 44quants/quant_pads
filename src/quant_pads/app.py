@@ -85,10 +85,15 @@ DEFAULTS = {
         "vivaldi", "opera", "microsoft-edge", "zen", "qutebrowser",
         "helium", "epiphany",
     ],
-    "browser_agent_cpu": 25.0,    # shared-browser cpu% reading as a live
-                                  # web agent; media playback (MPRIS
-                                  # Playing) is excluded — a video is not
-                                  # the agent working
+    "browser_agent_cpu": 0.0,     # shared-browser cpu% reading as a live
+                                  # web agent — 0 disables it: browser
+                                  # load can't be attributed to a tab,
+                                  # and no cpu level separates "agent
+                                  # thinking" from "some tab rendering",
+                                  # so the default is presence-only
+                                  # (zero false positives); media
+                                  # playback (MPRIS Playing) is always
+                                  # excluded even when enabled
     "browser_agent_hosts": {      # <browser>-<host> app windows -> agent
         "gemini.google": "gemini",
         "claude.ai": "claude",
@@ -1131,8 +1136,8 @@ class App:
                 self._web_streak[ws_id] = \
                     self._web_streak.get(ws_id, 0) + 1 \
                     if (web_agents
-                        and self._browser_cpu
-                            > self.cfg["browser_agent_cpu"]
+                        and 0 < self.cfg["browser_agent_cpu"]
+                            < self._browser_cpu
                         and not self._browser_media) else 0
                 web_live = bool(web_agents) \
                     and self._web_streak[ws_id] >= 4
@@ -1879,10 +1884,12 @@ class App:
                     self._has_player = p is not None
                     self._player_playing = (
                         self._has_player and mpris.status(p) == "Playing")
-                    self._browser_media = any(
-                        mpris.status(n) == "Playing"
-                        for n in mpris.players()
-                        if _mpris_browser(n, self.cfg["browser_classes"]))
+                    if self.cfg["browser_agent_cpu"] > 0:
+                        self._browser_media = any(
+                            mpris.status(n) == "Playing"
+                            for n in mpris.players()
+                            if _mpris_browser(
+                                n, self.cfg["browser_classes"]))
                 except Exception:
                     pass
             if self._mode == "audio":

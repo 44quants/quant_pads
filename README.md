@@ -233,13 +233,17 @@ consecutive polls:
   thinks, so db agents only need a ~3s hold past the last sign of life
   to absorb a stutter — the pad releases ~1–3s after the TUI stops
   animating rather than lingering.
-- **web agents** (a Gemini/Claude/ChatGPT tab or `--app` window) — all
-  of a browser's windows share one process, so per-window attribution
-  is impossible: their cpu pools into `browser_cpu`, and the ws is
-  active when it stays above `browser_agent_cpu` for ~2s **and no
-  browser MPRIS player is `Playing`** — a video's decode load is media,
-  not the agent working. Caveat: an occluded tab throttles to idle
-  cpu, so thinking is only detectable while the window renders.
+- **web agents** (a Gemini/Claude/ChatGPT tab or `--app` window) —
+  **presence only by default**: all of a browser's windows share one
+  process, so per-tab attribution is impossible and no cpu level
+  separates "agent thinking" from "some tab rendering" — the pad stays
+  blue rather than lie. Setting `browser_agent_cpu > 0` opts into the
+  heuristic: the ws is active when `browser_cpu` stays above it ~2s
+  while no browser MPRIS player is `Playing` — but expect residual
+  false positives from ordinary browser churn (scroll, muted
+  previews, GC), and an occluded tab throttles to idle cpu anyway, so
+  hidden thinking was never visible to cpu. Real per-tab detection
+  needs a browser-side probe (CDP or extension).
 - **everything else** — tree CPU above `agent_busy_cpu` (browser
   processes excluded — their load can't be attributed to a window),
   smoothed io above `agent_io_bps`, or a fresh agent log
