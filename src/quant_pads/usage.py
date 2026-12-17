@@ -95,11 +95,18 @@ class CpuMeter:
         self.tree_pids: dict[int, set[int]] = {}
         self.io_rate: dict[int, float] = {}
         self._prev_io: dict[int, int] = {}
+        self.pty_rate: dict[int, float] = {}
+        self._prev_pty: dict[int, int] = {}
 
     def tick(self, roots: set[int],
-             io_comms: frozenset | set = frozenset()) -> dict[int, float]:
+             io_comms: frozenset | set = frozenset(),
+             pty_pids: frozenset | set = frozenset()) -> dict[int, float]:
         """roots: window pids. Returns root -> CPU% (can exceed 100).
-        io_comms: also track rchar+wchar rate per root for these comms."""
+        io_comms: also track rchar+wchar rate per root for these comms.
+        pty_pids: terminal root pids whose OWN io rate lands in
+        pty_rate — kept separate because a terminal's pty reads are a
+        TUI heartbeat (~1KB/s while a spinner animates, ~0 idle),
+        untangled from agent chatter."""
         now = os.times().elapsed
         stats = _read_stats()
         belongs = _roots_of(stats, roots)
@@ -108,6 +115,7 @@ class CpuMeter:
         comms: dict[int, set[str]] = {}
         pids: dict[int, set[int]] = {}
         io_cur: dict[int, int] = {}
+        pty_cur: dict[int, int] = {}
         for pid, (ppid, jiffies, comm) in stats.items():
             root = belongs.get(pid, 0)
             if not root:
@@ -115,16 +123,21 @@ class CpuMeter:
             cur[root] = cur.get(root, 0) + jiffies
             comms.setdefault(root, set()).add(comm)
             pids.setdefault(root, set()).add(pid)
-            if comm in io_comms:
+            if comm in io_comms or pid in pty_pids:
                 n = _read_io(pid)
-                if n >= 0:
+                if n < 0:
+                    continue
+                if comm in io_comms:
                     io_cur[root] = io_cur.get(root, 0) + n
+                if pid in pty_pids:
+                    pty_cur[pid] = n
         self.tree_comms = comms
         self.tree_pids = pids
 
         dt = now - self._prev_time
         out: dict[int, float] = {}
         io_rate: dict[int, float] = {}
+        pty_rate: dict[int, float] = {}
         if dt > 0 and self._prev_time:
             for root, j in cur.items():
                 delta = j - self._prev.get(root, 0)
@@ -133,8 +146,14 @@ class CpuMeter:
                 prev = self._prev_io.get(root)
                 if prev is not None:
                     io_rate[root] = max(0.0, (n - prev) / dt)
+            for pid, n in pty_cur.items():
+                prev = self._prev_pty.get(pid)
+                if prev is not None:
+                    pty_rate[pid] = max(0.0, (n - prev) / dt)
         self.io_rate = io_rate
         self._prev_io = io_cur
+        self.pty_rate = pty_rate
+        self._prev_pty = pty_cur
 
         self._prev = cur
         self._prev_time = now

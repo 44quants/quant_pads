@@ -8,6 +8,7 @@ tick = 0.1             # main loop tick (led/anim refresh)
 agent_busy_cpu = 8.0   # cpu% above which an agent counts as active
 agent_io_bps = 800.0   # smoothed tree io B/s = active
 agent_io_clip = 1000.0 # single-poll io clipped to this before EMA
+agent_pty_bps = 400.0  # terminal pty traffic = an animating TUI
 agent_log_secs = 10.0  # log activity this recent = active
 
 # process names counted as agents (matched against /proc/*/comm)

@@ -62,6 +62,7 @@ DEFAULTS = {
     "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as active
     "agent_io_bps": 800.0,      # smoothed rchar+wchar B/s = active
     "agent_io_clip": 1000.0,    # single-poll io clipped to this before EMA
+    "agent_pty_bps": 400.0,     # terminal pty traffic = an animating TUI
     "agent_log_secs": 10.0,     # log activity this recent = active
     "agent_log_dirs": {         # comm -> glob(s); {pid} expands to tree pids
         "opencode": [
@@ -970,16 +971,22 @@ class App:
     def poll(self) -> None:
         self.state = hypr.poll()
         all_pids = {p for pids in self.state.ws_pids.values() for p in pids}
-        cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"])
+        term_pids = {c.pid for c in self.state.clients
+                     if c.klass in self.cfg["terminal_classes"]}
+        cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"],
+                              pty_pids=term_pids)
         now = time.time()
         self.ws_cpu = {}
         self.ws_io = {}
+        self.ws_pty = {}
         self.ws_agents = {}
         self.ws_state = {}
         for ws_id, pids in self.state.ws_pids.items():
             self.ws_cpu[ws_id] = sum(cpu.get(p, 0.0) for p in pids)
             self.ws_io[ws_id] = sum(self.meter.io_rate.get(p, 0.0)
                                     for p in pids)
+            self.ws_pty[ws_id] = sum(self.meter.pty_rate.get(p, 0.0)
+                                     for p in pids)
             agents = set()
             for p in pids:
                 agents |= (
@@ -1012,8 +1019,14 @@ class App:
                 db_agents = agents & {"devin", "opencode"}
                 dlevel = (self._devin_live(tree_pids)
                           if "devin" in agents else 0)
+                # a terminal repainting an animating TUI is active by
+                # definition — covers the model's silent thinking that
+                # no db row exposes (its newest node stops being
+                # 'user' the moment the previous step committed)
+                pty = self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
                 want = (
                     dlevel > 0
+                    or pty
                     or ("opencode" in agents and (
                         self._opencode_live(tree_pids)
                         or self._agent_fresh("opencode", tree_pids, now)))
@@ -1050,6 +1063,7 @@ class App:
             for ws_id, agents in self.ws_agents.items():
                 print(f"sample ws {ws_id}: io={self.ws_io[ws_id]:.0f}B/s "
                       f"ema={self._io_ema.get(ws_id, 0):.0f} "
+                      f"pty={self.ws_pty[ws_id]:.0f}B/s "
                       f"cpu={self.ws_cpu[ws_id]:.0f}%",
                       file=sys.stderr, flush=True)
         self.sys_sample = self.sys.sample()

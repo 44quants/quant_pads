@@ -207,6 +207,11 @@ A workspace counts as an *agent workspace* when a window class, title or
 process in its tree matches `agent_comms`/`agent_classes`. It is *active*
 when any of these holds for two consecutive polls:
 
+- **TUI heartbeat** — a terminal-class window on the workspace is
+  consuming pty output above `agent_pty_bps` (a spinner/animation
+  repaint ≈ 1KB/s, idle ≈ 0). This is what keeps the pad red during a
+  multi-minute silent *thinking* phase, where no db row, log write or
+  CPU burst exists to see — the terminal still repaints its spinner.
 - **Devin / OpenCode** — db-scoped, no heuristics. Devin (`sessions.db`)
   reports three levels: *mid-turn* = the newest `message_nodes` row is
   `role:user` (a prompt is owed a response — covers silent thinking
