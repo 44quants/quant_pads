@@ -458,6 +458,8 @@ class AudioMode:
     @staticmethod
     def _mmss(secs: float) -> str:
         s = max(0, int(secs))
+        if s >= 3600:
+            return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
         return f"{s // 60}:{s % 60:02d}"
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
@@ -476,7 +478,11 @@ class AudioMode:
         album = meta.get("album", "")
         sub = " - ".join(s for s in (artist, album) if s)
         c.text(4, 24, sub[:34] or "-", f)
-        # -- transport row: state glyph + progress bar + times --------
+        # -- transport row: state glyph + times + a bar that flexes ---
+        # the row is zoned, not fixed: the glyph owns the left corner,
+        # elapsed sits right of it, total hugs the right edge, and the
+        # bar claims whatever is left — a long podcast just buys itself
+        # a shorter bar instead of crawling under the glyph or offscreen
         y = 44
         if self._playing:
             for i in range(6):                       # play triangle
@@ -486,16 +492,20 @@ class AudioMode:
             c.fill_rect(11, y + 2, 3, 9)
         pos = self._pos + (t - self._pos_at if self._playing else 0.0)
         dur = float(meta.get("length") or 0.0)
-        bx0, bx1 = 64, 190
-        c.frame_rect(bx0, y + 2, bx1 - bx0, 7)
-        if dur > 0:
-            frac = max(0.0, min(1.0, pos / dur))
-            c.hbar(bx0 + 1, y + 3, bx1 - bx0 - 2, 5, frac)
-            hx = bx0 + 1 + int((bx1 - bx0 - 2) * frac)
-            c.fill_rect(hx - 1, y, 3, 11)            # playhead
-        et, tt = self._mmss(pos), self._mmss(dur)
-        c.text(bx0 - 10 - len(et) * (f.width + 1), y + 1, et, f)
-        c.text(bx1 + 8, y + 1, tt, f)
+        cw = f.width + 1
+        et = self._mmss(pos)
+        tt = self._mmss(dur) if dur > 0 else "--:--"   # stream: no length
+        tx = lcd.WIDTH - 4 - len(tt) * cw
+        bx0, bx1 = 18 + len(et) * cw + 8, tx - 8
+        c.text(18, y + 1, et, f)
+        c.text(tx, y + 1, tt, f)
+        if bx1 - bx0 >= 20:                          # bar needs room
+            c.frame_rect(bx0, y + 2, bx1 - bx0, 7)
+            if dur > 0:
+                frac = max(0.0, min(1.0, pos / dur))
+                c.hbar(bx0 + 1, y + 3, bx1 - bx0 - 2, 5, frac)
+                hx = bx0 + 1 + int((bx1 - bx0 - 2) * frac)
+                c.fill_rect(hx - 1, y, 3, 11)        # playhead
 
     @staticmethod
     def _circle(c: lcd.Canvas, cx: float, cy: float, r: float) -> None:
