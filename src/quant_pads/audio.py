@@ -40,9 +40,9 @@ BUTTONS_PATH = os.path.expanduser(
 # 12+c, 8+c, 4+c, 0+c. Pads are display-only — play/pause is the
 # dedicated PLAY button.
 
-# Winamp-style: color by bar height, not by band — green at the
-# bottom, hot red at the top
-ROW_COLORS = [(0, 100, 0), (100, 110, 0), (127, 55, 0), (127, 8, 0)]
+# one color per column: sub burns red, bass orange, mid yellow,
+# high a green-leaning cyan — the whole column is its own hue
+COL_COLORS = [(127, 5, 8), (127, 55, 6), (100, 110, 0), (0, 100, 40)]
 # pad column -> spectrum band: left->right sub kick / bass / mid /
 # high, lows nearest the jog
 _COL_BAND = (0, 1, 2, 3)
@@ -349,11 +349,11 @@ class AudioMode:
             h = levels[band] * 4.4 * _BAND_GAIN[band]
             for r in range(4):
                 if r < h:
-                    # color by height: green bottom -> red top, a touch
-                    # brighter toward the lit edge
+                    # the column's own hue, a touch brighter toward
+                    # the lit edge
                     f = 0.55 + 0.45 * (r / 3.0)
                     rgb = tuple(min(127, int(v * f))
-                                for v in ROW_COLORS[r])
+                                for v in COL_COLORS[c])
                 else:
                     rgb = (0, 0, 0)
                 self.dev.set_pad_rgb(_pad_idx(c, r), *rgb)
