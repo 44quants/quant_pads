@@ -259,21 +259,30 @@ def _webapp_agent(klass: str, hosts) -> str | None:
     return None
 
 
-def _title_agent(title: str, names) -> str | None:
+def _title_agent(title: str, names, browser_classes) -> str | None:
     """Agent name from a browser tab title. Site brands live in the
     outer ' - ' segments ('… - Google Gemini', 'Claude - topic'); a
-    mid-title mention is chat content, not the app. The last segment
-    wins (site suffix); the first must BE the bare brand."""
-    segs = [s.strip().lower() for s in title.split(" - ") if s.strip()]
-    if not segs:
-        return None
-    hit = next((a for a in names
-                if re.search(rf"\b{re.escape(a)}\b", segs[-1])), None)
-    if hit:
-        return hit
-    if len(segs) > 1 and segs[0] in names:
-        return segs[0]
-    return None
+    mid-title mention is chat content, not the app. A plain window
+    appends its own brand (' - Google Chrome') — strip it so the
+    site's suffix becomes last. The last segment wins; the first
+    must BE the bare brand."""
+    segs = [s.strip().lower()
+            for s in re.split(r"\s+[-–—]\s+", title) if s.strip()]
+    brands = {_norm(b) for b in browser_classes}
+    if segs and any(b in _norm(segs[-1]) for b in brands):
+        segs.pop()
+    if len(segs) != 1:
+        if not segs:
+            return None
+        hit = next((a for a in names
+                    if re.search(rf"\b{re.escape(a)}\b", segs[-1])), None)
+        if hit:
+            return hit
+        return segs[0] if segs[0] in names else None
+    # one lone segment left after the browser brand is stripped — that's
+    # a bare page title, not a suffix, so it must BE the brand
+    # ("ChatGPT" yes, "Codex Pricing Explained" no)
+    return segs[0] if segs[0] in names else None
 
 
 def _mpris_browser(name: str, browser_classes) -> bool:
@@ -1096,7 +1105,8 @@ class App:
                                     self.cfg["browser_agent_hosts"])
                 if hit is None and _is_browser_klass(
                         c.klass, self.cfg["browser_classes"]):
-                    hit = _title_agent(c.title, agent_names)
+                    hit = _title_agent(c.title, agent_names,
+                                       self.cfg["browser_classes"])
                 if hit:
                     agents.add(hit)
                     web_agents.add(hit)

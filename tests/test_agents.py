@@ -34,30 +34,38 @@ class WebappAgentTest(unittest.TestCase):
 
 
 class TitleAgentTest(unittest.TestCase):
+    def ta(self, title):
+        return app._title_agent(title, NAMES, BROWSER)
+
     def test_site_suffix_wins_over_chat_topic(self):
         # the actual bug: a Gemini chat titled "Codex Pricing and
         # Access" classified the ws as codex AND gemini
         self.assertEqual(
-            app._title_agent(
-                "Codex Pricing and Access - Google Gemini", NAMES),
+            self.ta("Codex Pricing and Access - Google Gemini"),
             "gemini")
+        self.assertEqual(self.ta("Codex - Google Gemini"), "gemini")
+
+    def test_browser_brand_suffix_stripped_first(self):
+        # a plain Chrome window appends " - Google Chrome", pushing the
+        # site brand to the second-to-last segment
         self.assertEqual(
-            app._title_agent("Codex - Google Gemini", NAMES), "gemini")
+            self.ta("Steam Vulkan Shaders - Google Gemini"
+                    " - Google Chrome"), "gemini")
+        self.assertEqual(self.ta("Google Keep - Google Chrome"), None)
+        self.assertEqual(
+            self.ta("Claude - topic — Mozilla Firefox"), "claude")
 
     def test_bare_brand_prefix(self):
         self.assertEqual(
-            app._title_agent("Claude - why is the sky blue", NAMES),
-            "claude")
-        self.assertEqual(app._title_agent("ChatGPT", NAMES), "chatgpt")
+            self.ta("Claude - why is the sky blue"), "claude")
+        self.assertEqual(self.ta("ChatGPT"), "chatgpt")
 
     def test_mid_title_mention_is_content_not_app(self):
         self.assertIsNone(
-            app._title_agent(
-                "I like codex - YouTube - Google Chrome", NAMES))
+            self.ta("I like codex - YouTube - Google Chrome"))
         self.assertIsNone(
-            app._title_agent(
-                "Codex Pricing Explained - Google Chrome", NAMES))
-        self.assertIsNone(app._title_agent("", NAMES))
+            self.ta("Codex Pricing Explained - Google Chrome"))
+        self.assertIsNone(self.ta(""))
 
 
 class BrowserKlassTest(unittest.TestCase):
