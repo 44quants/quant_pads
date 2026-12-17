@@ -20,10 +20,10 @@ RATE = 32000                # parec sample rate; FFT spans 0-16kHz —
                             # the 'air' shelf needs the top octave
 N = 1024                    # fft size (32ms window, same 31.25Hz bins)
 # 4 bands (hz) -> pad columns left->right: sub / bass / mid / high.
-# Sub & bass deliberately overlap 80-150Hz — the kick fundamental
-# (~60Hz) fires the sub column hardest and its body pulls the bass
-# column along, so the two low columns pulse together, not apart.
-BANDS = ((30.0, 150.0), (80.0, 350.0), (350.0, 2500.0),
+# Edges meet exactly — no shared bins: the kick fundamental (31-94Hz)
+# is sub alone, its harmonics are bass's own, and the two low columns
+# pulse for different reasons instead of copying each other.
+BANDS = ((30.0, 125.0), (125.0, 350.0), (350.0, 2500.0),
          (2500.0, 8000.0))
 # 'air' sub-band: the high column may only touch red when there is
 # real energy in the brilliance shelf — the top octave people can
