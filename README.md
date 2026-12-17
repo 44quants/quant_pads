@@ -212,6 +212,9 @@ when any of these holds for two consecutive polls:
   repaint ≈ 1KB/s, idle ≈ 0). This is what keeps the pad red during a
   multi-minute silent *thinking* phase, where no db row, log write or
   CPU burst exists to see — the terminal still repaints its spinner.
+  Typing into the window is filtered out: keystrokes *write* to the
+  pty, an animation only reads — any write traffic above
+  `agent_pty_input_bps` means hands on keys, not an agent at work.
 - **Devin / OpenCode** — db-scoped, no heuristics. Devin (`sessions.db`)
   reports three levels: *mid-turn* = the newest `message_nodes` row is
   `role:user` (a prompt is owed a response — covers silent thinking

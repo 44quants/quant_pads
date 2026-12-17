@@ -63,6 +63,7 @@ DEFAULTS = {
     "agent_io_bps": 800.0,      # smoothed rchar+wchar B/s = active
     "agent_io_clip": 1000.0,    # single-poll io clipped to this before EMA
     "agent_pty_bps": 400.0,     # terminal pty traffic = an animating TUI
+    "agent_pty_input_bps": 1.0, # pty *writes* = user typing, not a TUI
     "agent_log_secs": 10.0,     # log activity this recent = active
     "agent_log_dirs": {         # comm -> glob(s); {pid} expands to tree pids
         "opencode": [
@@ -257,6 +258,7 @@ class App:
         self.ws_cpu: dict[int, float] = {}
         self.ws_io: dict[int, float] = {}
         self.ws_pty: dict[int, float] = {}
+        self.ws_pty_w: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
         self._last_logged_state: dict[int, str] = {}
@@ -984,6 +986,7 @@ class App:
         self.ws_cpu = {}
         self.ws_io = {}
         self.ws_pty = {}
+        self.ws_pty_w = {}
         self.ws_agents = {}
         self.ws_state = {}
         for ws_id, pids in self.state.ws_pids.items():
@@ -992,6 +995,8 @@ class App:
                                     for p in pids)
             self.ws_pty[ws_id] = sum(self.meter.pty_rate.get(p, 0.0)
                                      for p in pids)
+            self.ws_pty_w[ws_id] = sum(self.meter.pty_w_rate.get(p, 0.0)
+                                       for p in pids)
             agents = set()
             for p in pids:
                 agents |= (
@@ -1027,8 +1032,14 @@ class App:
                 # a terminal repainting an animating TUI is active by
                 # definition — covers the model's silent thinking that
                 # no db row exposes (its newest node stops being
-                # 'user' the moment the previous step committed)
-                pty_live = self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
+                # 'user' the moment the previous step committed).
+                # repaint echo while the user types looks identical —
+                # but keystrokes WRITE to the pty (wchar), a spinner
+                # only reads; any write traffic means hands on keys
+                pty_live = (
+                    self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
+                    and self.ws_pty_w[ws_id]
+                        <= self.cfg["agent_pty_input_bps"])
                 want = (
                     dlevel > 0
                     or pty_live
@@ -1066,7 +1077,8 @@ class App:
             for ws_id, agents in self.ws_agents.items():
                 print(f"sample ws {ws_id}: io={self.ws_io[ws_id]:.0f}B/s "
                       f"ema={self._io_ema.get(ws_id, 0):.0f} "
-                      f"pty={self.ws_pty[ws_id]:.0f}B/s "
+                      f"pty={self.ws_pty[ws_id]:.0f}/"
+                      f"{self.ws_pty_w[ws_id]:.0f}B/s "
                       f"cpu={self.ws_cpu[ws_id]:.0f}%",
                       file=sys.stderr, flush=True)
         self.sys_sample = self.sys.sample()

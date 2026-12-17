@@ -44,9 +44,12 @@ def _read_stats() -> dict[int, tuple[int, int, str]]:
     return stats
 
 
-def _read_io(pid: int) -> int:
-    """rchar + wchar from /proc/<pid>/io — a TUI spinner keeps these
-    counting even at ~zero CPU, so it betrays 'the UI is animating'."""
+def _read_io(pid: int) -> tuple[int, int]:
+    """(rchar, wchar) from /proc/<pid>/io — a TUI spinner keeps rchar
+    counting even at ~zero CPU, so it betrays 'the UI is animating'.
+    For terminals the split matters: rchar is repaint bytes consumed
+    from the pty, wchar is keystrokes pushed in — nonzero wchar means
+    hands on keys, not an agent animating."""
     try:
         with open(f"/proc/{pid}/io") as fh:
             r = w = 0
@@ -55,9 +58,9 @@ def _read_io(pid: int) -> int:
                     r = int(line.split()[1])
                 elif line.startswith("wchar"):
                     w = int(line.split()[1])
-            return r + w
+            return r, w
     except (OSError, ValueError):
-        return -1
+        return -1, -1
 
 
 def _roots_of(stats: dict[int, tuple[int, int, str]],
@@ -95,8 +98,9 @@ class CpuMeter:
         self.tree_pids: dict[int, set[int]] = {}
         self.io_rate: dict[int, float] = {}
         self._prev_io: dict[int, int] = {}
-        self.pty_rate: dict[int, float] = {}
-        self._prev_pty: dict[int, int] = {}
+        self.pty_rate: dict[int, float] = {}     # terminal rchar/s
+        self.pty_w_rate: dict[int, float] = {}   # terminal wchar/s
+        self._prev_pty: dict[int, tuple[int, int]] = {}
 
     def tick(self, roots: set[int],
              io_comms: frozenset | set = frozenset(),
@@ -124,13 +128,13 @@ class CpuMeter:
             comms.setdefault(root, set()).add(comm)
             pids.setdefault(root, set()).add(pid)
             if comm in io_comms or pid in term_pids:
-                n = _read_io(pid)
-                if n < 0:
+                r, w = _read_io(pid)
+                if r < 0:
                     continue
                 if comm in io_comms:
-                    io_cur[root] = io_cur.get(root, 0) + n
+                    io_cur[root] = io_cur.get(root, 0) + r + w
                 if pid in term_pids:
-                    pty_cur[pid] = n
+                    pty_cur[pid] = (r, w)
         self.tree_comms = comms
         self.tree_pids = pids
 
@@ -138,6 +142,7 @@ class CpuMeter:
         out: dict[int, float] = {}
         io_rate: dict[int, float] = {}
         pty_rate: dict[int, float] = {}
+        pty_w_rate: dict[int, float] = {}
         if dt > 0 and self._prev_time:
             for root, j in cur.items():
                 delta = j - self._prev.get(root, 0)
@@ -146,13 +151,15 @@ class CpuMeter:
                 prev = self._prev_io.get(root)
                 if prev is not None:
                     io_rate[root] = max(0.0, (n - prev) / dt)
-            for pid, n in pty_cur.items():
+            for pid, (r, w) in pty_cur.items():
                 prev = self._prev_pty.get(pid)
                 if prev is not None:
-                    pty_rate[pid] = max(0.0, (n - prev) / dt)
+                    pty_rate[pid] = max(0.0, (r - prev[0]) / dt)
+                    pty_w_rate[pid] = max(0.0, (w - prev[1]) / dt)
         self.io_rate = io_rate
         self._prev_io = io_cur
         self.pty_rate = pty_rate
+        self.pty_w_rate = pty_w_rate
         self._prev_pty = pty_cur
 
         self._prev = cur

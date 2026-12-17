@@ -28,14 +28,14 @@ class MeterTest(unittest.TestCase):
             2000: (1, 0, "firefox"),
             2001: (2000, 0, "bash"),
         }
-        self.io = {1000: 0, 1001: 0, 2000: 0, 2001: 0}
+        self.io = {p: (0, 0) for p in (1000, 1001, 2000, 2001)}
 
     def tick(self, dt=1.0, **kw):
         self.elapsed += dt
         with patch.object(usage, "_read_stats",
                           return_value=self.stats), \
              patch.object(usage, "_read_io",
-                          side_effect=lambda p: self.io.get(p, -1)), \
+                          side_effect=lambda p: self.io.get(p, (-1, -1))), \
              patch("quant_pads.usage.os.times",
                   return_value=_times(self.elapsed)):
             return self.meter.tick({1000, 2000}, **kw)
@@ -43,8 +43,8 @@ class MeterTest(unittest.TestCase):
     def test_term_io_lands_in_pty_rate_not_io_rate(self):
         self.tick(io_comms={"devin"}, term_pids={1000})
         # foot read 500B (the pty stream), devin child read 900B
-        self.io[1000] += 500
-        self.io[1001] += 900
+        self.io[1000] = (500, 0)
+        self.io[1001] = (900, 0)
         self.tick(io_comms={"devin"}, term_pids={1000})
         # terminal's own io lands only in pty_rate, keyed by its pid
         self.assertAlmostEqual(self.meter.pty_rate[1000], 500.0)
@@ -53,6 +53,13 @@ class MeterTest(unittest.TestCase):
         self.assertNotIn(2000, self.meter.pty_rate)
         self.assertNotIn(2000, self.meter.io_rate)
 
+    def test_typing_writes_tracked_separately(self):
+        self.tick(term_pids={1000})
+        self.io[1000] = (500, 40)      # repaints + keystroke writes
+        self.tick(term_pids={1000})
+        self.assertAlmostEqual(self.meter.pty_rate[1000], 500.0)
+        self.assertAlmostEqual(self.meter.pty_w_rate[1000], 40.0)
+
     def test_first_tick_rates_are_empty(self):
         self.tick(io_comms={"devin"}, term_pids={1000})
         self.assertEqual(self.meter.pty_rate, {})
@@ -60,8 +67,8 @@ class MeterTest(unittest.TestCase):
 
     def test_untracked_pids_ignored(self):
         self.tick()
-        self.io[2000] += 5000
-        self.io[2001] += 5000
+        self.io[2000] = (5000, 0)
+        self.io[2001] = (5000, 0)
         self.tick()
         self.assertEqual(self.meter.pty_rate, {})
         self.assertEqual(self.meter.io_rate, {})
