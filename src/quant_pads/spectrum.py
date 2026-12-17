@@ -50,7 +50,18 @@ LVL_BOOST = 0.35            # a rise landing high is a loud hit even
 # than bass so a kick reads as a wave, then progressive falloff to
 # highs — gentle gradient, distinct hits still show
 ENV_DECAY = (0.92, 0.87, 0.82, 0.76)
-BASE_SQ = 0.30              # soft glow for sustained level (lvl^2 * g)
+# sustained-level floor: bass notes RING — a sub drone should hold
+# its column near red for as long as it sounds, not collapse to a
+# whisper. 'hold' is lvl smoothed with fast attack + per-band
+# release (slow on lows, brisk on highs); display is the taller of
+# the beat envelope and this floor.
+HOLD_ATK = 0.5              # floor rise per tick toward level
+HOLD_REL = (0.10, 0.15, 0.18, 0.35)   # floor fall toward level —
+                            # lows linger just a little longer than
+                            # mids; everything breathes up and down
+HOLD_GAIN = 0.78            # floor caps below red — saturated bass
+                            # lingers high but the kick's envelope
+                            # still punches visibly through to the top
 DEAD_ZONE = 0.10            # below this nothing lights — the bottom
                           # pad shouldn't idle-glow during music
 
@@ -117,6 +128,7 @@ class SpectrumAnalyzer:
         self._trough = [0.0] * len(BANDS)  # recent dip per band
         self._dmax = [0.0] * len(BANDS)  # decaying peak rise per band
         self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
+        self._hold = [0.0] * len(BANDS)  # sustained-level floor per band
         self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
         self._retry_at = 0.0
         self._source: str | None = None
@@ -245,9 +257,14 @@ class SpectrumAnalyzer:
                 imp = min(1.0, d * ONSET_GAIN + lvl * LVL_BOOST)
                 self._env[i] = min(1.0, self._env[i] * 0.55 + imp)
             self._env[i] *= ENV_DECAY[i]
-            # display = beat envelope + a faint glow for sustained
-            # loudness (quadratic keeps it below mid-grid)
-            cur = min(1.0, self._env[i] + lvl * lvl * BASE_SQ)
+            # sustained floor: tracks real level — attack fast,
+            # release at the band's own rate so ringing lows linger
+            # and clicky highs die fast
+            h = self._hold[i]
+            h += (lvl - h) * (HOLD_ATK if lvl > h else HOLD_REL[i])
+            self._hold[i] = h
+            # display = the taller of punch envelope and sustain floor
+            cur = min(1.0, max(self._env[i], h * HOLD_GAIN))
             if cur < DEAD_ZONE:
                 cur = 0.0
             self._levels[i] = cur
