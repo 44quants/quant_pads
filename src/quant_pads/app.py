@@ -45,6 +45,7 @@ import math
 import os
 import queue
 import random
+import re
 import signal
 import socket
 import sqlite3
@@ -84,6 +85,21 @@ DEFAULTS = {
         "vivaldi", "opera", "microsoft-edge", "zen", "qutebrowser",
         "helium", "epiphany",
     ],
+    "browser_agent_cpu": 25.0,    # shared-browser cpu% reading as a live
+                                  # web agent; media playback (MPRIS
+                                  # Playing) is excluded — a video is not
+                                  # the agent working
+    "browser_agent_hosts": {      # <browser>-<host> app windows -> agent
+        "gemini.google": "gemini",
+        "claude.ai": "claude",
+        "chatgpt.com": "chatgpt",
+        "chat.openai.com": "chatgpt",
+        "app.devin.ai": "devin",
+        "devin.ai": "devin",
+        "perplexity.ai": "perplexity",
+        "copilot.microsoft.com": "copilot",
+        "x.ai": "grok",
+    },
     "terminal_classes": [
         "foot", "alacritty", "kitty", "ghostty", "wezterm", "xterm",
         "st", "urxvt", "rio", "contour", "konsole", "gnome-terminal",
@@ -213,8 +229,53 @@ AGENT_NAMES = {
     "devin": "Devin", "opencode": "OpenCode", "claude": "Claude",
     "aider": "Aider", "codex": "Codex", "gemini": "Gemini",
     "cursor-agent": "Cursor", "amp": "Amp", "goose": "Goose",
-    "ollama": "Ollama",
+    "ollama": "Ollama", "chatgpt": "ChatGPT",
+    "perplexity": "Perplexity", "copilot": "Copilot", "grok": "Grok",
 }
+
+# chromium-based browsers class '--app=URL' windows as <browser>-<host>
+_WEBAPP_PREFIXES = ("chrome-", "chromium-", "brave-", "vivaldi-",
+                    "microsoft-edge-", "helium-")
+
+
+def _is_browser_klass(klass: str, browser_classes) -> bool:
+    """Real browser windows and '--app' web windows (chrome-<host>)."""
+    return klass in browser_classes or klass.startswith(_WEBAPP_PREFIXES)
+
+
+def _webapp_agent(klass: str, hosts) -> str | None:
+    """Agent behind a browser --app window: the class encodes the site's
+    host, so a chat titled 'Codex Pricing and Access' can't fake Codex —
+    the window IS gemini.google."""
+    for pre in _WEBAPP_PREFIXES:
+        if klass.startswith(pre):
+            host = klass[len(pre):]
+            return next((a for h, a in hosts.items() if h in host), None)
+    return None
+
+
+def _title_agent(title: str, names) -> str | None:
+    """Agent name from a browser tab title. Site brands live in the
+    outer ' - ' segments ('… - Google Gemini', 'Claude - topic'); a
+    mid-title mention is chat content, not the app. The last segment
+    wins (site suffix); the first must BE the bare brand."""
+    segs = [s.strip().lower() for s in title.split(" - ") if s.strip()]
+    if not segs:
+        return None
+    hit = next((a for a in names
+                if re.search(rf"\b{re.escape(a)}\b", segs[-1])), None)
+    if hit:
+        return hit
+    if len(segs) > 1 and segs[0] in names:
+        return segs[0]
+    return None
+
+
+def _mpris_browser(name: str, browser_classes) -> bool:
+    """MPRIS bus name belongs to a browser player (media cpu explained)."""
+    n = name.lower()
+    return any(t in n for t in
+               {"chrom"} | {c.split("-")[-1] for c in browser_classes})
 
 
 def _norm(s: str) -> str:
@@ -264,6 +325,9 @@ class App:
         self._last_logged_state: dict[int, str] = {}
         self._io_ema: dict[int, float] = {}
         self._act_streak: dict[int, int] = {}
+        self._web_streak: dict[int, int] = {}  # sustained browser-busy polls
+        self._browser_cpu = 0.0                # all shared-browser load
+        self._browser_media = False            # a browser MPRIS is Playing
         self._db_hold: dict[int, float] = {}   # ws -> last busy tick (db agents)
         self._last_io_log = 0.0
         self._pupil_x = 3
@@ -983,14 +1047,28 @@ class App:
         cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"],
                               term_pids=term_pids)
         now = time.time()
+        # a browser's windows all belong to one shared process — its cpu
+        # is undifferentiated (every chrome ws would read every chrome
+        # tab's load), so it feeds a global pool instead of per-ws sums
+        n_cli = {}
+        for cl in self.state.clients:
+            n_cli[cl.pid] = n_cli.get(cl.pid, 0) + 1
+        browser_pids = {
+            c.pid for c in self.state.clients
+            if n_cli.get(c.pid, 0) > 1
+            or _is_browser_klass(c.klass, self.cfg["browser_classes"])}
+        self._browser_cpu = sum(cpu.get(p, 0.0) for p in browser_pids)
         self.ws_cpu = {}
         self.ws_io = {}
         self.ws_pty = {}
         self.ws_pty_w = {}
         self.ws_agents = {}
         self.ws_state = {}
+        agent_names = self.cfg["agent_comms"] | \
+            set(self.cfg["browser_agent_hosts"].values())
         for ws_id, pids in self.state.ws_pids.items():
-            self.ws_cpu[ws_id] = sum(cpu.get(p, 0.0) for p in pids)
+            self.ws_cpu[ws_id] = sum(
+                cpu.get(p, 0.0) for p in pids - browser_pids)
             self.ws_io[ws_id] = sum(self.meter.io_rate.get(p, 0.0)
                                     for p in pids)
             self.ws_pty[ws_id] = sum(self.meter.pty_rate.get(p, 0.0)
@@ -1002,19 +1080,21 @@ class App:
                 agents |= (
                     self.meter.tree_comms.get(p, set()) & self.cfg["agent_comms"]
                 )
+            web_agents = set()
             for c in self.state.clients:
                 if c.workspace_id != ws_id:
                     continue
                 if c.klass in self.cfg["agent_classes"]:
                     agents.add(c.klass)
-                else:
-                    hit = next(
-                        (a for a in self.cfg["agent_comms"]
-                         if a in c.title.lower()),
-                        None,
-                    )
-                    if hit:
-                        agents.add(hit)
+                    continue
+                hit = _webapp_agent(c.klass,
+                                    self.cfg["browser_agent_hosts"])
+                if hit is None and _is_browser_klass(
+                        c.klass, self.cfg["browser_classes"]):
+                    hit = _title_agent(c.title, agent_names)
+                if hit:
+                    agents.add(hit)
+                    web_agents.add(hit)
             if agents:
                 self.ws_agents[ws_id] = agents
                 tree_pids = set()
@@ -1040,9 +1120,26 @@ class App:
                     self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
                     and self.ws_pty_w[ws_id]
                         <= self.cfg["agent_pty_input_bps"])
+                # web agents (a gemini/claude tab or --app window): the
+                # only "working" signal is the shared browser cpu pool —
+                # gated on no browser MPRIS Playing so media playback
+                # doesn't read as agent work, and streaked past the
+                # ~2s media-status refresh so a video's start spike
+                # can't blip the pad. NOTE: an occluded tab throttles
+                # to idle cpu — real thinking only shows while the
+                # window renders.
+                self._web_streak[ws_id] = \
+                    self._web_streak.get(ws_id, 0) + 1 \
+                    if (web_agents
+                        and self._browser_cpu
+                            > self.cfg["browser_agent_cpu"]
+                        and not self._browser_media) else 0
+                web_live = bool(web_agents) \
+                    and self._web_streak[ws_id] >= 4
                 want = (
                     dlevel > 0
                     or pty_live
+                    or web_live
                     or ("opencode" in agents and (
                         self._opencode_live(tree_pids)
                         or self._agent_fresh("opencode", tree_pids, now)))
@@ -1079,7 +1176,9 @@ class App:
                       f"ema={self._io_ema.get(ws_id, 0):.0f} "
                       f"pty={self.ws_pty[ws_id]:.0f}/"
                       f"{self.ws_pty_w[ws_id]:.0f}B/s "
-                      f"cpu={self.ws_cpu[ws_id]:.0f}%",
+                      f"cpu={self.ws_cpu[ws_id]:.0f}% "
+                      f"bcpu={self._browser_cpu:.0f}%"
+                      f"{' media' if self._browser_media else ''}",
                       file=sys.stderr, flush=True)
         self.sys_sample = self.sys.sample()
 
@@ -1780,6 +1879,10 @@ class App:
                     self._has_player = p is not None
                     self._player_playing = (
                         self._has_player and mpris.status(p) == "Playing")
+                    self._browser_media = any(
+                        mpris.status(n) == "Playing"
+                        for n in mpris.players()
+                        if _mpris_browser(n, self.cfg["browser_classes"]))
                 except Exception:
                     pass
             if self._mode == "audio":

@@ -203,9 +203,14 @@ survives daemon restarts.
 
 ### Agent activity detection
 
-A workspace counts as an *agent workspace* when a window class, title or
-process in its tree matches `agent_comms`/`agent_classes`. It is *active*
-when any of these holds for two consecutive polls:
+A workspace counts as an *agent workspace* when a window class, a
+browser tab title's site brand (the outer ` - ` title segments — chat
+titles merely mentioning an agent don't count) or a process in its tree
+matches `agent_comms`/`agent_classes`. A `--app` browser window
+(`chrome-<host>` class) identifies itself by host via
+`browser_agent_hosts` — the most reliable signal of all, immune to
+window titles. It is *active* when any of these holds for two
+consecutive polls:
 
 - **TUI heartbeat** — a terminal-class window on the workspace is
   consuming pty output above `agent_pty_bps` (a spinner/animation
@@ -228,8 +233,17 @@ when any of these holds for two consecutive polls:
   thinks, so db agents only need a ~3s hold past the last sign of life
   to absorb a stutter — the pad releases ~1–3s after the TUI stops
   animating rather than lingering.
-- **everything else** — tree CPU above `agent_busy_cpu`, smoothed io
-  above `agent_io_bps`, or a fresh agent log (`agent_log_dirs`).
+- **web agents** (a Gemini/Claude/ChatGPT tab or `--app` window) — all
+  of a browser's windows share one process, so per-window attribution
+  is impossible: their cpu pools into `browser_cpu`, and the ws is
+  active when it stays above `browser_agent_cpu` for ~2s **and no
+  browser MPRIS player is `Playing`** — a video's decode load is media,
+  not the agent working. Caveat: an occluded tab throttles to idle
+  cpu, so thinking is only detectable while the window renders.
+- **everything else** — tree CPU above `agent_busy_cpu` (browser
+  processes excluded — their load can't be attributed to a window),
+  smoothed io above `agent_io_bps`, or a fresh agent log
+  (`agent_log_dirs`).
 
 The generic io/cpu path is skipped for Devin/OpenCode workspaces: their
 idle process chatter (ACP keepalives, db writes) hovers right at the

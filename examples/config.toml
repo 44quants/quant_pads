@@ -11,6 +11,8 @@ agent_io_clip = 1000.0 # single-poll io clipped to this before EMA
 agent_pty_bps = 400.0  # terminal pty traffic = an animating TUI
 agent_pty_input_bps = 1.0 # pty *writes* = user typing, not a TUI
 agent_log_secs = 10.0  # log activity this recent = active
+browser_agent_cpu = 25.0 # shared-browser cpu% = a live web agent
+                         # (excluded while a browser plays media)
 
 # process names counted as agents (matched against /proc/*/comm)
 agent_comms = [
@@ -30,6 +32,19 @@ terminal_classes = [
     "st", "urxvt", "rio", "contour", "konsole", "gnome-terminal",
     "kgx", "tilix", "terminator", "cosmic-term", "yakuake",
 ]
+
+# <browser>-<host> app-window classes counted as agents — the window's
+# real identity, immune to chat titles mentioning an agent
+[browser_agent_hosts]
+"gemini.google" = "gemini"
+"claude.ai" = "claude"
+"chatgpt.com" = "chatgpt"
+"chat.openai.com" = "chatgpt"
+"app.devin.ai" = "devin"
+"devin.ai" = "devin"
+"perplexity.ai" = "perplexity"
+"copilot.microsoft.com" = "copilot"
+"x.ai" = "grok"
 
 # per-agent "recent file activity = active" globs; {pid} expands to the
 # workspace's process-tree pids
