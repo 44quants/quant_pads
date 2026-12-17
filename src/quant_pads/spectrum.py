@@ -51,8 +51,13 @@ TROUGH_UP = 0.03            # trough recovery per tick (dip anchors fast)
 PEAK_DECAY = 0.90           # peak-rise memory ~0.16s half-life —
                           # drops fast so sustained sections re-open
                           # the floor for the next kick
-ONSET_FLOOR = 0.04          # minimum rise — saturated-bass kicks dip
-                          # only ~0.05-0.1 but are still real hits
+ONSET_FLOOR = (0.07, 0.04, 0.04, 0.04)   # minimum rise — saturated
+                            # kicks dip only ~0.05-0.1 but are still
+                            # real hits. Sub's floor sits higher: a
+                            # saturated drone wobbles ~0.05 and those
+                            # recoveries are pumping, not beats —
+                            # letting them fire kept its envelope
+                            # pegged at ~4 rows with no drops
 ONSET_RATIO = 0.35          # fire when rise > 35% of the recent peak
                           # rise — adapts to the song's own dynamics
 ONSET_GAIN = 4.0            # impulse height per unit of rise
@@ -60,20 +65,25 @@ LVL_BOOST = 0.35            # a rise landing high is a loud hit even
                           # when the rise itself was shallow
 # per-band envelope fall, longest on the left: sub holds a bit longer
 # than bass so a kick reads as a wave, then progressive falloff to
-# highs — gentle gradient, distinct hits still show
-ENV_DECAY = (0.92, 0.87, 0.82, 0.76)
+# highs — gentle gradient, distinct hits still show. Sub decays
+# faster than it used to: on a saturated drone its recoveries
+# re-fire impulses constantly, and at 0.92 the envelope never fell
+# below the floor — the column parked at ~4 rows with no drops.
+ENV_DECAY = (0.85, 0.87, 0.82, 0.76)
 # sustained-level floor: bass notes RING — a sub drone should hold
 # its column near red for as long as it sounds, not collapse to a
 # whisper. 'hold' is lvl smoothed with fast attack + per-band
 # release (slow on lows, brisk on highs); display is the taller of
 # the beat envelope and this floor.
 HOLD_ATK = 0.5              # floor rise per tick toward level
-HOLD_REL = (0.10, 0.15, 0.18, 0.35)   # floor fall toward level —
+HOLD_REL = (0.14, 0.15, 0.18, 0.35)   # floor fall toward level —
                             # lows linger just a little longer than
                             # mids; everything breathes up and down
-HOLD_GAIN = 0.78            # floor caps below red — saturated bass
-                            # lingers high but the kick's envelope
-                            # still punches visibly through to the top
+HOLD_GAIN = (0.70, 0.78, 0.78, 0.78)  # floor caps below red — the
+                            # kick's envelope still punches visibly
+                            # through to the top. Sub rides lower:
+                            # a saturated drone otherwise parks at
+                            # ~3.3 rows and the drops never show
 DEAD_ZONE = 0.10            # below this nothing lights — the bottom
                           # pad shouldn't idle-glow during music
 
@@ -270,7 +280,7 @@ class SpectrumAnalyzer:
             # strong songs demand strong rises, quiet ones stay
             # sensitive — but a busy passage can't inflate the floor
             self._dmax[i] = max(d, self._dmax[i] * PEAK_DECAY)
-            if d > max(ONSET_FLOOR, self._dmax[i] * ONSET_RATIO):
+            if d > max(ONSET_FLOOR[i], self._dmax[i] * ONSET_RATIO):
                 # impulse: rise size + a boost for landing at a high
                 # absolute level — a kick on saturated sub-bass is a
                 # shallow rise but still a hard hit
@@ -284,7 +294,7 @@ class SpectrumAnalyzer:
             h += (lvl - h) * (HOLD_ATK if lvl > h else HOLD_REL[i])
             self._hold[i] = h
             # display = the taller of punch envelope and sustain floor
-            cur = min(1.0, max(self._env[i], h * HOLD_GAIN))
+            cur = min(1.0, max(self._env[i], h * HOLD_GAIN[i]))
             if i == len(BANDS) - 1:
                 # highs may only reach red when the air band is hot:
                 # the ceiling opens with air (0.55 -> 1.0) and a hot
