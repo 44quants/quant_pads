@@ -319,6 +319,32 @@ journalctl --user -u quant-pads -f   # watch decisions/actions
 
 ## Customization
 
+### Let your agent do it
+
+Paste this to your agent:
+
+```
+Tweak quant_pads
+(https://github.com/44quants/quant_pads) — a daemon that
+maps a Maschine MK2 controller onto Hyprland/Omarchy:
+1. Read README.md, especially "How it works": stdlib-only Python, one
+   module per concern; every Hyprland call is isolated in
+   src/quant_pads/hypr.py.
+2. Hard rules: Python ≥3.11, standard library ONLY — do not add
+   dependencies. Match the existing style (compact, sparse comments).
+3. Verify with `python -m unittest discover -s tests` (unittest — no
+   pytest); `uv run quant-pads --selftest` exercises the hardware.
+4. It usually runs as the quant-pads systemd user service and does NOT
+   reload itself — apply code changes with
+   `systemctl --user restart quant-pads`, then watch decisions in
+   `journalctl --user -u quant-pads -f`.
+5. User knobs: ~/.config/quant_pads/config.toml overrides any key in
+   DEFAULTS (src/quant_pads/app.py); display buttons come from
+   buttons.toml / audio_buttons.toml (templates in examples/).
+6. Ask me what I want changed — pads, knobs, screens, buttons, agent
+   detection — then implement it and verify on the real unit.
+```
+
 ### Display buttons
 
 The 8 buttons above the screens (`display1`–`display8`, left to right)
