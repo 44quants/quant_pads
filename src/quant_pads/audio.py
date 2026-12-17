@@ -47,8 +47,10 @@ ROW_COLORS = [(0, 100, 0), (100, 110, 0), (127, 55, 0), (127, 8, 0)]
 # high, lows nearest the jog
 _COL_BAND = (0, 1, 2, 3)
 # per-band height bias: red belongs to the kick — mid needs a strong
-# hit to reach the top row, high only on a monster transient
-_BAND_GAIN = (1.0, 1.0, 0.85, 0.70)
+# hit to reach the top row. High runs full gain: its ceiling is the
+# air gate in spectrum.py — only real 8-16k shelf energy lets it
+# climb to red, so no extra damping is needed here
+_BAND_GAIN = (1.0, 1.0, 0.85, 1.0)
 
 SEEK_SECS = 5.0
 EQ_STEP_TICKS = 24          # encoder ticks per 1dB step

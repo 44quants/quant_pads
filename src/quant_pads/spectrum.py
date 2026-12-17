@@ -16,14 +16,26 @@ import subprocess
 import threading
 import time
 
-RATE = 16000                # parec sample rate; FFT spans 0-8kHz
-N = 512                     # fft size (32ms window)
+RATE = 32000                # parec sample rate; FFT spans 0-16kHz —
+                            # the 'air' shelf needs the top octave
+N = 1024                    # fft size (32ms window, same 31.25Hz bins)
 # 4 bands (hz) -> pad columns left->right: sub / bass / mid / high.
 # Sub & bass deliberately overlap 80-150Hz — the kick fundamental
 # (~60Hz) fires the sub column hardest and its body pulls the bass
 # column along, so the two low columns pulse together, not apart.
 BANDS = ((30.0, 150.0), (80.0, 350.0), (350.0, 2500.0),
          (2500.0, 8000.0))
+# 'air' sub-band: the high column may only touch red when there is
+# real energy in the brilliance shelf — the top octave people can
+# still hear: squeaks, ride shimmer, hats' tail. Its level gates
+# band 4's ceiling, so ordinary 2.5-8k content (vocals, snare
+# crack) animates the column but never pegs it.
+AIR_BAND = (8000.0, 16000.0)
+# calibrated on Speakerbox s51-55 (Bassnectar): its high squeak sits
+# ~-20..-25dB in the shelf — loud enough to unlock the top row; room
+# silence and ordinary hiss stay far under the -42dB floor
+AIR_FLOOR_DB = -42.0
+AIR_CEIL_DB = -16.0
 PEAK_RELEASE = 0.05         # peak-cap fall, slower -> lingering cap
 # Measured on real streams (Radioactive-level loudness): band RMS
 # swings -35..-3dB; kicks must land near the top of the map so an
@@ -101,6 +113,8 @@ _BIN = RATE / N
 _BAND_BINS = [range(max(1, int(lo / _BIN)),
                     min(N // 2, int(hi / _BIN)))
               for lo, hi in BANDS]
+_AIR_BINS = range(max(1, int(AIR_BAND[0] / _BIN)),
+                  min(N // 2, int(AIR_BAND[1] / _BIN)))
 
 
 def _default_monitor() -> str | None:
@@ -130,6 +144,7 @@ class SpectrumAnalyzer:
         self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
         self._hold = [0.0] * len(BANDS)  # sustained-level floor per band
         self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
+        self.air = 0.0                   # AIR_BAND level, gates highs' red
         self._retry_at = 0.0
         self._source: str | None = None
         self._warned = False
@@ -220,6 +235,11 @@ class SpectrumAnalyzer:
             win = self._win[:]
         X = _fft([complex(v * _HANN[i]) for i, v in enumerate(win)])
         mags = [abs(X[k]) for k in range(N // 2)]
+        # top-shelf energy — gates how high the high column may climb
+        ea = sum(mags[k] * mags[k] for k in _AIR_BINS)
+        db_a = 20 * math.log10(math.sqrt(8.0 * ea) / N + 1e-9)
+        self.air = max(0.0, min(1.0,
+                       (db_a - AIR_FLOOR_DB) / (AIR_CEIL_DB - AIR_FLOOR_DB)))
         out = []
         for i, bins in enumerate(_BAND_BINS):
             if not bins:
@@ -265,6 +285,13 @@ class SpectrumAnalyzer:
             self._hold[i] = h
             # display = the taller of punch envelope and sustain floor
             cur = min(1.0, max(self._env[i], h * HOLD_GAIN))
+            if i == len(BANDS) - 1:
+                # highs may only reach red when the air band is hot:
+                # the ceiling opens with air (0.55 -> 1.0) and a hot
+                # shelf also PUSHES the column up — a squeak slams it
+                # to red, ordinary 2.5-8k content caps mid-column
+                a = min(1.0, self.air * 1.25)
+                cur = min(0.55 + 0.45 * a, cur + a * a * 0.25)
             if cur < DEAD_ZONE:
                 cur = 0.0
             self._levels[i] = cur
