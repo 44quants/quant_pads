@@ -132,7 +132,6 @@ class FilterEQ:
     def __init__(self):
         self._id: int | None = None
         self._checked_at = 0.0
-        self.made_default = False
 
     def _find(self) -> int | None:
         for nid, name, kls, _p in _nodes():
@@ -147,8 +146,8 @@ class FilterEQ:
         try:
             # its own transient user service — quant-pads.service is
             # KillMode=control-group, so a plain child dies on every
-            # restart; qp_eq is the default sink, and losing it kills
-            # whatever is playing
+            # restart; if qp_eq is the session default, losing it
+            # kills whatever is playing
             subprocess.Popen(
                 ["systemd-run", "--user", "--quiet",
                  "--unit=quant-pads-eq", "--collect",
@@ -158,11 +157,11 @@ class FilterEQ:
             print(f"eq: cannot start pipewire -c: {e}",
                   flush=True)
 
-    def ensure(self, make_default: bool = True) -> int | None:
+    def ensure(self) -> int | None:
         """Return the EQ input node id, spawning the daemon if needed.
 
-        `make_default` routes apps through the EQ once (the node stays
-        the session default after that — it's transparent at 0dB).
+        Never touches the session default — which sink apps route to
+        is the user's choice; the daemon must not steal it.
         """
         nid = self._find()
         if nid is None and time.time() > self._checked_at + 10:
@@ -175,11 +174,6 @@ class FilterEQ:
                 time.sleep(0.3)
                 nid = self._find()
         self._id = nid
-        if nid is not None and make_default and not self.made_default:
-            _run(["wpctl", "set-default", str(nid)])
-            self.made_default = True
-            print(f"eq: default sink -> {IN_NODE} ({nid})",
-                  flush=True)
         return nid
 
     def set_band(self, band: int, gain_db: float) -> bool:
@@ -198,8 +192,12 @@ class FilterEQ:
         return True
 
     def recover_default(self) -> None:
-        """If the EQ was default and died, hand default back to hw."""
-        if not self.made_default or self._find() is not None:
+        """If qp_eq is still the default after its node died, hand the
+        default back to hardware — WirePlumber usually beats us to it,
+        but a stale default name leaves apps silent."""
+        if self._find() is not None:
+            return
+        if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
             return
         name = _hw_sink()
         if name:
@@ -209,4 +207,3 @@ class FilterEQ:
                 _run(["wpctl", "set-default", str(nid)])
                 print(f"eq: {IN_NODE} gone — default -> {name}",
                       flush=True)
-                self.made_default = False
