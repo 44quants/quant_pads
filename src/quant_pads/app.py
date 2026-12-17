@@ -749,10 +749,10 @@ class App:
             self._audio.on_encoder(idx, delta)
             return
         if idx == 1:
-            # leftmost knob: system volume, ~0.6% per tick. Deltas pile
+            # leftmost knob: system volume, ~0.15% per tick. Deltas pile
             # up here and the main loop flushes one wpctl per tick —
             # spawning per HID report (~750/s) is a process storm.
-            self._vol_acc += delta * 0.6
+            self._vol_acc += delta * 0.15
             return
         if idx == 2:
             # 2nd from left: seek a playing YouTube video. YT's arrow
