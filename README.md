@@ -324,9 +324,8 @@ journalctl --user -u quant-pads -f   # watch decisions/actions
 Paste this to your agent:
 
 ```
-Tweak quant_pads
-(https://github.com/44quants/quant_pads) — a daemon that
-maps a Maschine MK2 controller onto Hyprland/Omarchy:
+Tweak quant_pads — a daemon that maps a Maschine MK2 controller onto
+Hyprland/Omarchy:
 1. Read README.md, especially "How it works": stdlib-only Python, one
    module per concern; every Hyprland call is isolated in
    src/quant_pads/hypr.py.
