@@ -100,10 +100,10 @@ class CpuMeter:
 
     def tick(self, roots: set[int],
              io_comms: frozenset | set = frozenset(),
-             pty_pids: frozenset | set = frozenset()) -> dict[int, float]:
+             term_pids: frozenset | set = frozenset()) -> dict[int, float]:
         """roots: window pids. Returns root -> CPU% (can exceed 100).
         io_comms: also track rchar+wchar rate per root for these comms.
-        pty_pids: terminal root pids whose OWN io rate lands in
+        term_pids: terminal window pids whose OWN io rate lands in
         pty_rate — kept separate because a terminal's pty reads are a
         TUI heartbeat (~1KB/s while a spinner animates, ~0 idle),
         untangled from agent chatter."""
@@ -123,13 +123,13 @@ class CpuMeter:
             cur[root] = cur.get(root, 0) + jiffies
             comms.setdefault(root, set()).add(comm)
             pids.setdefault(root, set()).add(pid)
-            if comm in io_comms or pid in pty_pids:
+            if comm in io_comms or pid in term_pids:
                 n = _read_io(pid)
                 if n < 0:
                     continue
                 if comm in io_comms:
                     io_cur[root] = io_cur.get(root, 0) + n
-                if pid in pty_pids:
+                if pid in term_pids:
                     pty_cur[pid] = n
         self.tree_comms = comms
         self.tree_pids = pids

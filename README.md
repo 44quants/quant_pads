@@ -358,6 +358,7 @@ poll_interval = 0.5
 agent_busy_cpu = 8.0        # %cpu that marks an agent active
 agent_io_bps = 800.0        # smoothed tree io B/s
 agent_io_clip = 1000.0      # per-poll io clamp (burst protection)
+agent_pty_bps = 400.0       # terminal pty traffic = animating TUI
 agent_log_secs = 10.0       # log freshness window
 
 agent_comms = ["devin", "opencode", "claude", "..."]

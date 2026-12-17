@@ -252,6 +252,7 @@ class App:
         self.state = hypr.State()
         self.ws_cpu: dict[int, float] = {}
         self.ws_io: dict[int, float] = {}
+        self.ws_pty: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
         self._last_logged_state: dict[int, str] = {}
@@ -974,7 +975,7 @@ class App:
         term_pids = {c.pid for c in self.state.clients
                      if c.klass in self.cfg["terminal_classes"]}
         cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"],
-                              pty_pids=term_pids)
+                              term_pids=term_pids)
         now = time.time()
         self.ws_cpu = {}
         self.ws_io = {}
@@ -1023,10 +1024,10 @@ class App:
                 # definition — covers the model's silent thinking that
                 # no db row exposes (its newest node stops being
                 # 'user' the moment the previous step committed)
-                pty = self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
+                pty_live = self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
                 want = (
                     dlevel > 0
-                    or pty
+                    or pty_live
                     or ("opencode" in agents and (
                         self._opencode_live(tree_pids)
                         or self._agent_fresh("opencode", tree_pids, now)))
