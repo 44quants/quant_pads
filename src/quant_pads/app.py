@@ -29,7 +29,9 @@ volume, 6/7 move the focused window across monitors/workspaces, 8 is
 brightness — at 0% the unit locks until turned back to 100%.  The 8
 buttons above the screens run user bindings from
 ~/.config/quant_pads/buttons.toml (run/serve+port/open specs); the
-nav-cluster Enter button toggles fullscreen on the focused window.
+nav-cluster Enter button toggles fullscreen on the focused window, and
+a triple-press of Erase sweeps GPU memory (unload all ollama models,
+then deepseek stop).
 Left LCD shows system stats; right LCD shows an animated robot on
 agent workspaces, else the workspace's app titles.
 
@@ -387,6 +389,9 @@ class App:
         self._dictation = False                  # dictation recording live
         self._dict_flash_until = 0.0             # green Enter flash until
         self._play_flash_at = 0.0                # PLAY button press flash
+        self._erase_last = 0.0                   # last erase press
+        self._erase_count = 0                    # triple-click counter
+        self._erase_flash_at = 0.0               # VRAM-sweep confirm flash
         self._has_player = False                 # an MPRIS player exists
         self._player_playing = False             # ...and reports Playing
         self._media_at = 0.0                     # last MPRIS poll (~2s)
@@ -622,6 +627,25 @@ class App:
                     except Exception as e:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
+        if name == "erase":
+            # three presses in a row: free all GPU memory — stop every
+            # loaded ollama model, then the deepseek server; the button
+            # flashes once so the sweep visibly kicked in
+            if not down:
+                return
+            now = time.time()
+            if now - self._erase_last > 0.9:
+                self._erase_count = 0
+            self._erase_last = now
+            self._erase_count += 1
+            if self._erase_count < 3:
+                return
+            self._erase_count = 0
+            self._erase_flash_at = now + 0.6
+            print("erase x3: freeing VRAM", file=sys.stderr, flush=True)
+            threading.Thread(target=self._free_vram,
+                             daemon=True).start()
+            return
         if not down:
             return
         if name == "enter":
@@ -684,6 +708,26 @@ class App:
         self._enc_accum[idx] = 0.0
         self._enc_last[idx] = now
         return 1 if acc > 0 else -1
+
+    def _free_vram(self) -> None:
+        """Graceful VRAM sweep, off the main loop: ollama stop every
+        loaded model, then deepseek stop — each step fails soft."""
+        try:
+            out = subprocess.run(
+                ["ollama", "ps"], capture_output=True, text=True,
+                timeout=15).stdout
+            models = [ln.split()[0] for ln in out.splitlines()[1:]
+                      if ln.strip()]
+            print(f"erase: unloading {len(models)} ollama model(s)",
+                  file=sys.stderr, flush=True)
+            for m in models:
+                subprocess.run(["ollama", "stop", m], timeout=60,
+                               capture_output=True)
+            subprocess.run(["deepseek", "stop"], timeout=180,
+                           capture_output=True)
+        except Exception as e:
+            print(f"erase: vram sweep failed: {e}",
+                  file=sys.stderr, flush=True)
 
     # -- display buttons (user-configurable, ~/.config/quant_pads/buttons.toml)
 
@@ -1439,6 +1483,9 @@ class App:
         else:
             led = 0
         self.dev.set_button_led("play", led)
+        # erase LED is orange — one flash confirms the VRAM sweep
+        self.dev.set_button_led(
+            "erase", 127 if now < self._erase_flash_at else 0)
 
     # -- left screen: system stats ---------------------------------------------
 

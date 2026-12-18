@@ -54,6 +54,9 @@ the knobs drive the tools around them.
    display1..display8 (left to right), bound in buttons.toml
 
  Enter button (nav cluster)   -> toggle fullscreen on the focused window (SUPER+F)
+Erase button                 -> triple-press: unload every loaded ollama
+                                model, then `deepseek stop` — a graceful
+                                VRAM sweep; one orange flash confirms
 
  CONTROL button               -> switch mode: Hypr Control <-> Hypr Audio
                                  (see "Hypr Audio mode" below)
