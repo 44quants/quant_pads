@@ -171,6 +171,8 @@ DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
 # modes; LED is lit green whenever an MPRIS player exists
 PLAY_LED_IDLE = 30           # player present
 PLAY_LED_LIVE = 90           # actually playing
+ERASE_FLASH = (160, 50, 0)   # orange — erase's own led is white-only,
+                             # so the confirmation blinks the pads
 
 # chunky 5x7 pixel font for the mode-splash logo (big, graffiti-ish)
 LOGO_FONT = {
@@ -1403,6 +1405,12 @@ class App:
     def update_pads(self) -> None:
         if self._mode == "audio":
             self._audio.update_pads()
+            return
+        if time.time() < self._erase_flash_at:
+            # one orange all-pads blink confirms the VRAM sweep — the
+            # erase button's own led is single-color white hardware
+            for i in range(16):
+                self.dev.set_pad_rgb(i, *ERASE_FLASH)
             return
         mon = self.focused_monitor()
         for idx in range(16):
