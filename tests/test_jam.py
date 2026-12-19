@@ -88,6 +88,59 @@ class VelocityCaptureTest(unittest.TestCase):
             time.sleep(0.005)
         self.assertEqual(len(self.fired), 1)
 
+    def _strike_from_rest(self, idx, peak, rest, rise_ms=4.0,
+                          fall_ms=15.0):
+        """A strike superimposed on a resting finger's pressure."""
+        dt = 1 / 750.0
+        steps_rise = max(1, int(rise_ms / 1000 / dt))
+        steps_fall = max(1, int(fall_ms / 1000 / dt))
+        for i in range(steps_rise):
+            self.j.on_pressure(idx, rest + (peak - rest)
+                               * (i + 1) / steps_rise)
+            time.sleep(dt)
+        for i in range(steps_fall):
+            self.j.on_pressure(idx, peak - (peak - rest)
+                               * (i + 1) / steps_fall)
+            time.sleep(dt)
+
+    def _feed_rest(self, idx, rest, ms=30):
+        dt = 1 / 750.0
+        for _ in range(int(ms / 1000 / dt)):
+            self.j.on_pressure(idx, rest)
+            time.sleep(dt)
+
+    def test_resting_finger_does_not_disarm_pad(self):
+        # drummers rest fingers on pads — dead weight reading 0.04
+        # must not swallow every strike after the first
+        for rest in (0.0, 0.04):
+            self.fired.clear()
+            self._feed_rest(1, rest)
+            self._strike_from_rest(1, 0.9, rest)
+            self._feed_rest(1, rest)
+            self._strike_from_rest(1, 0.5, rest, rise_ms=7)
+            self._feed_rest(1, rest)
+            self.assertEqual(len(self.fired), 2,
+                             f"rest={rest}: strikes swallowed")
+        # velocity response is near-identical with and without the rest
+        vels = [v for _, v in self.fired]
+        self.assertGreater(vels[0], vels[1])
+
+    def test_falling_tail_never_refires(self):
+        # the dynamic re-arm can trigger inside a strike's fall —
+        # without rise-proofing the tail would machine-gun its way down
+        self._feed_rest(3, 0.0)
+        self._strike_from_rest(3, 0.4, 0.0, rise_ms=40.0, fall_ms=30.0)
+        self.assertEqual(len(self.fired), 1)
+        self.assertLess(self.fired[0][1], 0.3)   # slow press = soft
+
+    def test_double_stroke_both_fire(self):
+        # genuine fast doubles: re-arm must recover between them
+        self._feed_rest(1, 0.0)
+        self._strike_from_rest(1, 0.9, 0.0)
+        time.sleep(0.09)
+        self._strike_from_rest(1, 0.9, 0.0)
+        self.assertEqual(len(self.fired), 2)
+
 
 class GrabChokeTest(unittest.TestCase):
     def test_held_pressure_chokes_ringing_voice(self):

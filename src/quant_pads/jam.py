@@ -47,7 +47,7 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
-                 "grabbed")
+                 "grabbed", "peak")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -56,6 +56,7 @@ class _PadState:
         self.pressure = 0.0
         self.held_since: float | None = None
         self.grabbed = False
+        self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
 class JamMode:
@@ -115,10 +116,20 @@ class JamMode:
         cutoff = now - HIST_MS / 1000
         while len(st.hist) > 1 and st.hist[0][0] < cutoff:
             st.hist.pop(0)
-        if p <= RESET_P:
+        # re-arming is dynamic: drummers rest fingers on pads, and a
+        # finger's dead weight can read above RESET_P indefinitely —
+        # requiring zero would kill every strike after the first. The
+        # pad re-arms once pressure falls to a third of the strike it
+        # just made: membrane bounce stays under that, a lift-or-rest
+        # crosses it. The peak resets on re-arm, so each strike gets
+        # its own threshold.
+        if p > st.peak:
+            st.peak = p
+        if p <= max(RESET_P, st.peak * 0.35):
             st.armed = True
             st.grabbed = False
             st.held_since = None
+            st.peak = 0.0 if p <= RESET_P else p
             return
         # the cymbal grab: a strike's pressure is gone in milliseconds,
         # a grab is pressure HELD — firm press sustained past
@@ -135,6 +146,33 @@ class JamMode:
             st.held_since = None
         if not st.armed or p < STRIKE_P:
             return
+        # slope from the dip this rise grew out of — NOT necessarily
+        # zero: a resting finger baselines the pad at its dead weight,
+        # and only the strike's own rise says how hard it was. Walk
+        # back while pressure keeps falling; where it turns up is the
+        # dip (or the start of the history, whichever comes first).
+        # This runs BEFORE the strike is consumed: a non-rise must not
+        # spend the retrigger guard.
+        base_p, t0 = p, now
+        for t, hp in reversed(st.hist):
+            if hp < base_p:
+                base_p, t0 = hp, t
+            elif hp > base_p + 0.02:
+                # clearly rising further back: the dip is behind us.
+                # Small bumps don't break the walk — sensor jitter on
+                # a fast rise mustn't truncate the measurement
+                break
+        if base_p >= p:
+            # no rise in evidence. With a dense stream that's a falling
+            # tail or noise wobble — NOT a strike (the dynamic re-arm
+            # can trigger inside the fall, and without this gate the
+            # tail would re-fire all the way down). Only a stream so
+            # sparse it can't prove anything — a strike whose rise
+            # vanished into a report gap — gets the benefit of the
+            # doubt, as a fast strike over one report period.
+            if len(st.hist) >= 2:
+                return
+            base_p, t0 = 0.0, now - 0.0015
         if now - st.fired_at < RETRIG_S:
             st.armed = False
             return
@@ -143,14 +181,8 @@ class JamMode:
         if self._cfg["velocity_mode"] == "peak":
             self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
             return
-        # slope from the rise out of zero to now
-        t0 = now
-        for t, hp in reversed(st.hist):
-            if hp <= RESET_P:
-                break
-            t0 = t
         dt = max(0.0008, now - t0)
-        slope = (p - 0.0) / dt
+        slope = (p - base_p) / dt
         vel = min(1.0, slope / self._cfg["slope_ref"])
         vel = vel ** self._cfg["vel_gamma"]
         if self._cfg.get("debug_velocity"):
