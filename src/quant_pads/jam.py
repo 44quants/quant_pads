@@ -34,9 +34,11 @@ HIST_MS = 30            # pressure history window for slope
 GRAB_P = 0.28           # pressure a grab must reach to choke
 GRAB_HOLD_S = 0.09      # held this long, it's a grab not a strike
 
-# knob 1-6: which voice parameter each edits on the last-hit pad
-_KNOB_PARAMS = {0: "tune", 1: "decay", 2: "attack", 3: "snappy",
-                4: "drive", 5: "pan"}
+# knobs 1-6: which voice parameter each edits on the last-hit pad.
+# Encoder indices: 0 is the jog wheel, knobs are 1-8 (knob 8 is the
+# global dimmer, handled by the app before modes see input).
+_KNOB_PARAMS = {1: "tune", 2: "decay", 3: "attack", 4: "snappy",
+                5: "drive", 6: "pan"}
 
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.16
@@ -171,12 +173,22 @@ class JamMode:
             self._flash = [0.5] * 16
 
     def on_encoder(self, idx: int, delta: int) -> None:
-        if idx == 7:
-            # knob 7: master volume — same resolved path as the rest
-            # of the system (omarchy script -> OSD)
-            self._vol_acc += delta * 0.3
+        if idx == 0:
+            # jog: master volume — the same gesture as Hypr Audio, so
+            # the hand never has to relearn. Resolved through the
+            # omarchy script -> OSD, like the keyboard's keys
+            self._vol_acc += delta * 0.6
             return
-        if idx < 6 and self._last_hit_pad >= 0:
+        if idx == 7:
+            # knob 7: master bus drive into the soft clipper — the
+            # glue control, 0.4..1.6 around the configured center
+            self._drive = min(1.6, max(0.4,
+                                       getattr(self, "_drive", 1.0)
+                                       + delta * 0.02))
+            self.engine.master = self._cfg["master"] * self._drive
+            self._edit_flash = time.monotonic()
+            return
+        if 1 <= idx <= 6 and self._last_hit_pad >= 0:
             # Maschine-style: knobs edit the last-hit pad's voice.
             # Endless encoders => accumulated offsets per (kit, pad);
             # multiplicative for tune/decay, additive for the rest.

@@ -242,8 +242,10 @@ published measurements of the real machines.
 - **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
   snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
   so you shape the kit while you play it. Voices ignore parameters
-  they don't have. Knob 7 is master volume (through the system's usual
-  volume path with on-screen OSD), knob 8 dims the unit.
+  they don't have. **The jog is master volume** (the same gesture as
+  in Hypr Audio, through the system's usual volume path with
+  on-screen OSD), knob 7 drives the master bus into the soft clipper,
+  knob 8 dims the unit.
 - **Left LCD** — the hit grid: a 4×4 mirror of the pads, cells flashing
   with strike velocity and cooling down, the kit name and your latest
   knob edits beside it. **Right LCD** — a phosphor-persistence

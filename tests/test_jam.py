@@ -128,7 +128,7 @@ class KnobEditTest(unittest.TestCase):
         j = make_jam()
         j._last_hit_pad = 12          # kick
         for _ in range(10):
-            j.on_encoder(0, 1)        # knob 1: tune up
+            j.on_encoder(1, 1)        # knob 1: tune up
         kw = j._voice_kwargs(0, 12)
         base = kits.KITS[0]["pads"][12]["kw"].get("tune", 1.0)
         self.assertGreater(kw.get("tune", 1.0), base)
@@ -137,7 +137,7 @@ class KnobEditTest(unittest.TestCase):
         j = make_jam()
         j._last_hit_pad = 12
         for _ in range(10):
-            j.on_encoder(0, 1)
+            j.on_encoder(1, 1)
         other = j._voice_kwargs(0, 13)
         self.assertNotIn("tune", j._edits[0][13])
         self.assertEqual(other.get("tune", 1.0),
@@ -145,13 +145,20 @@ class KnobEditTest(unittest.TestCase):
 
     def test_no_edit_without_hit(self):
         j = make_jam()
-        j.on_encoder(0, 1)
+        j.on_encoder(1, 1)
         self.assertEqual(j._edits[0][0], {})
 
-    def test_volume_knob_accumulates(self):
+    def test_volume_jog_accumulates(self):
         j = make_jam()
-        j.on_encoder(7, 2)
-        self.assertAlmostEqual(j._vol_acc, 0.6)
+        j.on_encoder(0, 2)
+        self.assertAlmostEqual(j._vol_acc, 1.2)
+
+    def test_drive_knob_scales_master(self):
+        j = make_jam()
+        base = j.engine.master
+        for _ in range(10):
+            j.on_encoder(7, 1)
+        self.assertGreater(j.engine.master, base)
 
 
 class KitIntegrityTest(unittest.TestCase):
