@@ -22,7 +22,8 @@ Pad colors (solid, highest priority wins):
 A group button's LED takes its monitor's highest-priority workspace
 color.  The dedicated PLAY button toggles media play/pause in both
 modes (green LED while a player exists); pad 16
-(bottom-right) is push-to-talk dictation with a double-tap Enter.
+(bottom-right) and the REC button are hold-to-dictate, blinking
+while voxtype listens (the pad's double-tap is Enter).
 The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
 volume, 6/7 move the focused window across monitors/workspaces, 8 is
@@ -163,9 +164,7 @@ COLORS = {
 
 DICTATION_PAD = 15        # bottom-right pad: push-to-talk / Enter
 DICTATION_HOLD = 0.35     # hold this long before recording starts
-DICTATION_IDLE = (14, 4, 4)    # subtle glow, like an empty ws but red
 DICTATION_LIVE = (180, 0, 0)
-DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
 
 # dedicated PLAY button (bottom-right of the unit): play/pause in both
 # modes; LED is lit green whenever an MPRIS player exists
@@ -389,7 +388,9 @@ class App:
         self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
         self._enc_last: dict[int, float] = {}    # last step time per encoder
         self._dictation = False                  # dictation recording live
-        self._dict_flash_until = 0.0             # green Enter flash until
+        self._dictation_at = 0.0                 # when recording started
+        self._dict_check_at = 0.0                # last voxtype status poll
+        self._rec_held_at = 0.0                  # REC button press start
         self._play_flash_at = 0.0                # PLAY button press flash
         self._erase_last = 0.0                   # last erase press
         self._erase_count = 0                    # triple-click counter
@@ -456,16 +457,16 @@ class App:
             # pad cols 1-2 sit under the screens; cols 3-4 to the right
             self._look(0 if idx % 4 <= 1 else 1)
         if idx == DICTATION_PAD:
-            # hold >=DICTATION_HOLD -> dictate (pad red while recording);
-            # released sooner -> tap (no visual), and two taps send
-            # Enter + a brief green flash.  Never touches focus.
+            # hold >=DICTATION_HOLD -> dictate (pad blinks red while
+            # recording); released sooner -> tap, two taps send Enter.
+            # Dark at rest — a lit pad means it's listening. Never
+            # touches focus.
             now = time.time()
             if down:
                 self._pad_held[idx] = now
                 gap = now - self._last_pad_tap.get(idx, -1)
                 self._last_pad_tap[idx] = now
                 if 0.12 < gap < 0.4:
-                    self._dict_flash_until = now + 0.4
                     try:
                         print("dictation pad: enter",
                               file=sys.stderr, flush=True)
@@ -516,6 +517,17 @@ class App:
         if self._screens_off or self._mode == "audio":
             return                      # locked / audio pads don't hold
         now = time.time()
+        if (self._rec_held_at and not self._dictation
+                and now - self._rec_held_at >= DICTATION_HOLD):
+            self._dictation = True
+            self._dictation_at = now
+            try:
+                print("dictation start (rec)", file=sys.stderr,
+                      flush=True)
+                hypr.dictation("start")
+            except Exception as e:
+                print(f"dictation failed: {e}",
+                      file=sys.stderr, flush=True)
         mon = self.focused_monitor()
         if mon is None:
             self._pad_held.clear()
@@ -524,6 +536,7 @@ class App:
             if idx == DICTATION_PAD:
                 if not self._dictation and now - t0 >= DICTATION_HOLD:
                     self._dictation = True
+                    self._dictation_at = now
                     try:
                         print("dictation start", file=sys.stderr,
                               flush=True)
@@ -541,6 +554,27 @@ class App:
                     hypr.spawn_browser()
                 except Exception as e:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
+
+    def _watch_dictation(self, now: float) -> None:
+        """voxtype self-stops (max_duration_secs) or can die mid-take —
+        while we believe we're recording, poll its status so the pad
+        and REC LEDs follow the real recorder, not our last command.
+        A short grace covers warm-up, before status flips to
+        'recording'."""
+        if (not self._dictation or now - self._dictation_at < 3.0
+                or now - self._dict_check_at < 0.8):
+            return
+        self._dict_check_at = now
+        try:
+            out = subprocess.run(
+                ["voxtype", "status"], capture_output=True, text=True,
+                timeout=2).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        if "recording" not in out:
+            self._dictation = False
+            print("dictation: recorder stopped on its own",
+                  file=sys.stderr, flush=True)
 
     def _mode_worker(self) -> None:
         """Runs audio enter/exit off the HID reader thread; the
@@ -564,10 +598,12 @@ class App:
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
+        self._rec_held_at = 0.0
         self._jog_dir = 0
         self._jog_down = self._jog_dirty = False
         if self._dictation:
             self._dictation = False
+            self.dev.set_button_led("rec", 0)
             try:
                 hypr.dictation("stop")
             except Exception:
@@ -640,6 +676,24 @@ class App:
                         hypr.close_active()
                     except Exception as e:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
+            return
+        if name == "rec":
+            # push-to-talk like the dictation pad — hold >=DICTATION_HOLD
+            # to start (checked in _pad_long_press), release stops;
+            # the rec LED blinks while recording. No tap/double-tap.
+            if down:
+                self._rec_held_at = time.time()
+            else:
+                self._rec_held_at = 0.0
+                if self._dictation:
+                    self._dictation = False
+                    try:
+                        print("dictation stop (rec)", file=sys.stderr,
+                              flush=True)
+                        hypr.dictation("stop")
+                    except Exception as e:
+                        print(f"dictation failed: {e}",
+                              file=sys.stderr, flush=True)
             return
         if name == "erase":
             # three presses in a row: free all GPU memory — stop every
@@ -1427,14 +1481,10 @@ class App:
         mon = self.focused_monitor()
         for idx in range(16):
             if idx == DICTATION_PAD:
-                if self._dictation:
-                    # steady recording-dot blink, ~0.5s per phase
-                    rgb = (DICTATION_LIVE
-                           if int(time.time() * 2) % 2 else (0, 0, 0))
-                elif time.time() < self._dict_flash_until:
-                    rgb = DICTATION_FLASH
-                else:
-                    rgb = DICTATION_IDLE
+                # dark at rest — recording-dot blink only while
+                # voxtype is actually listening
+                rgb = (DICTATION_LIVE if self._dictation
+                       and int(time.time() * 2) % 2 else (0, 0, 0))
                 self.dev.set_pad_rgb(idx, *rgb)
                 continue
             if mon is None or idx > 9:
@@ -1503,6 +1553,11 @@ class App:
         else:
             led = 0
         self.dev.set_button_led("play", led)
+        # REC: record blink while dictation is live; dark at rest —
+        # voxtype can self-stop (max_duration_secs), _watch_dictation
+        # keeps the flag honest
+        self.dev.set_button_led(
+            "rec", 127 if self._dictation and int(now * 2) % 2 else 0)
         # erase LED is orange — one flash confirms the VRAM sweep
         self.dev.set_button_led(
             "erase", 127 if now < self._erase_flash_at else 0)
@@ -1970,6 +2025,7 @@ class App:
             if self._mode == "audio":
                 self._audio.tick(now)
             self._pad_long_press()
+            self._watch_dictation(now)
             # queued encoder work — the reader thread only accumulates;
             # subprocess spawning happens here, once per tick at most
             if self._jog_dir:
