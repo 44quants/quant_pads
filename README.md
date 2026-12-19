@@ -96,8 +96,8 @@ Erase button                 -> triple-press: unload every loaded ollama
 | 1-10 | tap | focus that workspace |
 | 1-10 | double-tap | spawn a terminal there (`omarchy-launch-terminal`) |
 | 1-10 | hold 600 ms | spawn a browser there (`omarchy-launch-browser`) |
-| 16 | tap | nothing |
-| 16 | double-tap | send Enter to the focused window (`wtype -k Return`) |
+| 16 | tap | nothing — while recording: stop dictating |
+| 16 | double-tap | send Enter (`wtype -k Return`) — while recording: stop, then Enter once the transcript lands |
 | 16 | hold 350 ms | dictation start (`omarchy-dictation`), release = stop |
 
 ## Pad colors

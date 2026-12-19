@@ -390,8 +390,10 @@ class App:
         self._enc_last: dict[int, float] = {}    # last step time per encoder
         self._dictation = False                  # dictation recording live
         self._dictation_at = 0.0                 # when recording started
+        self._dict_stopped_at = 0.0              # last dictation stop
         self._dict_check_at = 0.0                # last voxtype status poll
         self._dict_flash_until = 0.0             # green Enter flash until
+        self._dict_enter_pending = False         # Enter waiter in flight
         self._play_flash_at = 0.0                # PLAY button press flash
         self._erase_last = 0.0                   # last erase press
         self._erase_count = 0                    # triple-click counter
@@ -459,9 +461,11 @@ class App:
             self._look(0 if idx % 4 <= 1 else 1)
         if idx == DICTATION_PAD:
             # hold >=DICTATION_HOLD -> dictate (pad blinks red while
-            # recording); released sooner -> tap, two taps send Enter
-            # (green flash). Dark at rest — a lit pad means it's
-            # listening. Never touches focus.
+            # recording); during a take ANY tap stops it, and a second
+            # tap queues Enter to fire once the transcript is pasted —
+            # voxtype types after we send stop, so an immediate Enter
+            # would submit before the text lands. Idle double-tap is a
+            # plain Enter (green flash). Never touches focus.
             now = time.time()
             if down:
                 self._pad_held[idx] = now
@@ -469,13 +473,17 @@ class App:
                 self._last_pad_tap[idx] = now
                 if 0.12 < gap < 0.4:
                     self._dict_flash_until = now + 0.4
-                    try:
-                        print("dictation pad: enter",
-                              file=sys.stderr, flush=True)
-                        hypr.send_enter()
-                    except Exception as e:
-                        print(f"enter failed: {e}",
-                              file=sys.stderr, flush=True)
+                    if self._dictation or \
+                            now - self._dict_stopped_at < 0.6:
+                        self._enter_when_transcribed()
+                    else:
+                        try:
+                            print("dictation pad: enter",
+                                  file=sys.stderr, flush=True)
+                            hypr.send_enter()
+                        except Exception as e:
+                            print(f"enter failed: {e}",
+                                  file=sys.stderr, flush=True)
             else:
                 self._pad_held.pop(idx, None)
                 if self._dictation:
@@ -484,6 +492,7 @@ class App:
                         print("dictation stop", file=sys.stderr,
                               flush=True)
                         hypr.dictation("stop")
+                        self._dict_stopped_at = now
                     except Exception as e:
                         print(f"dictation failed: {e}",
                               file=sys.stderr, flush=True)
@@ -545,6 +554,44 @@ class App:
                     hypr.spawn_browser()
                 except Exception as e:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
+
+    def _enter_when_transcribed(self) -> None:
+        """Queue the Enter that follows 'stop dictating and submit':
+        voxtype transcribes and types AFTER we send stop, so poll its
+        status until the pipeline settles (~20s cap), give the paste a
+        beat, then fire. One waiter at a time."""
+        if self._dict_enter_pending:
+            return
+        self._dict_enter_pending = True
+
+        def work() -> None:
+            try:
+                deadline = time.time() + 20.0
+                while time.time() < deadline:
+                    try:
+                        out = subprocess.run(
+                            ["voxtype", "status"], capture_output=True,
+                            text=True, timeout=2).stdout
+                    except (OSError, subprocess.TimeoutExpired):
+                        out = ""
+                    if out and "recording" not in out \
+                            and "transcribing" not in out:
+                        break        # idle — the paste has landed
+                    time.sleep(0.25)
+                else:
+                    print("dictation: transcript never landed, "
+                          "Enter skipped", file=sys.stderr, flush=True)
+                    return
+                time.sleep(0.3)      # let the last characters land
+                print("dictation pad: enter (post-transcript)",
+                      file=sys.stderr, flush=True)
+                hypr.send_enter()
+            except Exception as e:
+                print(f"enter failed: {e}", file=sys.stderr, flush=True)
+            finally:
+                self._dict_enter_pending = False
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _watch_dictation(self, now: float) -> None:
         """voxtype self-stops (max_duration_secs) or can die mid-take —
@@ -678,6 +725,7 @@ class App:
                           flush=True)
                     hypr.dictation("stop")
                     self._dictation = False
+                    self._dict_stopped_at = time.time()
                 else:
                     print("dictation start (rec)", file=sys.stderr,
                           flush=True)
