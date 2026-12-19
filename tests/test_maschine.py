@@ -22,9 +22,11 @@ def make_dev():
     dev._pad_leds_dirty = dev._group_leds_dirty = dev._button_leds_dirty = True
     dev._prev_buttons = bytes(7)
     dev._pad_pressed = [False] * 16
+    dev._pad_hot = [False] * 16
     dev._enc_values = [0] * 9
     dev._enc_init = False
     dev.on_pad = lambda *a: None
+    dev.on_pad_pressure = lambda *a: None
     dev.on_button = lambda *a: None
     dev.on_encoder = lambda *a: None
     return dev

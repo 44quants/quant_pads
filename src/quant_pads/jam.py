@@ -1,0 +1,304 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Hypr Jam — the drum machine mode.
+
+Groups A-H select kits, the 16 pads are the canonical finger-drumming
+layout (see kits.py), strikes are velocity-sensitive. Velocity comes
+from the pressure SLOPE at the first milliseconds of a strike: a drum
+hit is ballistic — hard hits rise fast — while leaning on a pad does
+not, so slope captures what peak-pressure-at-threshold cannot, and it
+fires at threshold crossing instead of a capture window later.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+import tomllib
+
+import numpy as np
+
+from . import engine, hypr, kits, lcd
+
+JAM_CONFIG = os.path.expanduser("~/.config/quant_pads/jam.toml")
+
+# velocity capture
+STRIKE_P = 0.055        # pressure (0-1) where a strike is declared
+RESET_P = 0.025         # must fall below before the pad re-arms
+RETRIG_S = 0.035        # bounce guard: minimum time between hits
+SLOPE_REF = 230.0       # pressure/sec slope of a full-force hit
+VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
+HIST_MS = 30            # pressure history window for slope
+
+# idle pad guide: fraction of family color shown at rest
+GUIDE_DIM = 0.16
+FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
+
+
+class _PadState:
+    __slots__ = ("hist", "armed", "fired_at", "pressure")
+
+    def __init__(self):
+        self.hist: list[tuple[float, float]] = []
+        self.armed = True
+        self.fired_at = 0.0
+        self.pressure = 0.0
+
+
+class JamMode:
+    def __init__(self, dev, font_s, font):
+        self.dev = dev
+        self.font_s = font_s
+        self.font = font
+        self.engine = engine.Engine()
+        self._kit = 0
+        self._pst = [_PadState() for _ in range(16)]
+        self._flash = [0.0] * 16
+        self._hits: list[tuple[int, float, float]] = []  # grid feed
+        self._vol_acc = 0.0
+        self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH - 10),
+                              dtype=np.float32)   # scope phosphor
+        self._cfg = self._load_cfg()
+        self._last_hit_pad = -1
+
+    def _load_cfg(self) -> dict:
+        cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
+               "vel_gamma": VEL_GAMMA, "master": engine.MASTER_GAIN}
+        try:
+            with open(JAM_CONFIG, "rb") as fh:
+                cfg.update(tomllib.load(fh))
+        except FileNotFoundError:
+            pass
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            print(f"jam.toml: {e}", flush=True)
+        return cfg
+
+    # -- lifecycle ---------------------------------------------------------------
+
+    def enter(self) -> None:
+        self.engine.master = self._cfg["master"]
+        self.engine.start()
+
+    def exit(self) -> None:
+        self.engine.stop()
+
+    # -- input -------------------------------------------------------------------
+
+    def on_pressure(self, idx: int, p: float) -> None:
+        """Continuous pressure feed (reader thread). Slope capture:
+        the moment pressure crosses STRIKE_P, the rise rate since the
+        pad left zero estimates the strike — hard hits are ballistic,
+        so they read full velocity ~2-4ms in, never after a window."""
+        now = time.monotonic()
+        st = self._pst[idx]
+        st.pressure = p
+        st.hist.append((now, p))
+        cutoff = now - HIST_MS / 1000
+        while len(st.hist) > 1 and st.hist[0][0] < cutoff:
+            st.hist.pop(0)
+        if p <= RESET_P:
+            st.armed = True
+            return
+        if not st.armed or p < STRIKE_P:
+            return
+        if now - st.fired_at < RETRIG_S:
+            st.armed = False
+            return
+        st.armed = False
+        st.fired_at = now
+        if self._cfg["velocity_mode"] == "peak":
+            self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
+            return
+        # slope from the rise out of zero to now
+        t0 = now
+        for t, hp in reversed(st.hist):
+            if hp <= RESET_P:
+                break
+            t0 = t
+        dt = max(0.0008, now - t0)
+        slope = (p - 0.0) / dt
+        vel = min(1.0, slope / self._cfg["slope_ref"])
+        vel = vel ** self._cfg["vel_gamma"]
+        self._fire(idx, vel, now)
+
+    def on_pad(self, idx: int, down: bool, pressure: float) -> None:
+        """Threshold events exist too — but the strike already fired
+        from the pressure stream; nothing to do here in v1."""
+
+    def on_button(self, name: str, down: bool) -> None:
+        if not down:
+            return
+        if name.startswith("group_"):
+            gi = ord(name[-1].lower()) - ord("a")
+            if 0 <= gi < len(kits.KITS):
+                self._kit = gi
+                print(f"jam: kit {kits.KITS[gi]['name']}",
+                      flush=True)
+        elif name == "play":
+            # reserved: sequencer transport (phase 3) — flash for now
+            self._flash = [0.5] * 16
+
+    def on_encoder(self, idx: int, delta: int) -> None:
+        if idx == 7:
+            # knob 7: master volume — same resolved path as the rest
+            # of the system (omarchy script -> OSD)
+            self._vol_acc += delta * 0.3
+
+    def _fire(self, idx: int, vel: float, when: float) -> None:
+        kit = kits.KITS[self._kit]
+        spec = kit["pads"][idx]
+        fn, kw = spec["fn"], dict(spec["kw"])
+        self.engine.trigger(lambda v, f=fn, k=kw: f(v, **k),
+                            vel, idx, spec["group"], spec["pan"],
+                            spec["gain"], when)
+        self._flash[idx] = max(0.25, vel)
+        self._hits.append((idx, vel, when))
+        self._last_hit_pad = idx
+
+    # -- per-tick (main loop) -------------------------------------------------
+
+    def tick(self, now: float) -> None:
+        if self._vol_acc:
+            acc, self._vol_acc = self._vol_acc, 0.0
+            try:
+                hypr.output_volume(int(round(acc)))
+            except Exception as e:
+                print(f"jam volume failed: {e}", flush=True)
+        for i in range(16):
+            self._flash[i] *= FLASH_DECAY
+        while self._hits and now - self._hits[0][2] > 1.2:
+            self._hits.pop(0)
+
+    # -- LEDs -------------------------------------------------------------------
+
+    def update_pads(self) -> None:
+        for i in range(16):
+            fam = kits.FAMILY_COLOR[kits.FAMILY[i]]
+            r, g, b = (c * GUIDE_DIM for c in fam)
+            if self._flash[i] > 0.02:
+                kc = kits.KITS[self._kit]["color"]
+                f = self._flash[i]
+                r = r * (1 - f) + kc[0] * f
+                g = g * (1 - f) + kc[1] * f
+                b = b * (1 - f) + kc[2] * f
+            self.dev.set_pad_rgb(i, r, g, b)
+
+    def update_groups(self) -> None:
+        for gi in range(8):
+            if gi < len(kits.KITS):
+                c = kits.KITS[gi]["color"]
+                dim = 1.0 if gi == self._kit else 0.18
+                self.dev.set_group_rgb(gi, *(x * dim for x in c))
+            else:
+                self.dev.set_group_rgb(gi, 0, 0, 0)
+
+    def update_buttons(self) -> None:
+        pass                    # CONTROL stays lit; nothing else yet
+
+    # -- screens ------------------------------------------------------------------
+
+    def draw_left(self, c: lcd.Canvas, t: float) -> None:
+        """Kit name + the 4x4 hit grid: cells flash with strike
+        velocity and cool down — a mirror of the pads you can glance
+        at mid-groove."""
+        c.text(4, 2, kits.KITS[self._kit]["name"], self.font)
+        gx, gy, s = 96, 8, 12
+        now = time.monotonic()
+        heat = [0.0] * 16
+        for idx, vel, when in self._hits:
+            age = now - when
+            heat[idx] = max(heat[idx], vel * max(0.0, 1 - age / 1.2))
+        for i in range(16):
+            col, row = i % 4, i // 4
+            x, y = gx + col * (s + 4), gy + row * (s + 4)
+            h = heat[i]
+            if h > 0.55:
+                c.fill_rect(x, y, s, s)
+            elif h > 0.2:
+                c.frame_rect(x, y, s, s)
+                c.fill_rect(x + 3, y + 3, s - 6, s - 6)
+            else:
+                c.frame_rect(x, y, s, s)
+            # family tick in the corner of each cell
+            if h <= 0.2:
+                c.fill_rect(x + 1, y + 1, 2, 2)
+        # velocity of the last hit as a bar under the grid
+        if self._hits:
+            _i, vel, when = self._hits[-1]
+            age = now - when
+            if age < 1.2:
+                w = int(vel * 4 * (s + 4) - 4)
+                c.frame_rect(gx, gy + 4 * (s + 4) + 2,
+                             4 * (s + 4) - 4, 5)
+                c.fill_rect(gx + 1, gy + 4 * (s + 4) + 3,
+                            int(w * max(0, 1 - age / 1.2)), 3)
+
+    def draw_right(self, c: lcd.Canvas, t: float) -> None:
+        """Oscilloscope of the master bus with phosphor persistence —
+        you see the waveform of what you just struck — plus a stereo
+        peak strip down the right edge."""
+        wave = self.engine.scope_wave()
+        pos = self.engine._scope_pos
+        # reassemble circular buffer, decimate to columns
+        ordered = np.concatenate((wave[pos:], wave[:pos]))
+        h, pw = self._phos.shape
+        step = len(ordered) / pw
+        self._phos *= 0.72                       # phosphor fade
+        mid = lcd.HEIGHT // 2
+        span = mid - 4
+        for x in range(pw):
+            a, b = int(x * step), max(int(x * step) + 1,
+                                      int((x + 1) * step))
+            seg = ordered[a:b]
+            if len(seg) == 0:
+                continue
+            lo = mid - int(float(seg.min()) * span)
+            hi = mid - int(float(seg.max()) * span)
+            lo = max(1, min(lcd.HEIGHT - 2, lo))
+            hi = max(1, min(lcd.HEIGHT - 2, hi))
+            for yy in range(min(hi, lo), max(hi, lo) + 1):
+                self._phos[yy, x] = 1.0
+        for yy in range(h):
+            row = self._phos[yy]
+            for x in range(pw):
+                if row[x] > 0.5:
+                    c.set(x, yy)
+        # center line
+        for x in range(0, pw, 4):
+            c.set(x, mid)
+        # VU strip on the right edge
+        pl, pr = self.engine.peaks()
+        c.frame_rect(lcd.WIDTH - 6, 0, 3, lcd.HEIGHT)
+        c.frame_rect(lcd.WIDTH - 2, 0, 2, lcd.HEIGHT)
+        hl = int(pl * lcd.HEIGHT)
+        hr = int(pr * lcd.HEIGHT)
+        c.fill_rect(lcd.WIDTH - 6, lcd.HEIGHT - hl, 3, hl)
+        c.fill_rect(lcd.WIDTH - 2, lcd.HEIGHT - hr, 2, hr)
+
+    def draw_info(self, c: lcd.Canvas, half: int) -> None:
+        if half == 0:
+            c.text(4, 4, "HYPR JAM", self.font)
+            c.text(4, 16, f"kit {kits.KITS[self._kit]['name']}",
+                   self.font_s)
+            rows = ("CRASH RIDE  PRC2 PRC3", "TOMH TOMM TOML COWB",
+                    "RIM  CLAP  SHAK TAMB", "KICK SNARE HATC HATO")
+            for i, r in enumerate(rows):
+                c.text(4, 30 + i * 8, r, self.font_s)
+        else:
+            c.text(4, 4, "A-H = kits", self.font_s)
+            c.text(4, 14, "knob7 = volume", self.font_s)
+            c.text(4, 24, "knob8 = dim", self.font_s)
+            c.text(4, 34, "pads = velocity", self.font_s)
+
+    def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
+        """Concentric pad-grid pulse radiating out — simple, bold."""
+        cx, cy = lcd.WIDTH // 2, lcd.HEIGHT // 2
+        for k in range(3):
+            phase = (t * 1.5 + k / 3) % 1.0
+            s = int(phase * 30)
+            if s < 2:
+                continue
+            c.frame_rect(cx - s * 2, cy - s, s * 4, s * 2)
+        c.fill_rect(cx - 6, cy - 3, 12, 6)

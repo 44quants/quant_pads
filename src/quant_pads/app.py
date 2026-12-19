@@ -60,6 +60,13 @@ import tomllib
 
 from . import audio, eq, hypr, lcd, maschine, mpris, stats, usage
 
+try:
+    from . import jam
+except ImportError as e:                       # numpy missing, most likely
+    jam = None
+    print(f"jam mode unavailable ({e}) — control/audio unaffected",
+          file=sys.stderr, flush=True)
+
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
     "tick": 0.1,                # main loop tick (led/anim refresh)
@@ -117,6 +124,8 @@ DEFAULTS = {
 
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
 BUTTONS_PATH = os.path.expanduser("~/.config/quant_pads/buttons.toml")
+MODES_PATH = os.path.expanduser("~/.config/quant_pads/modes.toml")
+MODE_ORDER = ("control", "audio", "jam")   # CONTROL-button cycle order
 STATE_PATH = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "quant_pads", "brightness")
@@ -377,8 +386,11 @@ class App:
         self._follow_key = None       # sort key of the closed window
         self._follow_ctx = None       # ordering that key was computed under
         self._screens_off = False     # brightness knob at zero
-        self._mode = "control"                   # "control" | "audio"
+        self._mode = "control"                   # current mode name
         self._audio = audio.AudioMode(dev, self.font_s, self.font)
+        self._jam = (jam.JamMode(dev, self.font_s, self.font)
+                     if jam else None)
+        self._modes = self._enabled_modes()
         self._mode_q: queue.Queue = queue.Queue()
         threading.Thread(target=self._mode_worker,
                          daemon=True).start()
@@ -417,6 +429,7 @@ class App:
         dev.set_display_backlight(not self._screens_off)
 
         dev.on_pad = self._on_pad
+        dev.on_pad_pressure = self._on_pad_pressure
         dev.on_button = self._on_button
         dev.on_encoder = self._on_encoder
 
@@ -450,11 +463,20 @@ class App:
         self._look_dir = side
         self._look_until = time.time() + 1.6
 
+    def _on_pad_pressure(self, idx: int, pressure: float) -> None:
+        """Continuous pressure stream — only jam mode listens; cost is
+        one method call per report in other modes."""
+        if self._mode == "jam" and not self._screens_off:
+            self._jam.on_pressure(idx, pressure)
+
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
         if self._mode == "audio":
             self._audio.on_pad(idx, down, pressure)
+            return
+        if self._mode == "jam":
+            self._jam.on_pad(idx, down, pressure)
             return
         if down:
             # pad cols 1-2 sit under the screens; cols 3-4 to the right
@@ -525,8 +547,8 @@ class App:
 
     def _pad_long_press(self) -> None:
         """Pad held >=600ms -> open browser on that pad's workspace."""
-        if self._screens_off or self._mode == "audio":
-            return                      # locked / audio pads don't hold
+        if self._screens_off or self._mode != "control":
+            return                      # locked / non-control pads don't hold
         now = time.time()
         mon = self.focused_monitor()
         if mon is None:
@@ -614,23 +636,53 @@ class App:
             print("dictation: recorder stopped on its own",
                   file=sys.stderr, flush=True)
 
+    def _enabled_modes(self) -> list[str]:
+        """CONTROL-button cycle, filtered by modes.toml — plug & play:
+        a mode set false is as if it doesn't exist. Missing file/keys
+        mean enabled; jam drops out by itself when numpy is missing.
+        At least one mode always survives."""
+        conf: dict = {}
+        try:
+            with open(MODES_PATH, "rb") as fh:
+                conf = tomllib.load(fh).get("modes", {})
+        except FileNotFoundError:
+            pass
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            print(f"modes.toml: {e}", file=sys.stderr, flush=True)
+        out = []
+        for name in MODE_ORDER:
+            if name == "jam" and self._jam is None:
+                continue
+            if conf.get(name, True):
+                out.append(name)
+        return out or ["control"]
+
+    def _mode_objs(self, name: str):
+        """(mode object or None) — control has no lifecycle object."""
+        return {"audio": self._audio, "jam": self._jam}.get(name)
+
     def _mode_worker(self) -> None:
-        """Runs audio enter/exit off the HID reader thread; the
-        queue serializes rapid switches in press order."""
+        """Runs mode enter/exit off the HID reader thread; the queue
+        serializes rapid switches in press order."""
         while True:
-            mode = self._mode_q.get()
+            old, new = self._mode_q.get()
             try:
-                if mode == "audio":
-                    self._audio.enter()
-                else:
-                    self._audio.exit()
+                for name, fn in ((old, "exit"), (new, "enter")):
+                    obj = self._mode_objs(name)
+                    if obj is not None:
+                        getattr(obj, fn)()
             except Exception as e:
                 print(f"mode worker: {e}",
                       file=sys.stderr, flush=True)
 
     def _switch_mode(self) -> None:
-        """CONTROL button: cycle Hypr Control -> Hypr Audio."""
-        self._mode = "audio" if self._mode == "control" else "control"
+        """CONTROL button: cycle the enabled modes."""
+        old = self._mode
+        try:
+            i = self._modes.index(old)
+        except ValueError:
+            i = -1
+        self._mode = self._modes[(i + 1) % len(self._modes)]
         self._splash_until = time.time() + 1.5
         self._screen_hash = [None, None]
         # drop in-flight gestures so a half-finished hold/jog can't
@@ -651,11 +703,20 @@ class App:
         # kernel report queue overflows, and a press+release inside
         # the window nets a zero state diff -> the press is eaten.
         # The worker serializes rapid switches in press order.
-        self._mode_q.put(self._mode)
+        self._mode_q.put((old, self._mode))
 
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if name == "control":
+            if down:
+                self._switch_mode()
+            return
+        if self._mode == "jam":
+            # jam owns every other button in its mode — including PLAY,
+            # which is sequencer transport there, not MPRIS
+            self._jam.on_button(name, down)
+            return
         if name == "play":
             # dedicated transport button — play/pause in both modes
             if down:
@@ -670,10 +731,6 @@ class App:
                 except Exception as e:
                     print(f"play failed: {e}",
                           file=sys.stderr, flush=True)
-            return
-        if name == "control":
-            if down:
-                self._switch_mode()
             return
         if self._mode == "audio":
             self._audio.on_button(name, down)
@@ -986,6 +1043,9 @@ class App:
             return
         if self._mode == "audio":
             self._audio.on_encoder(idx, delta)
+            return
+        if self._mode == "jam":
+            self._jam.on_encoder(idx, delta)
             return
         if idx == 1:
             # leftmost knob: system volume, ~0.15% per tick. Deltas pile
@@ -1513,6 +1573,9 @@ class App:
         if self._mode == "audio":
             self._audio.update_pads()
             return
+        if self._mode == "jam":
+            self._jam.update_pads()
+            return
         if time.time() < self._erase_flash_at:
             # one orange all-pads blink confirms the VRAM sweep — the
             # erase button's own led is single-color white hardware
@@ -1546,6 +1609,9 @@ class App:
         if self._mode == "audio":
             self._audio.update_groups()
             return
+        if self._mode == "jam":
+            self._jam.update_groups()
+            return
         for gi, mon in enumerate(self.state.monitors[:8]):
             best = "empty"
             for slot in range(1, 11):
@@ -1566,6 +1632,9 @@ class App:
         self.dev.set_button_led("control", 30)
         if self._mode == "audio":
             self._audio.update_buttons()
+            return
+        if self._mode == "jam":
+            self._jam.update_buttons()
             return
         now = time.time()
         if now - self._ports_at > 0.75:        # port probes, ~1Hz
@@ -1887,7 +1956,8 @@ class App:
     def _draw_splash(self, left: lcd.Canvas, right: lcd.Canvas,
                      t: float) -> None:
         """Mode-switch splash: chunky logo left, mode vignette right."""
-        word = "AUDIO" if self._mode == "audio" else "CONTROL"
+        word = {"audio": "AUDIO", "jam": "JAM"}.get(self._mode,
+                                                    "CONTROL")
         pitch = 6 * 6 + 2
         logo_text(left, "HYPR",
                   (lcd.WIDTH - (4 * pitch - 2)) // 2, 4)
@@ -1895,6 +1965,8 @@ class App:
                   (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
         if self._mode == "audio":
             self._audio.draw_splash_anim(right, t)
+        elif self._mode == "jam" and self._jam is not None:
+            self._jam.draw_splash_anim(right, t)
         else:
             # the control vignette: 4x4 pads sweeping on the left half,
             # four little robots keeping watch on the right
@@ -1948,6 +2020,9 @@ class App:
             if self._mode == "audio":
                 self._audio.draw_info(left, 0)
                 self._audio.draw_info(right, 1)
+            elif self._mode == "jam" and self._jam is not None:
+                self._jam.draw_info(left, 0)
+                self._jam.draw_info(right, 1)
             else:
                 self.draw_info(left, 0)
                 self.draw_info(right, 1)
@@ -1956,6 +2031,9 @@ class App:
         elif self._mode == "audio":
             self._audio.draw_left(left, t)
             self._audio.draw_right(right, t)
+        elif self._mode == "jam" and self._jam is not None:
+            self._jam.draw_left(left, t)
+            self._jam.draw_right(right, t)
         else:
             self.draw_stats(left)
             self.draw_right(right, t)
@@ -2070,6 +2148,8 @@ class App:
                     pass
             if self._mode == "audio":
                 self._audio.tick(now)
+            elif self._mode == "jam":
+                self._jam.tick(now)
             self._pad_long_press()
             self._watch_dictation(now)
             # queued encoder work — the reader thread only accumulates;
@@ -2098,10 +2178,11 @@ class App:
             self.update_buttons()
             self.update_screens()
             self.dev.flush_leds()
-            # audio mode runs ~40Hz — fast beat probing for the
-            # spectrum; display uploads stay capped below (MK2
-            # input-side stalls under a 50Hz two-screen report flood)
-            time.sleep(0.025 if self._mode == "audio" else
+            # audio & jam run ~40Hz — fast beat probing for the
+            # spectrum, live hit flashes for the pads; display uploads
+            # stay capped below (MK2 input-side stalls under a 50Hz
+            # two-screen report flood)
+            time.sleep(0.025 if self._mode in ("audio", "jam") else
                        self.cfg["tick"])
 
     def _save_brightness(self) -> None:

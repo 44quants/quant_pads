@@ -109,12 +109,18 @@ class MaschineMK2:
 
         self._prev_buttons = bytes(7)
         self._pad_pressed = [False] * 16
+        self._pad_hot = [False] * 16       # nonzero-pressure tracking
         self._enc_values = [0] * 9
         self._enc_init = False
         self._disp_cfg = self._display_cfg()
 
         # callbacks (set by the app)
         self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
+        # continuous pressure stream, normalized 0..1: fires while a
+        # pad reports nonzero pressure, one final 0.0 when it falls —
+        # jam mode's velocity capture / aftertouch feed. on_pad's
+        # threshold semantics are unchanged.
+        self.on_pad_pressure: Callable[[int, float], None] = lambda i, p: None
         self.on_button: Callable[[str, bool], None] = lambda n, d: None
         self.on_encoder: Callable[[int, int], None] = lambda i, d: None
 
@@ -224,6 +230,9 @@ class MaschineMK2:
                     pressure[pad] = val
         for pad in range(16):
             val = pressure[pad]
+            if val or self._pad_hot[pad]:
+                self.on_pad_pressure(pad, val / 4095.0)
+            self._pad_hot[pad] = bool(val)
             if val > PAD_PRESS_THRESHOLD and not self._pad_pressed[pad]:
                 self._pad_pressed[pad] = True
                 self.on_pad(pad, True, val / 4095.0)

@@ -5,7 +5,9 @@ description = "Use a Maschine MK2 controller as a Hyprland workspace monitor/con
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "numpy>=2.4.6",
+]
 
 [project.scripts]
 quant-pads = "quant_pads.app:main"
