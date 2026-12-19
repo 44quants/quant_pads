@@ -35,6 +35,21 @@ def _t(n: int) -> np.ndarray:
     return np.arange(n, dtype=np.float32) / SR
 
 
+def _fast_n(n: int) -> int:
+    """Round up to a 5-smooth size — pocketfft factorizes, and a length
+    with a large prime factor (101 in 43632 = 16*3*909, say) costs
+    several times the transform of a slightly longer smooth one."""
+    best = n
+    while True:
+        m = best
+        for p in (2, 3, 5):
+            while m % p == 0:
+                m //= p
+        if m == 1:
+            return best
+        best += 1
+
+
 def exp_decay(n: int, tau_ms: float) -> np.ndarray:
     """1 -> 0 exponential; tau = time to 1/e."""
     return np.exp(-_t(n) / (tau_ms / 1000.0)).astype(np.float32)
@@ -143,7 +158,10 @@ def kick_808(v: float, tune: float = 1.0, decay: float = 1.0,
     sigh up to 16% at full accent leaking over ~a second, middle decay
     falls 20dB in 300ms. Accent is loud: +9dB at full — velocity maps
     steeply."""
-    n = int(1.1 * SR * decay)
+    # the ring is 50dB down at tau*5.81 — beyond that is render cost
+    # without sound; 1.1s stays the musical ceiling
+    n = _fast_n(min(int(1.1 * SR * decay),
+                        int((130 * decay * 5.81 + 25) / 1000 * SR)))
     f = 55.0 * tune
     body = _ring(n, f, 130 * decay, sigh=0.05 + 0.11 * v, sigh_ms=350,
                  knock_ms=4.0)
@@ -313,6 +331,29 @@ def _square_bank(n: int, freqs: tuple[float, ...]) -> np.ndarray:
     return out / len(freqs)
 
 
+# The bank costs more than anything else in a metal render (six
+# sign/sin passes over the whole tail) — but it depends only on the
+# frequencies, not the hit. Cached per tuning and grown on demand;
+# each hit reads from a random offset, which is exactly what the real
+# machine does: its free-running oscillators keep their phase
+# relationships and the strike catches them mid-cycle. First hit after
+# a tune-knob turn pays the build, every hit after that is free.
+_BANK_CACHE: dict[tuple[float, ...], np.ndarray] = {}
+_BANK_PAD = int(0.35 * SR)     # random-phase headroom per hit
+
+
+def _square_bank_cached(n: int, freqs: tuple[float, ...]) -> np.ndarray:
+    need = n + _BANK_PAD
+    buf = _BANK_CACHE.get(freqs)
+    if buf is None or len(buf) < need:
+        buf = _square_bank(max(need, int(2.5 * SR)), freqs)
+        if len(_BANK_CACHE) >= 6:
+            _BANK_CACHE.clear()     # knob twiddling mustn't leak memory
+        _BANK_CACHE[freqs] = buf
+    off = int(_rng.integers(0, _BANK_PAD))
+    return buf[off:off + n]
+
+
 # The six Schmitt-trigger squares, as measured by Werner, Abel & Smith
 # (ICMC 2014): four fixed by their parts, two factory-trimmed to the
 # cowbell's pair.
@@ -324,7 +365,7 @@ def _metal(n: int, tune: float, bandpass: float) -> np.ndarray:
     metal trick: overtones kept, fundamentals cut, so the ear hears
     no note, only metal. The low cut is steep: measured target is
     everything below 1.5kHz ~20dB under the rest."""
-    x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
+    x = _square_bank_cached(n, tuple(f * tune for f in _CYMBAL_SQUARES))
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
     bp = bandpass
@@ -359,8 +400,15 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
     4.5k, 10.5k — each with its own envelope: the highest dies within
     150ms whatever decay says (the sizzle), the middle at 70% of the
     low, the low carrying the wash. Middle decay falls 20dB in 0.8s."""
-    n = int(sustain * SR * decay)
-    x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
+    low_tau = (350 / 2.3) * decay
+    # render only what you can hear: the wash envelope is 50dB down —
+    # lost in any jam — at tau*5.81, so the classic sustain*decay
+    # buffer over-renders ~1.8x. At extreme decay-knob settings this
+    # is the difference between metal that keeps up and metal that's
+    # audibly late. sustain stays as the musical ceiling.
+    n = _fast_n(min(int(sustain * SR * decay),
+                    int((low_tau * 5.81 + 25) / 1000 * SR)))
+    x = _square_bank_cached(n, tuple(f * tune for f in _CYMBAL_SQUARES))
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
     # accentuate overtones, cut fundamentals — nothing below 1.5k
@@ -374,7 +422,6 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
     low = np.fft.irfft(spec * base * (1 - hp2), n).astype(np.float32)
     mid = np.fft.irfft(spec * base * (hp2 - hp2 * hp45), n).astype(np.float32)
     high = np.fft.irfft(spec * base * hp2 * hp45, n).astype(np.float32)
-    low_tau = (350 / 2.3) * decay
     out = (low * exp_decay(n, low_tau) +
            mid * exp_decay(n, low_tau * 0.7) +
            high * exp_decay(n, 65))

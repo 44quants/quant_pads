@@ -179,6 +179,26 @@ class Engine:
             for factory, vel, pad, group, pan, gain, when in due:
                 try:
                     buf = factory(vel)
+                    # render cost scales with tail length, and the deep
+                    # tail is inaudible in a jam: cut 20ms after the
+                    # voice falls 50dB under its own peak, with a short
+                    # fade so the cut itself can't click. At extreme
+                    # decay-knob settings this halves the render time —
+                    # the difference between a hit landing inside the
+                    # pipeline-delay budget and audibly late metal.
+                    peak = float(np.max(np.abs(buf)))
+                    if peak > 0:
+                        hot = np.nonzero(
+                            np.abs(buf) > peak * 0.003)[0]
+                        if len(hot):
+                            end = min(len(buf),
+                                      int(hot[-1]) + int(0.02 * SR))
+                            if end < len(buf):
+                                fade = min(int(0.005 * SR), end)
+                                if fade:
+                                    buf = buf[:end].copy()
+                                    buf[end - fade:] *= \
+                                        np.linspace(1.0, 0.0, fade)
                 except Exception as e:
                     print(f"jam voice render failed: {e}", flush=True)
                     continue
