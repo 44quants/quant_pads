@@ -130,7 +130,11 @@ switch the screens clear, the left LCD shows the mode name and the
 right plays a short animation (~1.5s).
 
 - **Left LCD** — the active MPRIS player: name, scrolling title,
-  artist, album, play/pause state.
+  artist, album, play/pause state. The active player is the one
+  actually feeding audio — a live stream beats a bare `Playing`
+  claim (a muted tab can report Playing while silent), the last
+  source to go live wins, and the target sticks while paused, so
+  screens, pads and transport always describe the same source.
 - **Right LCD** — a deck-window view of a cassette; the reels roll
   while audio actually flows through the monitor (a muted tab can sit
   at MPRIS "Playing" — the tape doesn't lie) and ease to a stop when

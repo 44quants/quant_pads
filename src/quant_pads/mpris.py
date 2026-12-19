@@ -3,16 +3,21 @@
 
 """MPRIS media control over gdbus (no dependencies).
 
-Picks the player that is Playing, else the first registered one, and
-exposes metadata/status/queries plus the transport calls used by the
-Hypr Audio mode (play-pause, next/previous, seek).
+Picks the player that is actually the audio source — a live
+(uncorked) sink-input beats a Playing claim, since a muted tab can
+sit at Playing while feeding nothing — and the target sticks to the
+last active or commanded player while everything is paused. Exposes
+metadata/status/queries plus the transport calls used by the Hypr
+Audio mode (play-pause, next/previous, seek).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
+import time
 
 
 def _env() -> dict:
@@ -54,12 +59,82 @@ def players() -> list[str]:
         if n.startswith("org.mpris.MediaPlayer2."))
 
 
+def _norm(s: str) -> str:
+    return "".join(c for c in s.lower() if c.isalnum())
+
+
+_last_player: str | None = None   # last active or commanded player
+_prev_active: set[str] = set()    # candidates seen by the last pick
+_stream_at = 0.0
+_stream_cache: tuple = ()
+
+
+def _sink_inputs() -> tuple:
+    """(({normalized app tokens}, corked), ...) per sink-input, ~1s
+    cached — pick_player() is consulted several times a tick."""
+    global _stream_at, _stream_cache
+    now = time.time()
+    if now - _stream_at < 1.0:
+        return _stream_cache
+    try:
+        out = subprocess.run(
+            ["pactl", "-f", "json", "list", "sink-inputs"],
+            capture_output=True, text=True, timeout=3).stdout
+        inputs = []
+        for i in json.loads(out):
+            p = i.get("properties") or {}
+            toks = {_norm(p[k]) for k in
+                    ("application.id", "application.name", "node.name")
+                    if p.get(k)}
+            inputs.append((toks, bool(i.get("corked"))))
+        _stream_cache = tuple(inputs)
+    except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
+        _stream_cache = ()
+    _stream_at = now
+    return _stream_cache
+
+
 def pick_player() -> str | None:
-    """The player that is Playing, else the first one."""
+    """The audio source under control.
+
+    Candidates: a player with a live (uncorked) sink-input, or one
+    claiming Playing that isn't all-corked — a muted tab reports
+    Playing while feeding nothing, and its corked stream gives it
+    away. The candidate that most recently appeared wins ("lastly
+    launched"), else the last controlled one still live, else the
+    first. With nothing live the target sticks to the last player
+    while it's registered, else falls back to the first.
+    """
+    global _last_player, _prev_active
     names = players()
     if not names:
         return None
-    return next((n for n in names if "Playing" in status(n)), names[0])
+    playing = [n for n in names if "Playing" in status(n)]
+    inputs = _sink_inputs()
+    active = []
+    for n in names:
+        head = _norm(n.removeprefix("org.mpris.MediaPlayer2.")
+                     .split(".", 1)[0])[:5]
+        corked = [c for toks, c in inputs
+                  if any(head in t for t in toks)]
+        if (corked and not all(corked)) or \
+                (n in playing and not (corked and all(corked))):
+            active.append(n)
+    new = [n for n in active if n not in _prev_active]
+    _prev_active = set(active)
+    if new:
+        pick = new[0]
+    elif _last_player in active:
+        pick = _last_player
+    elif active:
+        pick = active[0]
+    elif _last_player in names:
+        pick = _last_player
+    else:
+        pick = names[0]
+    if pick in active:
+        _last_player = pick
+    return pick
 
 
 def status(name: str) -> str:
@@ -121,9 +196,11 @@ def position() -> float | None:
 
 
 def _player_call(method: str, *args: str) -> bool:
+    global _last_player
     p = pick_player()
     if not p:
         return False
+    _last_player = p            # commanding a player makes it the target
     _call(p, method, *args)
     return True
 
