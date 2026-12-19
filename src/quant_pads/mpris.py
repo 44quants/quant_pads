@@ -70,8 +70,9 @@ _stream_cache: tuple = ()
 
 
 def _sink_inputs() -> tuple:
-    """(({normalized app tokens}, corked), ...) per sink-input, ~1s
-    cached — pick_player() is consulted several times a tick."""
+    """(({normalized app tokens}, corked, app, media_name), ...) per
+    sink-input, ~1s cached — pick_player() is consulted several times
+    a tick. Virtual nodes (our own qp_eq relay) are skipped."""
     global _stream_at, _stream_cache
     now = time.time()
     if now - _stream_at < 1.0:
@@ -83,10 +84,16 @@ def _sink_inputs() -> tuple:
         inputs = []
         for i in json.loads(out):
             p = i.get("properties") or {}
+            if p.get("node.virtual") == "true":
+                continue
             toks = {_norm(p[k]) for k in
                     ("application.id", "application.name", "node.name")
                     if p.get(k)}
-            inputs.append((toks, bool(i.get("corked"))))
+            inputs.append((
+                toks, bool(i.get("corked")),
+                p.get("application.id") or p.get("application.name")
+                or p.get("node.name") or "",
+                p.get("media.name") or ""))
         _stream_cache = tuple(inputs)
     except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
         _stream_cache = ()
@@ -94,29 +101,66 @@ def _sink_inputs() -> tuple:
     return _stream_cache
 
 
+def _head(name: str) -> str:
+    """'org.mpris.MediaPlayer2.chromium.instance2659' -> 'chromium'."""
+    return name.removeprefix("org.mpris.MediaPlayer2.").split(".", 1)[0]
+
+
+def _stream_claims(names, heads, inputs) -> dict:
+    """Sink-inputs belonging to no MPRIS player, keyed by normalized
+    app token -> {'corked': all-corked, 'title': media.name}. These
+    are real audio sources the bus knows nothing about (mpv without
+    an MPRIS plugin, 'Media Viewer', ...)."""
+    claims = {}
+    for toks, corked, app, media in inputs:
+        if not app:
+            continue
+        if any(h in t for h in heads.values() for t in toks):
+            continue                            # owned by a player
+        c = claims.setdefault(_norm(app),
+                              {"corked": True, "title": ""})
+        c["corked"] = c["corked"] and corked
+        if media:
+            c["title"] = media
+    return claims
+
+
 def pick_player() -> str | None:
     """The audio source under control.
 
-    Candidates: a player with a live (uncorked) sink-input, or one
-    claiming Playing that isn't all-corked — a muted tab reports
-    Playing while feeding nothing, and its corked stream gives it
-    away. The candidate that most recently appeared wins ("lastly
-    launched"), else the last controlled one still live, else the
-    first. With nothing live the target sticks to the last player
-    while it's registered, else falls back to the first.
+    Sources are MPRIS bus names plus bare streamers — a sink-input
+    matching no player is still a real audio source ('stream:<app>').
+    Candidates: a source with a live (uncorked) sink-input, or a
+    player claiming Playing that isn't all-corked — a muted tab
+    reports Playing while feeding nothing, its corked stream gives
+    it away. The candidate that most recently appeared wins
+    ("lastly launched"), else the last controlled one still live,
+    else the first. With nothing live the target sticks to the last
+    source while it's registered, else falls back to the first.
     """
     global _last_player, _prev_active
+    inputs = _sink_inputs()
     names = players()
+    heads = {n: _norm(_head(n))[:5] for n in names}
+    claims = _stream_claims(names, heads, inputs)
+    names += [f"stream:{a}" for a in sorted(claims)]
     if not names:
         return None
-    playing = [n for n in names if "Playing" in status(n)]
-    inputs = _sink_inputs()
+    playing = []
+    for n in names:
+        if n.startswith("stream:"):
+            if not claims[_norm(n[7:])]["corked"]:
+                playing.append(n)
+        elif "Playing" in status(n):
+            playing.append(n)
     active = []
     for n in names:
-        head = _norm(n.removeprefix("org.mpris.MediaPlayer2.")
-                     .split(".", 1)[0])[:5]
-        corked = [c for toks, c in inputs
-                  if any(head in t for t in toks)]
+        if n.startswith("stream:"):
+            if not claims[_norm(n[7:])]["corked"]:
+                active.append(n)
+            continue
+        corked = [c for toks, c, _a, _m in inputs
+                  if any(heads[n] in t for t in toks)]
         if (corked and not all(corked)) or \
                 (n in playing and not (corked and all(corked))):
             active.append(n)
@@ -137,7 +181,25 @@ def pick_player() -> str | None:
     return pick
 
 
+def stream_title(name: str) -> str:
+    """media.name of a 'stream:<app>' source (mpv's is '<title> - mpv');
+    '' for real players."""
+    if not name.startswith("stream:"):
+        return ""
+    names = players()
+    heads = {n: _norm(_head(n))[:5] for n in names}
+    c = _stream_claims(names, heads, _sink_inputs()).get(
+        _norm(name[7:]))
+    return c["title"] if c else ""
+
+
 def status(name: str) -> str:
+    if name.startswith("stream:"):
+        names = players()
+        heads = {n: _norm(_head(n))[:5] for n in names}
+        c = _stream_claims(names, heads, _sink_inputs()).get(
+            _norm(name[7:]))
+        return "Playing" if c and not c["corked"] else "Paused"
     out = _get(name, "PlaybackStatus")
     m = re.search(r"'([^']+)'", out)
     return m.group(1) if m else ""
@@ -149,10 +211,17 @@ def playing() -> bool:
 
 
 def metadata() -> dict:
-    """{title, artist, album, player} of the picked player ('' fields)."""
+    """{title, artist, album, player} of the picked source ('' fields)."""
     p = pick_player()
     if not p:
         return {}
+    if p.startswith("stream:"):
+        title = stream_title(p)
+        app = p[7:]
+        if title.lower().endswith(" - " + app):
+            title = title[:-(len(app) + 3)]
+        return {"title": title, "artist": "", "album": "",
+                "player": app, "length": 0.0, "trackid": ""}
     out = _get(p, "Metadata")
 
     def field(key: str) -> str:
@@ -187,10 +256,13 @@ def metadata() -> dict:
 
 
 def position() -> float | None:
-    """Playback position in seconds (MPRIS Position, µs)."""
+    """Playback position in seconds (MPRIS Position, µs); 0 for a
+    bare stream source — a sink-input knows no playhead."""
     p = pick_player()
     if not p:
         return None
+    if p.startswith("stream:"):
+        return 0.0
     m = re.search(r"(-?\d+)\s*>", _get(p, "Position"))
     return int(m.group(1)) / 1e6 if m else None
 
@@ -198,8 +270,8 @@ def position() -> float | None:
 def _player_call(method: str, *args: str) -> bool:
     global _last_player
     p = pick_player()
-    if not p:
-        return False
+    if not p or p.startswith("stream:"):
+        return False            # bare streamers get keys, not gdbus
     _last_player = p            # commanding a player makes it the target
     _call(p, method, *args)
     return True

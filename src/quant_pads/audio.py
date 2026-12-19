@@ -130,7 +130,8 @@ class AudioMode:
                 prev = name == "browse_left"
                 print(f"audio: {'prev' if prev else 'next'} track",
                       file=sys.stderr, flush=True)
-                (mpris.prev_track if prev else mpris.next_track)()
+                if not hypr.track_stream(prev):
+                    (mpris.prev_track if prev else mpris.next_track)()
                 # we know a track change is coming — poll fast for a
                 # few seconds so the cassette flip lands promptly
                 self._watch_track_until = time.time() + 4.0
@@ -150,6 +151,13 @@ class AudioMode:
         """Seek with verify + fallbacks: relative Seek, then absolute
         SetPosition, then arrow keys into a focused YouTube window.
         Runs off the reader thread so it can sleep between checks."""
+        p = mpris.pick_player()
+        if p and p.startswith("stream:"):
+            # no MPRIS — arrows to its window (mpv Left/Right = ±5s)
+            if not hypr.seek_stream(secs):
+                print(f"audio: no window for {p}",
+                      file=sys.stderr, flush=True)
+            return
         pos0 = mpris.position()
         try:
             mpris.seek(secs)

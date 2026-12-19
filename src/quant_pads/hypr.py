@@ -258,10 +258,52 @@ def output_mute() -> None:
         capture_output=True, timeout=3)
 
 
+def window_for_app(token: str, title: str = "") -> str | None:
+    """Address of a window belonging to a bare streamer (no MPRIS):
+    window class contains the app token; if several, prefer the one
+    whose title carries the stream's media name."""
+    st = poll()
+    tok = token.lower()
+    cands = [c for c in st.clients if tok in c.klass]
+    if title:
+        exact = [c for c in cands if title in c.title]
+        if exact:
+            cands = exact
+    return cands[0].address if cands else None
+
+
 def send_media_play() -> None:
-    """Toggle play/pause on the active MPRIS player (YouTube, Spotify).
+    """Toggle play/pause on the current audio source (YouTube, mpv).
 
     A media keypress can't reach an unfocused player, so this goes
-    through D-Bus: pick the player that is Playing, else the first one.
+    through D-Bus — or, for a bare streamer with no MPRIS, a space
+    key sent straight to its window (mpv pauses on space).
     """
+    src = mpris.pick_player()
+    if src and src.startswith("stream:"):
+        win = window_for_app(src[7:], mpris.stream_title(src))
+        if win and send_shortcut("space", "address:" + win):
+            return
     mpris.play_pause()
+
+
+def seek_stream(secs: float) -> bool:
+    """-/+5s on a non-MPRIS streamer: arrows sent to its window —
+    mpv Left/Right jump exactly 5s. False if the target is MPRIS."""
+    src = mpris.pick_player()
+    if not (src and src.startswith("stream:")):
+        return False
+    win = window_for_app(src[7:], mpris.stream_title(src))
+    return bool(win) and send_shortcut(
+        "Right" if secs > 0 else "Left", "address:" + win)
+
+
+def track_stream(prev: bool) -> bool:
+    """next/prev on a non-MPRIS streamer (mpv playlist keys </>).
+    False if the target is MPRIS."""
+    src = mpris.pick_player()
+    if not (src and src.startswith("stream:")):
+        return False
+    win = window_for_app(src[7:], mpris.stream_title(src))
+    return bool(win) and send_shortcut(
+        "less" if prev else "greater", "address:" + win)

@@ -24,6 +24,7 @@ class PickPlayerTest(unittest.TestCase):
         mpris._stream_at = 0.0
         mpris._stream_cache = ()
         self._players = mock.patch.object(mpris, "players").start()
+        self._real_status = mpris.status
         self._status = mock.patch.object(mpris, "status").start()
         self._inputs = mock.patch.object(mpris, "_sink_inputs").start()
         self._inputs.return_value = ()
@@ -31,14 +32,20 @@ class PickPlayerTest(unittest.TestCase):
 
     def _setup(self, names, playing=(), streams=()):
         """names: bus-name tails; playing: heads reporting Playing;
-        streams: (app tokens, live) sink-inputs — live = uncorked."""
+        streams: (app tokens, live, app, media_name) sink-inputs —
+        live = uncorked. A stream matching no player head becomes a
+        'stream:<app>' source."""
         self._players.side_effect = lambda: [MPRIS + n for n in names]
+        # 'stream:' names keep the real status() — it reads corked
+        # flags from the (mocked) sink-inputs, not the MPRIS bus
         self._status.side_effect = lambda n: (
+            self._real_status(n) if n.startswith("stream:") else
             "Playing"
             if n.removeprefix(MPRIS).split(".", 1)[0] in playing
             else "Paused")
         self._inputs.return_value = tuple(
-            (set(t), not live) for t, live in streams)
+            (set(t), not live, app, media)
+            for t, live, app, media in streams)
 
     def test_playing_wins_and_sticks(self):
         self._setup(["mpv", "vlc"], playing=("vlc",))
@@ -51,24 +58,56 @@ class PickPlayerTest(unittest.TestCase):
         # mpv is the actual audio source
         self._setup(["chromium.instance1", "mpv"],
                     playing=("chromium", "mpv"),
-                    streams=[({"mpv"}, True), ({"googlechrome"}, False)])
+                    streams=[({"mpv"}, True, "mpv", "song - mpv"),
+                             ({"googlechrome"}, False, "chrome", "")])
         self.assertEqual(mpris.pick_player(), MPRIS + "mpv")
         # stays mpv on subsequent picks too
         self.assertEqual(mpris.pick_player(), MPRIS + "mpv")
 
     def test_newly_active_wins_over_current_target(self):
         self._setup(["chromium.instance1", "mpv"],
-                    playing=("mpv",), streams=[({"mpv"}, True)])
+                    playing=("mpv",), streams=[({"mpv"}, True, "mpv", "")])
         self.assertEqual(mpris.pick_player(), MPRIS + "mpv")
         # chrome starts streaming too -> it's the lastly launched
         self._setup(["chromium.instance1", "mpv"],
                     playing=("chromium", "mpv"),
-                    streams=[({"mpv"}, True), ({"googlechrome"}, True)])
+                    streams=[({"mpv"}, True, "mpv", ""),
+                             ({"googlechrome"}, True, "chrome", "")])
         self.assertEqual(mpris.pick_player(),
                          MPRIS + "chromium.instance1")
         # ...and holds while still active
         self.assertEqual(mpris.pick_player(),
                          MPRIS + "chromium.instance1")
+
+    def test_bare_streamer_is_a_source(self):
+        # mpv streams audio but has no MPRIS bus name at all — the
+        # sink-input alone makes it the control target
+        self._setup(["chromium.instance1"], playing=(),
+                    streams=[({"mpv"}, True, "mpv",
+                              "Chappie.2015.mp4 - mpv")])
+        self.assertEqual(mpris.pick_player(), "stream:mpv")
+        self.assertEqual(mpris.status("stream:mpv"), "Playing")
+        self.assertEqual(mpris.stream_title("stream:mpv"),
+                         "Chappie.2015.mp4 - mpv")
+
+    def test_bare_streamer_sticks_and_reports_metadata(self):
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv")])
+        self.assertEqual(mpris.pick_player(), "stream:mpv")
+        self.assertEqual(mpris.metadata()["title"], "f")
+        self.assertEqual(mpris.metadata()["player"], "mpv")
+        self.assertEqual(mpris.position(), 0.0)
+        # paused -> stream corks -> still the sticky target
+        self._setup([], streams=[({"mpv"}, False, "mpv", "f - mpv")])
+        self.assertEqual(mpris.pick_player(), "stream:mpv")
+        self.assertEqual(mpris.status("stream:mpv"), "Paused")
+
+    def test_virtual_nodes_are_not_sources(self):
+        # our own qp_eq relay must never become a 'stream:' source —
+        # _sink_inputs already filters node.virtual, so it simply
+        # isn't in the list; belt & suspenders: an unclaimed input
+        # with no app token is ignored
+        self._setup([], streams=[({"effectoutputqp_eq"}, True, "", "")])
+        self.assertIsNone(mpris.pick_player())
 
     def test_last_gone_falls_back_to_first(self):
         self._setup(["mpv", "vlc"], playing=("vlc",))
@@ -89,10 +128,10 @@ class PickPlayerTest(unittest.TestCase):
 
     def test_all_corked_paused_sticks_to_last(self):
         self._setup(["mpv", "vlc"], playing=("mpv",),
-                    streams=[({"mpv"}, True)])
+                    streams=[({"mpv"}, True, "mpv", "")])
         mpris.pick_player()
         # mpv pauses -> stream corked; target stays mpv
-        self._setup(["mpv", "vlc"], streams=[({"mpv"}, False)])
+        self._setup(["mpv", "vlc"], streams=[({"mpv"}, False, "mpv", "")])
         self.assertEqual(mpris.pick_player(), MPRIS + "mpv")
 
 

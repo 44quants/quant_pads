@@ -589,7 +589,9 @@ class App:
                 self._play_flash_at = time.time() + 0.4
                 self._audio._play_flash_at = self._play_flash_at
                 try:
-                    mpris.play_pause()
+                    # MPRIS PlayPause — or a space key into a bare
+                    # streamer's window (mpv has no bus name)
+                    hypr.send_media_play()
                     print("play: play/pause",
                           file=sys.stderr, flush=True)
                 except Exception as e:
