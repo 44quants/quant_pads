@@ -113,3 +113,67 @@ bites.
   user rejected both.
 - `_mpv_sock()` / `test_*` helpers in tests must stay hermetic — mock
   `_mpv_sock` to a fake socket or None when touching `stream_state`.
+
+## Hypr Jam (the drum machine)
+
+Architecture and traps, in decreasing order of pain caused:
+
+### Output path
+- `pw-cat --playback --latency 64 -` fed a streaming WAV (header lengths
+  maxed — libsndfile then streams indefinitely) is the output. `--latency`
+  REQUANTIZES THE WHOLE PIPEWIRE GRAPH while the stream lives (measured
+  1024→64 frames) and restores it on close. Other audio (mpv etc.) copes
+  fine, but know that jamming affects the graph globally.
+- Latency budget: measured 7.7ms strike-to-monitor at BLOCK=64/PREFILL=3
+  including the monitor's own capture latency; strike-to-ear is less.
+  The driver accepts quantum 64 — that's the USB hardware floor.
+- The mix loop paces writes against `time.monotonic()` and keeps the
+  pipe nearly empty. `_restart_stream()` must NOT spawn a new mix
+  thread (it's called from inside the loop) — reopen the process only.
+
+### Synthesis — do not regress the measurements
+- Voices are validated against simonklee.dk/synth/drums/ (measured
+  TR-808 service-manual data). The exact targets are in synth.py
+  docstrings. Key numbers: kick sigh is only 5-16% (NOT a dramatic
+  dive) leaking over ~1s; first half-cycle doubled for 4ms (the knock);
+  snare networks 238/476Hz with taus 27/19ms; clap = 3 retriggers 11ms
+  apart dying in 6ms + room tail tau 52ms; rimshot stops within 10ms;
+  claves 2500Hz tau 13ms; toms sigh 5-20% by velocity, tau≈8000/f.
+- "Falls to a tenth in X ms" in the references is -20dB time —
+  tau = X/2.3, NOT X. (This mistake was made once already.)
+- Voices render as arrays at trigger time — there is NO realtime
+  synthesis. Consequences: aftertouch pitch bend is impossible within
+  this architecture (don't promise it); the cymbal grab-choke exists
+  instead and is physical and useful.
+- `_norm()` bakes velocity into peak level; the engine ALSO applies
+  (0.35+0.65v) gain. The double application is deliberate (wide dynamic
+  range) — think twice before "fixing" it.
+
+### Velocity capture (jam.py)
+- Pads stream 12-bit pressure ~750/s. A strike is ballistic: the rise
+  rate out of zero over the first ~2-4ms measures force. `slope_ref` in
+  jam.toml is the pressure/sec for full force — calibrated on synthetic
+  curves only; `debug_velocity = true` logs every hit's slope to the
+  journal for real-finger calibration. `velocity_mode = "peak"` is the
+  safe fallback (fires at threshold, costs the peak window).
+- Retrigger guard 35ms caps intentional roll speed but kills membrane
+  bounce doubles. Strikes vs grabs: a strike's pressure is gone in ms;
+  pressure HELD ≥90ms past 0.28 is a cymbal grab → choke_pad().
+- TIME DOMAINS: `time.monotonic()` everywhere in jam/engine internals;
+  the app's main loop passes epoch `time.time()` into tick(). Mixing
+  them silently corrupts expiry logic (this bug shipped once).
+
+### Threading
+- HID reader thread feeds on_pressure; the mixer thread renders voices
+  OUTSIDE the lock (render inside lock = audio underruns).
+  engine.trigger() only appends to a queue. Voice hit placement is
+  frame-accurate from the strike timestamp + PIPELINE_DELAY.
+- The mode switch worker exists because enter/exit can block ~1s
+  (spectrum thread join) and running that on the HID reader eats pad
+  presses. Jam's engine.start() is fast but goes through the same path.
+
+### Config surface
+- ~/.config/quant_pads/jam.toml — velocity_mode/slope_ref/vel_gamma/
+  master/debug_velocity. modes.toml [modes] control/audio/jam booleans
+  filter the CONTROL cycle (restart to apply). At least one mode
+  always survives. numpy missing → jam drops out by itself.

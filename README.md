@@ -136,10 +136,11 @@ everything else is dimmed.
 
 ## Hypr Audio mode
 
-`CONTROL` switches between **Hypr Control** (the workspace controller
-above — the default) and **Hypr Audio**, a media-center mode. On each
-switch the screens clear, the left LCD shows the mode name and the
-right plays a short animation (~1.5s).
+`CONTROL` cycles the modes: **Hypr Control** (the workspace controller
+above — the default) → **Hypr Audio** (media center) → **Hypr Jam**
+(the drum machine) → back. Any mode can be unplugged from the cycle —
+see `modes.toml` below. On each switch the screens clear, the left LCD
+shows the mode name and the right plays a short animation (~1.5s).
 
 - **Left LCD** — the active MPRIS player: name, scrolling title,
   artist, album, play/pause state. The active player is the one
@@ -206,6 +207,65 @@ through a small pure-Python FFT — no dependencies. The mode lives in
 `audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
 the workspace controller.
 
+## Hypr Jam mode
+
+The third mode revives what the MK2 was built for: a **drum machine**,
+fully synthesized — no samples, no copyrighted material, every voice
+generated from the physics of the original circuits (the TR-808's
+bridged-T resonators, membrane modes for the acoustic kit) using the
+published measurements of the real machines.
+
+- **Groups A–H — the eight kits**: BOX-8 (the 808), TECHNO-9 (909
+  punch), ACOUSTIC (modal membrane synthesis), BOOM BAP (dusty hip-hop),
+  PERCUSSION (congas, shaker, tambourine), ELECTRO (thin and snappy),
+  HOUSE (deep kick, big hats), TOYBOX (zaps and blips). The active
+  group's LED burns at full color, the rest smolder.
+- **The pads** are the canonical finger-drumming layout, same positions
+  in every kit so muscle memory transfers:
+
+  ```
+  crash   ride    perc-2  perc-3
+  tom-hi  tom-mid tom-lo  cowbell
+  rimshot clap    shaker  tambourine
+  kick    snare   hat-cl  hat-open
+  ```
+
+- **Velocity is real**: the pads stream 12-bit pressure ~750 times a
+  second. A strike is ballistic — the rise rate of the first few
+  milliseconds measures the force, so hits fire immediately (measured
+  ~8ms strike-to-sound, USB-quantum floor) with no wait-for-the-peak
+  lag. Harder hits are louder *and* tenser — slightly higher pitched,
+  brighter — like a real drumhead.
+- **The cymbal grab**: press a pad firmly and *hold* (~90ms) — whatever
+  it has ringing chokes out with a short fade, like palming a cymbal.
+  Closed hat chokes open hat too, as drum machines have always done.
+- **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
+  snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
+  so you shape the kit while you play it. Voices ignore parameters
+  they don't have. Knob 7 is master volume (through the system's usual
+  volume path with on-screen OSD), knob 8 dims the unit.
+- **Left LCD** — the hit grid: a 4×4 mirror of the pads, cells flashing
+  with strike velocity and cooling down, the kit name and your latest
+  knob edits beside it. **Right LCD** — a phosphor-persistence
+  oscilloscope of the master bus with auto-gain (you *see* the kick
+  waveform you just struck) plus a stereo peak strip.
+
+Sound engine notes: voices render as arrays at trigger time (numpy,
+~96× realtime headroom) into a mixer with frame-accurate hit placement,
+4ms click-free choke fades, voice stealing, and a tanh soft-clipper on
+the master bus. Output is a streaming WAV pipe into `pw-cat`, which
+requantizes the PipeWire graph to 64 frames while jamming and restores
+it when you leave the mode.
+
+Tuning lives in `~/.config/quant_pads/jam.toml` — velocity capture
+style (`slope` vs `peak`), the full-force slope reference, the velocity
+curve gamma, master drive, and a `debug_velocity` flag that logs every
+hit's measured slope so you can calibrate the feel to your fingers.
+
+The mode lives in `jam.py` + `engine.py` + `synth.py` + `kits.py` and
+needs numpy — the project's single dependency, justified by mixing
+headroom. If numpy is missing the mode simply drops out of the cycle.
+
 ## How it works
 
 ```
@@ -219,6 +279,10 @@ src/quant_pads/
   spectrum.py  parec monitor capture + pure-Python FFT -> pad bands
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
+  synth.py     Hypr Jam voices: circuit-measured synthesis (numpy)
+  engine.py    Jam mixer: choke groups, voice stealing, pw-cat stream
+  kits.py      the eight kit definitions as data
+  jam.py       Hypr Jam mode: velocity capture, grab-choke, screens
   app.py       state machine: polls Hyprland, classifies workspaces,
                renders LEDs/screens, handles all input gestures
 ```
@@ -286,8 +350,10 @@ threshold and pinned the state "active" even while waiting for input.
 ### Requirements
 
 - a **Maschine MK2** (USB id `17cc:1140`), **Python ≥ 3.11**, **Hyprland**
-  with Omarchy's Lua API (`hyprctl repl`). Python dependencies: none —
-  the daemon is standard-library only.
+  with Omarchy's Lua API (`hyprctl repl`). Python dependencies: **numpy**,
+  for Hypr Jam's synthesis — everything else is standard-library only
+  (and without numpy the drum machine simply drops out of the mode
+  cycle).
 - External tools, used per feature (a missing one only disables its
   feature — the rest keeps working):
 
@@ -299,6 +365,7 @@ threshold and pinned the state "active" even while waiting for input.
   | `wtype` | dictation Enter, YouTube seek keys |
   | `gdbus`, `busctl` | media play/pause (MPRIS), suspend watch |
   | `parec`, `pactl` | spectrum capture, sink resolution (audio mode) |
+  | `pw-cat` | Hypr Jam audio output |
   | `pipewire`, `pw-cli`, `pw-dump` | audio-mode EQ daemon + band gains |
   | `omarchy-launch-terminal` / `-browser` / `-files` | pad gestures, example button |
   | `omarchy-dictation` | pad 16 push-to-talk |
@@ -422,6 +489,22 @@ open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quan
 Press semantics: `run` fires; else if `port` is up → `open`; else
 `serve` and `open` once the port comes up. LED: bright flash on press,
 blink while a server is starting, dim while its port is up.
+
+### Unplugging modes — modes.toml
+
+Don't care for a mode? `~/.config/quant_pads/modes.toml` removes it
+from the `CONTROL` cycle entirely — as if it doesn't exist:
+
+```toml
+[modes]
+control = true
+audio = true
+jam = false        # no drum machine — CONTROL toggles control/audio
+```
+
+Missing file or missing keys mean *enabled*; at least one mode always
+survives no matter what the file says. Takes effect on the next
+daemon start.
 
 ### Config file
 

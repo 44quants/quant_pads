@@ -148,6 +148,9 @@ class JamMode:
         slope = (p - 0.0) / dt
         vel = min(1.0, slope / self._cfg["slope_ref"])
         vel = vel ** self._cfg["vel_gamma"]
+        if self._cfg.get("debug_velocity"):
+            print(f"jam hit: pad{idx} p={p:.3f} rise={dt*1000:.1f}ms "
+                  f"slope={slope:.0f}/s vel={vel:.2f}", flush=True)
         self._fire(idx, vel, now)
 
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
