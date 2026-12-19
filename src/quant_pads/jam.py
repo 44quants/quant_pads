@@ -269,8 +269,18 @@ class JamMode:
         """Kit name + the 4x4 hit grid: cells flash with strike
         velocity and cool down — a mirror of the pads you can glance
         at mid-groove."""
-        c.text(4, 2, kits.KITS[self._kit]["name"], self.font)
-        gx, gy, s = 96, 8, 12
+        c.text(4, 2, kits.KITS[self._kit]["name"], self.font_s)
+        # last-edit readout: what the knobs are doing, so sound
+        # design isn't flying blind
+        if time.monotonic() - self._edit_flash < 2.0 \
+                and self._last_hit_pad >= 0:
+            edits = self._edits[self._kit][self._last_hit_pad]
+            if edits:
+                txt = " ".join(f"{k[:3]}{v:.1f}" if k in ("tune", "decay")
+                               else f"{k[:3]}{v:+.1f}"
+                               for k, v in sorted(edits.items()))
+                c.text(4, 12, txt[:26], self.font_s)
+        gx, gy, s = 96, 2, 13
         now = time.monotonic()
         heat = [0.0] * 16
         for idx, vel, when in self._hits:
@@ -278,7 +288,7 @@ class JamMode:
             heat[idx] = max(heat[idx], vel * max(0.0, 1 - age / 1.2))
         for i in range(16):
             col, row = i % 4, i // 4
-            x, y = gx + col * (s + 4), gy + row * (s + 4)
+            x, y = gx + col * (s + 2), gy + row * (s + 2)
             h = heat[i]
             if h > 0.55:
                 c.fill_rect(x, y, s, s)
@@ -295,10 +305,10 @@ class JamMode:
             _i, vel, when = self._hits[-1]
             age = now - when
             if age < 1.2:
-                w = int(vel * 4 * (s + 4) - 4)
-                c.frame_rect(gx, gy + 4 * (s + 4) + 2,
-                             4 * (s + 4) - 4, 5)
-                c.fill_rect(gx + 1, gy + 4 * (s + 4) + 3,
+                bw = 4 * (s + 2) - 2
+                w = int(vel * bw)
+                c.frame_rect(gx, gy + 4 * (s + 2) + 1, bw, 5)
+                c.fill_rect(gx + 1, gy + 4 * (s + 2) + 2,
                             int(w * max(0, 1 - age / 1.2)), 3)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
@@ -313,7 +323,12 @@ class JamMode:
         step = len(ordered) / pw
         self._phos *= 0.72                       # phosphor fade
         mid = lcd.HEIGHT // 2
-        span = mid - 4
+        # auto-gain: drums decay fast — scale the trace to whatever
+        # is on screen so even ghost notes draw a shape, capped so
+        # silence doesn't blow up noise
+        peak = float(np.max(np.abs(ordered))) if len(ordered) else 0.0
+        agc = 1.0 / max(0.25, peak)
+        span = (mid - 4) * min(agc, 2.2)
         for x in range(pw):
             a, b = int(x * step), max(int(x * step) + 1,
                                       int((x + 1) * step))
@@ -359,12 +374,21 @@ class JamMode:
             c.text(4, 34, "pads = velocity", self.font_s)
 
     def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
-        """Concentric pad-grid pulse radiating out — simple, bold."""
-        cx, cy = lcd.WIDTH // 2, lcd.HEIGHT // 2
-        for k in range(3):
-            phase = (t * 1.5 + k / 3) % 1.0
-            s = int(phase * 30)
-            if s < 2:
-                continue
-            c.frame_rect(cx - s * 2, cy - s, s * 4, s * 2)
-        c.fill_rect(cx - 6, cy - 3, 12, 6)
+        """The 4x4 pad grid with a hit ripple sweeping through it —
+        the machine introducing itself."""
+        s, gap = 13, 3
+        gw = 4 * (s + gap) - gap
+        gx = (lcd.WIDTH - gw) // 2
+        gy = (lcd.HEIGHT - gw) // 2
+        for i in range(16):
+            col, row = i % 4, i // 4
+            x, y = gx + col * (s + gap), gy + row * (s + gap)
+            # ripple: a wavefront rolling across the grid diagonally
+            phase = (t * 2.2 - (col + row) * 0.18) % 1.6
+            if phase < 0.28:
+                c.fill_rect(x, y, s, s)
+            elif phase < 0.55:
+                c.frame_rect(x, y, s, s)
+                c.fill_rect(x + 4, y + 4, s - 8, s - 8)
+            else:
+                c.frame_rect(x, y, s, s)
