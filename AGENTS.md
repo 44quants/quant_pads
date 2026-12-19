@@ -193,3 +193,29 @@ backoff. None implemented: the cost predates the jam work, the user
 has never felt it, and every one of them touches working behavior.
 If you attempt them, measure before/after with `top` on the service
 pid and test battery-life impact, not just CPU%.
+
+## Jam trigger logic — invariants that look optional but aren't
+
+The velocity/re-arm machine in jam.py (`on_pressure`) rests on
+non-obvious interactions. All of these have regression tests in
+tests/test_jam.py — if you change the logic, extend the strike
+simulator tests, don't just eyeball it:
+
+- **Re-arm is dynamic**: pressure must fall below 35% of the strike's
+  own peak (never near-zero — a resting finger's dead weight reads
+  0.03-0.05 forever, and zero-required re-arming kills the pad after
+  one hit). The peak resets at each re-arm.
+- **Firing requires rise evidence**: the dynamic re-arm can trigger
+  inside the strike's own falling tail — without the dip-walk gate
+  (`base_p >= p` => not a strike) the tail machine-guns re-fires all
+  the way down. The gate must run BEFORE `fired_at`/`armed` are
+  consumed, or phantom edges poison the 35ms retrigger guard.
+- **Slope is measured from the dip, not from zero** — a resting
+  baseline must not dilute velocity, and the dip-walk tolerates 0.02
+  of sensor jitter before concluding the dip is behind us.
+- Sparse-history benefit-of-doubt (a strike whose rise vanished into
+  a report gap) assumes a fast strike over one report period. Dense
+  history with no rise is always a falling tail: never fire.
+- RETRIG_S=35ms is the membrane-bounce guard; it also caps true
+  double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
+  independent of the strike path and must stay that way.
