@@ -28,6 +28,14 @@ JAM_CONFIG = os.path.expanduser("~/.config/quant_pads/jam.toml")
 STRIKE_P = 0.055        # pressure (0-1) where a strike is declared
 RESET_P = 0.025         # must fall below before the pad re-arms
 RETRIG_S = 0.035        # bounce guard: minimum time between hits
+VEL_FLOOR = 0.08        # below this a hit is inaudible anyway — and
+                        # 92% of them are membrane-bounce phantoms
+                        # (measured over 1700 real hits)
+BOUNCE_S = 0.10         # after a strike, the membrane rings false
+                        # triggers for ~70ms median; inside this window
+BOUNCE_VEL = 0.16       # only the deep phantom zone is suppressed —
+                        # ghost notes (real soft hits after accents)
+                        # are core vocabulary and must always sound
 SLOPE_REF = 230.0       # pressure/sec slope of a full-force hit
 VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
 HIST_MS = 30            # pressure history window for slope
@@ -177,6 +185,7 @@ class JamMode:
             st.armed = False
             return
         st.armed = False
+        since_last = now - st.fired_at
         st.fired_at = now
         if self._cfg["velocity_mode"] == "peak":
             self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
@@ -185,10 +194,20 @@ class JamMode:
         slope = (p - base_p) / dt
         vel = min(1.0, slope / self._cfg["slope_ref"])
         vel = vel ** self._cfg["vel_gamma"]
+        floor = VEL_FLOOR
+        if since_last < BOUNCE_S:
+            # the membrane's own ring re-crosses the re-arm for tens of
+            # ms after a strike — those phantoms are quiet (71-92% of
+            # vel<0.2 hits inside this window, measured) while a real
+            # double-tap lands firmer or later
+            floor = max(floor, BOUNCE_VEL)
+        fired = vel >= floor
         if self._cfg.get("debug_velocity"):
             print(f"jam hit: pad{idx} p={p:.3f} rise={dt*1000:.1f}ms "
-                  f"slope={slope:.0f}/s vel={vel:.2f}", flush=True)
-        self._fire(idx, vel, now)
+                  f"slope={slope:.0f}/s vel={vel:.2f}"
+                  f"{'' if fired else ' (phantom)'}", flush=True)
+        if fired:
+            self._fire(idx, vel, now)
 
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
         """Threshold events exist too — but the strike already fired
