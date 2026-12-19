@@ -173,6 +173,13 @@ def close_active() -> None:
     _repl("hl.dispatch(hl.dsp.window.close())")
 
 
+def shutdown() -> None:
+    """Power the system off — 'omarchy system shutdown' detaches via
+    systemd-run, shows the shutdown cover, closes apps, poweroffs."""
+    subprocess.run(["omarchy", "system", "shutdown"],
+                   capture_output=True, timeout=5)
+
+
 def toggle_fullscreen() -> None:
     """Toggle fullscreen on the focused window, like SUPER+F."""
     _repl('hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen" }))')

@@ -8,7 +8,8 @@ group buttons, jog wheel and encoders onto your desktop:
 
 - the 8 **group buttons** select a monitor,
 - the 16 **pads** show and drive that monitor's ten workspaces,
-- the **jog wheel** cycles every open window and clicks to close,
+- the **jog wheel** cycles every open window and clicks to close —
+  once nothing is left open, a click shuts the machine down,
 - the **8 knobs** move windows, set volume and dim the unit,
 - the **two LCDs** show system stats and a little robot that tells you
   what your AI agents are doing,
@@ -69,7 +70,11 @@ Erase button                 -> triple-press: unload every loaded ollama
                                  theirs was unplugged) sort under the host;
                                  scratchpad apps ride at the tail.
                                  Press = close focused window,
-                                 auto-advance to the next app
+                                 auto-advance to the next app.
+                                 With no windows left anywhere, press
+                                 powers the machine off (omarchy
+                                 system shutdown — safe, no UI apps
+                                 remain to lose)
  Knob 1 (leftmost)            -> system volume (wpctl)
  Knob 2                       -> YouTube seek -/+5s (arrow keys, one per 3 knob steps; needs the YT window focused)
  Knob 6                       -> move focused window to next/prev monitor

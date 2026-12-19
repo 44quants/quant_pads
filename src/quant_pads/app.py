@@ -620,6 +620,16 @@ class App:
                 self._jog_mute_until = time.time() + 0.15
                 if not dirty:
                     try:
+                        if self.state.monitors and \
+                                not self.state.clients:
+                            # nothing left to close — with no UI apps
+                            # anywhere the click powers the machine off
+                            # (monitors empty would mean the poll itself
+                            # failed, not that nothing is running)
+                            print("jog click: no windows — power off",
+                                  file=sys.stderr, flush=True)
+                            hypr.shutdown()
+                            return
                         # anchor BEFORE close: by the time close_active
                         # returns, activewindow may already be cleared
                         self._follow_key, self._follow_ctx = \
