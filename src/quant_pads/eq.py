@@ -132,6 +132,7 @@ class FilterEQ:
     def __init__(self):
         self._id: int | None = None
         self._checked_at = 0.0
+        self._prev_sink: str | None = None
 
     def _find(self) -> int | None:
         for nid, name, kls, _p in _nodes():
@@ -160,8 +161,8 @@ class FilterEQ:
     def ensure(self) -> int | None:
         """Return the EQ input node id, spawning the daemon if needed.
 
-        Never touches the session default — which sink apps route to
-        is the user's choice; the daemon must not steal it.
+        Never touches the session default by itself — routing is
+        route()'s job, called by the audio mode, not by a restart.
         """
         nid = self._find()
         if nid is None and time.time() > self._checked_at + 10:
@@ -175,6 +176,33 @@ class FilterEQ:
                 nid = self._find()
         self._id = nid
         return nid
+
+    def route(self) -> None:
+        """Point the session default at the EQ input so desktop audio
+        flows through the chain — and remember where to hand it back.
+
+        Scoped to audio mode (called on enter, unroute() on exit): a
+        daemon restart never steals the default, and outside the mode
+        no audio depends on the EQ chain surviving.
+        """
+        if self.ensure() is None:
+            return
+        cur = _run(["pactl", "get-default-sink"]).strip()
+        if not cur or cur == IN_NODE:
+            return
+        self._prev_sink = cur
+        _run(["pactl", "set-default-sink", IN_NODE])
+        print(f"eq: session audio -> {IN_NODE} (was {cur})",
+              flush=True)
+
+    def unroute(self) -> None:
+        """Hand the session default back to hardware."""
+        if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
+            return
+        name = self._prev_sink or _hw_sink()
+        if name:
+            _run(["pactl", "set-default-sink", name])
+            print(f"eq: session audio -> {name}", flush=True)
 
     def set_band(self, band: int, gain_db: float) -> bool:
         """band: 0-7 -> eq_band_1..8; gain in dB (clamped +-12)."""
@@ -201,9 +229,6 @@ class FilterEQ:
             return
         name = _hw_sink()
         if name:
-            nid = next((nid for nid, n, kls, _p in _nodes()
-                        if n == name), None)
-            if nid is not None:
-                _run(["wpctl", "set-default", str(nid)])
-                print(f"eq: {IN_NODE} gone — default -> {name}",
-                      flush=True)
+            _run(["pactl", "set-default-sink", name])
+            print(f"eq: {IN_NODE} gone — default -> {name}",
+                  flush=True)

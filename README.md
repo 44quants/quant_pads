@@ -187,13 +187,16 @@ the transport legend in the middle.
 On first entry the mode spawns `pipewire -c
 ~/.config/quant_pads/eq-filter-chain.conf` — a dedicated filter-chain
 daemon, so the main PipeWire instance is never restarted. It registers
-`effect_input.qp_eq` as a sink pinned to your real output; quant_pads
-makes it the session default so audio flows through the EQ (flat at
-0dB). Knobs write `eq_band_N:Gain` via `pw-cli set-param`. The daemon
-is intentionally left running — it keeps the (transparent) EQ in the
-chain even while quant-pads isn't; reboot or kill it to remove.
+`effect_input.qp_eq` as a sink pinned to your real output. While the
+mode is active it becomes the session default so audio flows through
+the EQ (flat at 0dB); leaving the mode hands the default back to your
+hardware sink — a daemon restart or crash never steals routing.
+Knobs write `eq_band_N:Gain` via `pw-cli set-param`. The daemon is
+intentionally left running so the EQ node survives a quant-pads
+restart; killing the unit (or logging out) removes it.
 
-The spectrum is a `parec` stream of the default sink's monitor folded
+The spectrum is a `parec` stream of the default sink's monitor (the
+hardware sink's while the EQ is routed — i.e. post-EQ audio) folded
 through a small pure-Python FFT — no dependencies. The mode lives in
 `audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
 the workspace controller.

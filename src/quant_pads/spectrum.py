@@ -16,6 +16,8 @@ import subprocess
 import threading
 import time
 
+from . import eq
+
 RATE = 32000                # parec sample rate; FFT spans 0-16kHz —
                             # the 'air' shelf needs the top octave
 N = 1024                    # fft size (32ms window, same 31.25Hz bins)
@@ -132,6 +134,11 @@ def _default_monitor() -> str | None:
         out = subprocess.run(["pactl", "get-default-sink"],
                              capture_output=True, text=True, timeout=3)
         name = out.stdout.strip()
+        if name == eq.IN_NODE:
+            # the EQ input's monitor may stay silent — meter the
+            # hardware sink it feeds instead (post-EQ audio: what
+            # you hear is what the pads show)
+            name = eq._default_sink()
         return name + ".monitor" if name else None
     except (OSError, subprocess.TimeoutExpired):
         return None

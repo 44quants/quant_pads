@@ -100,12 +100,13 @@ class AudioMode:
 
     def enter(self) -> None:
         self.spectrum.start()
-        # ensure() can block seconds while the fc daemon comes up —
-        # keep it off the HID reader thread
-        threading.Thread(target=self.eq.ensure, daemon=True).start()
+        # route() runs ensure() first, which can block seconds while
+        # the fc daemon comes up — keep it off the HID reader thread
+        threading.Thread(target=self.eq.route, daemon=True).start()
 
     def exit(self) -> None:
         self.spectrum.stop()
+        self.eq.unroute()
 
     # -- input -------------------------------------------------------------------
 
