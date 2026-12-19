@@ -18,6 +18,7 @@ timing, which is most of what makes software drums feel tight.
 
 from __future__ import annotations
 
+import os
 import struct
 import subprocess
 import threading
@@ -75,6 +76,14 @@ class Engine:
         self._trig_q: list[tuple] = []
         self._ready: list[tuple] = []   # rendered, awaiting scheduling
         self._lock = threading.Lock()
+
+        # debug recording: when /tmp/qp_rec exists at engine start, the
+        # raw mix + every voice spawn are dumped for forensic analysis
+        self._rec = os.path.exists("/tmp/qp_rec")
+        if self._rec:
+            self._rec_f = open("/tmp/qp_mix.raw", "wb")
+            self._rec_log = open("/tmp/qp_hits.log", "w")
+            self._rec_last = [0.0]
         self._render_wake = threading.Event()
         self._frame = 0               # absolute frames mixed so far
         self._proc: subprocess.Popen | None = None
@@ -120,6 +129,13 @@ class Engine:
         return True
 
     def stop(self) -> None:
+        if self._rec:
+            try:
+                self._rec_f.close()
+                self._rec_log.close()
+            except Exception:
+                pass
+            self._rec = False
         self._stop.set()
         self._render_wake.set()
         if self._thread is not None:
@@ -225,8 +241,18 @@ class Engine:
             delay = ahead - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            else:
-                ahead = time.monotonic()      # fell behind; re-anchor
+            elif delay < -2 * blk_s:
+                # genuinely stalled — the prefill is drained, the pipe
+                # has been starving for quanta already; jumping the
+                # schedule forward costs one click instead of a
+                # permanent latency bubble of backlogged blocks
+                ahead = time.monotonic()
+            # small negative delays are the NORMAL case: python sleeps
+            # overshoot by tens of microseconds, and re-anchoring here
+            # was the crackle bug — every overshoot went unrecovered,
+            # production ran ~1% slow, the pipe drained in ~20s and
+            # the stream starved into underrun noise. Carrying the
+            # schedule makes the next sleeps shorter: rate locks exact.
 
     def _restart_stream(self) -> bool:
         """Reopen the process from inside the mix loop — spawning a
@@ -240,6 +266,12 @@ class Engine:
 
     def _write_block(self) -> None:
         mix = self._mix_block()
+        if self._rec:
+            now = time.monotonic()
+            gap = now - self._rec_last[0] if self._rec_last[0] else 0.0
+            self._rec_last[0] = now
+            self._rec_log.write(f"W {now:.5f} gap={gap*1000:.2f}\n")
+            self._rec_f.write(mix)
         if self._proc is None or self._proc.stdin is None:
             return
         try:
@@ -320,6 +352,10 @@ class Engine:
                     for v in self._voices:
                         if v.group == group and v.choke_frame < 0:
                             v.choke_frame = frame
+                if self._rec:
+                    self._rec_log.write(
+                        f"{frame} pad{pad} vel={vel:.3f} "
+                        f"gain={gain:.2f} len={len(buf)} g{group}\n")
                 self._voices.append(
                     # amplitude dynamics: vel^1.5 gives ~19dB between a
                     # brush and a full strike — the old linear-ish map
