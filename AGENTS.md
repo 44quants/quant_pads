@@ -219,3 +219,26 @@ simulator tests, don't just eyeball it:
 - RETRIG_S=35ms is the membrane-bounce guard; it also caps true
   double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
   independent of the strike path and must stay that way.
+
+## Jam audio pipeline — hard-won invariants (do not regress)
+
+- **The pacing loop must carry small negative delays, never re-anchor them.**
+  python's `sleep(1.33ms)` overshoots 30-60µs every cycle. Re-anchoring on
+  negative delay discards the overshoot debt → production runs ~1% slow →
+  the pipe drains in ~20s of playing → chronic underrun starvation noise
+  ("crackling that appears after seconds and never stops, resets on engine
+  restart"). Verified correct: exactly 750.0 blocks/sec, stable occupancy.
+- Verifying stream health: instrument `engine._proc.stdin.write` for rate
+  (must be 750/sec) and reconstruct pipe occupancy from write timestamps.
+  The mix data itself can be perfectly clean while delivery is broken —
+  always check BOTH. `/tmp/qp_rec` at engine start records mix+telemetry.
+- numpy releases the GIL; pure-python (font rendering, byte shuffling)
+  does not. GIL-stress tests must use pure-python hogs or they prove nothing.
+- **Phantom hits**: membrane bounce re-fires pads at low velocity mostly
+  within ~70-150ms of the real strike (measured: 92% of vel<0.1 hits are
+  inside that window). Suppressed via VEL_FLOOR + in-window BOUNCE_VEL.
+  Ghost notes are core vocabulary — never suppress so hard they die.
+- Velocity calibration lives in ~/.config/quant_pads/jam.toml:
+  slope_ref 460 = measured from 5000+ real hits (p99≈500/s). With
+  vel_gamma 0.6: soft~0.25, medium~0.5, hard~0.8 — 32% of hits pinned at
+  max before calibration, which is why only two levels were feelable.
