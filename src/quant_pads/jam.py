@@ -70,7 +70,7 @@ class JamMode:
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed
         self._vol_acc = 0.0
-        self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH - 10),
+        self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
         self._drive = 1.0            # knob-7 master drive, session-only
@@ -236,6 +236,14 @@ class JamMode:
                 edit[param] = min(3.0, max(0.25,
                                            edit.get(param, 1.0)
                                            * (1.0 + delta * 0.02)))
+            elif param == "pan":
+                # pan is bipolar around the kit default — the other
+                # additives are positive-only intensities. Clamping at
+                # zero made left turns impossible: the edit starts at
+                # 0.0 and a floor of 0.0 eats every negative step
+                edit[param] = min(1.0, max(-1.0,
+                                           edit.get(param, 0.0)
+                                           + delta * 0.02))
             else:
                 edit[param] = min(2.0, max(0.0,
                                            edit.get(param, 0.0)
@@ -314,12 +322,16 @@ class JamMode:
     # -- screens ------------------------------------------------------------------
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
-        """Kit name + the 4x4 hit grid: cells flash with strike
-        velocity and cool down — a mirror of the pads you can glance
-        at mid-groove."""
-        c.text(4, 2, kits.KITS[self._kit]["name"], self.font_s)
+        """The kit name, big and centered — the one thing you actually
+        glance at mid-groove. The transient knob-edit readout appears
+        at the bottom only while sound-designing."""
+        name = kits.KITS[self._kit]["name"]
+        w = len(name) * (self.font.width + 1)
+        c.text((lcd.WIDTH - w) // 2,
+               (lcd.HEIGHT - self.font.height) // 2 - 4,
+               name, self.font)
         # last-edit readout: what the knobs are doing, so sound
-        # design isn't flying blind
+        # design isn't flying blind — transient, never clutters idle
         if time.monotonic() - self._edit_flash < 2.0 \
                 and self._last_hit_pad >= 0:
             edits = self._edits[self._kit][self._last_hit_pad]
@@ -327,37 +339,8 @@ class JamMode:
                 txt = " ".join(f"{k[:3]}{v:.1f}" if k in ("tune", "decay")
                                else f"{k[:3]}{v:+.1f}"
                                for k, v in sorted(edits.items()))
-                c.text(4, 12, txt[:26], self.font_s)
-        gx, gy, s = 96, 2, 13
-        now = time.monotonic()
-        heat = [0.0] * 16
-        for idx, vel, when in self._hits:
-            age = now - when
-            heat[idx] = max(heat[idx], vel * max(0.0, 1 - age / 1.2))
-        for i in range(16):
-            col, row = i % 4, i // 4
-            x, y = gx + col * (s + 2), gy + row * (s + 2)
-            h = heat[i]
-            if h > 0.55:
-                c.fill_rect(x, y, s, s)
-            elif h > 0.2:
-                c.frame_rect(x, y, s, s)
-                c.fill_rect(x + 3, y + 3, s - 6, s - 6)
-            else:
-                c.frame_rect(x, y, s, s)
-            # family tick in the corner of each cell
-            if h <= 0.2:
-                c.fill_rect(x + 1, y + 1, 2, 2)
-        # velocity of the last hit as a bar under the grid
-        if self._hits:
-            _i, vel, when = self._hits[-1]
-            age = now - when
-            if age < 1.2:
-                bw = 4 * (s + 2) - 2
-                w = int(vel * bw)
-                c.frame_rect(gx, gy + 4 * (s + 2) + 1, bw, 5)
-                c.fill_rect(gx + 1, gy + 4 * (s + 2) + 2,
-                            int(w * max(0, 1 - age / 1.2)), 3)
+                c.text(4, lcd.HEIGHT - self.font_s.height - 3,
+                       txt[:26], self.font_s)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         """Oscilloscope of the master bus with phosphor persistence —
@@ -394,17 +377,9 @@ class JamMode:
             for x in range(pw):
                 if row[x] > 0.5:
                     c.set(x, yy)
-        # center line
+        # center line — the only furniture; the scope is the star
         for x in range(0, pw, 4):
             c.set(x, mid)
-        # VU strip on the right edge
-        pl, pr = self.engine.peaks()
-        c.frame_rect(lcd.WIDTH - 6, 0, 3, lcd.HEIGHT)
-        c.frame_rect(lcd.WIDTH - 2, 0, 2, lcd.HEIGHT)
-        hl = int(pl * lcd.HEIGHT)
-        hr = int(pr * lcd.HEIGHT)
-        c.fill_rect(lcd.WIDTH - 6, lcd.HEIGHT - hl, 3, hl)
-        c.fill_rect(lcd.WIDTH - 2, lcd.HEIGHT - hr, 2, hr)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         if half == 0:

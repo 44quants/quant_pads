@@ -30,7 +30,7 @@ BLOCK = 64                      # frames per mix block (1.3ms)
 PREFILL = 3                     # blocks of standing buffer ahead
 MAX_VOICES = 32
 CHOKE_MS = 4.0                  # fade applied to choked voices
-MASTER_GAIN = 0.8
+MASTER_GAIN = 1.0     # tanh can't rail at any gain — drive for loudness
 # strike-to-ear estimate used to place hits in the output timeline:
 # prefill + one quantum of stream buffering. Measured against the
 # Yamaha monitor during tuning (see tests/jam_latency.py).
@@ -281,8 +281,12 @@ class Engine:
             v.pos += n
             if v.pos >= len(v.buf):
                 v.active = False
-        # master bus: drum transients sum hot — soft clip, not hard
-        out = np.tanh(out * self.master) * 1.1
+        # master bus: drum transients sum hot — soft clip, NEVER hard.
+        # tanh asymptotes to +-1.0, so without a makeup gain the rail
+        # below is dead code and the bus cannot crackle; the old x1.1
+        # pushed dense grooves past 1.0 and flat-topped ~1.5% of frames
+        # — digital clipping, worst on the loud ringing voices
+        out = np.tanh(out * self.master)
         np.clip(out, -1.0, 1.0, out)
         self._peak[0] = max(self._peak[0] * 0.9,
                             float(np.max(np.abs(out[:, 0]))))
@@ -317,7 +321,13 @@ class Engine:
                         if v.group == group and v.choke_frame < 0:
                             v.choke_frame = frame
                 self._voices.append(
-                    Voice(buf, gain * (0.35 + 0.65 * vel), pan, pad,
+                    # amplitude dynamics: vel^1.5 gives ~19dB between a
+                    # brush and a full strike — the old linear-ish map
+                    # (0.35+0.65v) compressed everything into 9.5dB,
+                    # and drummers feel only "soft" and "hard". Timbre
+                    # already scales with vel inside the voices; this
+                    # is the loudness half of the feel.
+                    Voice(buf, gain * vel ** 1.5, pan, pad,
                           group, frame))
             if len(self._voices) > MAX_VOICES:
                 # steal the oldest with a choke fade — never a hard cut

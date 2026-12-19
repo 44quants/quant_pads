@@ -278,8 +278,10 @@ class EngineLogicTest(unittest.TestCase):
         pump_render(eng)
         eng._spawn_due(0)
         soft, hard = sorted(eng._voices, key=lambda v: v.gain)
-        self.assertAlmostEqual(soft.gain, 0.35 + 0.65 * 0.2, places=3)
+        # vel^1.5 amplitude dynamics — wide loudness range is the feel
+        self.assertAlmostEqual(soft.gain, 0.2 ** 1.5, places=3)
         self.assertAlmostEqual(hard.gain, 1.0, places=3)
+        self.assertLess(soft.gain / hard.gain, 0.2)   # real dynamics
 
     def test_render_failure_does_not_kill_engine(self):
         eng = engine.Engine()
