@@ -1499,30 +1499,28 @@ class App:
 
     def draw_stats(self, c: lcd.Canvas) -> None:
         s = self.sys_sample
-        rows: list[tuple[str, float, str]] = [
-            (g.name, g.util / 100, "%") for g in s.gpus
+        rows: list[tuple[str, float]] = [
+            (g.name, g.util / 100) for g in s.gpus
         ]
         vram_used = sum(g.vram_used for g in s.gpus)
         vram_total = sum(g.vram_total for g in s.gpus)
         if vram_total:
-            rows.append(("VRM", vram_used / vram_total, "GB"))
+            rows.append(("VRM", vram_used / vram_total))
         if not s.gpus:
-            rows.append(("GPU", 0.0, ""))
+            rows.append(("GPU", 0.0))
         rows += [
-            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0, "GB"),
-            ("CPU", s.cpu / 100, "%"),
+            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0),
+            ("CPU", s.cpu / 100),
         ]
 
         n = len(rows)
         rh = max(9, lcd.HEIGHT // n)
-        w = max(len(u) for _, _, u in rows) * (self.font_s.width + 1)
-        unit_x = lcd.WIDTH - w - 8
-        for i, (label, frac, unit) in enumerate(rows):
+        for i, (label, frac) in enumerate(rows):
             y = i * rh + (rh - self.font_s.height) // 2
             c.text(2, y, label, self.font_s)
-            c.text(unit_x, y, unit, self.font_s)
-            c.frame_rect(36, y, unit_x - 4 - 36, self.font_s.height)
-            c.hbar(37, y + 1, unit_x - 4 - 38, self.font_s.height - 2, frac)
+            c.frame_rect(36, y, lcd.WIDTH - 4 - 36, self.font_s.height)
+            c.hbar(37, y + 1, lcd.WIDTH - 4 - 38, self.font_s.height - 2,
+                   frac)
 
     # -- right screen: robot / workspace info -----------------------------------
 
