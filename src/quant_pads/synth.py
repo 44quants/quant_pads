@@ -97,7 +97,20 @@ def _trim(x: np.ndarray, floor: float = 1e-4) -> np.ndarray:
 
 def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
     m = np.max(np.abs(x))
-    return (x / m * peak).astype(np.float32) if m > 0 else x
+    if m > 0:
+        x = x / m * peak
+    # anti-click: a drum's attack is fast but never discontinuous —
+    # noise voices especially start at arbitrary amplitude, and a
+    # sample-zero step is a cheap digital click on every hit.
+    # raised cosine over 16 samples (0.33ms): inaudible as time,
+    # decisive as cleanup
+    n = min(16, len(x))
+    if n > 1:
+        x = x.copy()
+        ramp = (0.5 - 0.5 * np.cos(np.pi * np.arange(n) / n)
+                ).astype(np.float32)
+        x[:n] *= ramp
+    return x.astype(np.float32)
 
 
 # -- voices: v in 0..1, params per kit --------------------------------------
@@ -234,11 +247,12 @@ def clap(v: float, tune: float = 1.0, decay: float = 1.0,
     n = int(0.5 * SR * decay)
     x = shape_noise(n, [(500, 0), (1000 * tune, 1), (1400 * tune, 0.9),
                         (3000, 0)])
-    env = 0.55 * exp_decay(n, 52 * decay)
-    for off in (0, 0.011, 0.022):
+    # the retriggered VCA dominates the first 30ms — the rattly clap
+    # character is bursts standing ~3:1 over the room tail
+    env = 0.3 * exp_decay(n, 52 * decay)
+    for off, amp in ((0, 1.0), (0.011, 0.85), (0.022, 0.7)):
         start = int(off * SR)
-        env[start:] += exp_decay(n - start, 2.6)
-    env = np.clip(env, 0, 1.0)
+        env[start:] += amp * exp_decay(n - start, 2.6)
     out = x * env * (0.7 + 0.3 * v)
     return _trim(_norm(out, 0.8 + 0.2 * v))
 
@@ -308,14 +322,16 @@ _CYMBAL_SQUARES = (205.3, 304.4, 369.6, 522.7, 540.0, 800.0)
 def _metal(n: int, tune: float, bandpass: float) -> np.ndarray:
     """Square bank through the accentuating bandpasses — the 808's
     metal trick: overtones kept, fundamentals cut, so the ear hears
-    no note, only metal."""
+    no note, only metal. The low cut is steep: measured target is
+    everything below 1.5kHz ~20dB under the rest."""
     x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
     bp = bandpass
     gain = np.interp(freqs,
-                     [0, bp * 0.45, bp, bp * 2.1, bp * 3.2, 16000],
-                     [0.02, 0.25, 1.0, 0.85, 0.5, 0.35])
+                     [0, bp * 0.2, bp * 0.45, bp, bp * 2.1, bp * 3.2,
+                      16000],
+                     [0.0, 0.015, 0.2, 1.0, 0.85, 0.5, 0.35])
     return np.fft.irfft(spec * gain, n).astype(np.float32)
 
 
@@ -348,8 +364,8 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
     # accentuate overtones, cut fundamentals — nothing below 1.5k
-    base = np.interp(freqs, [0, 1500, 3440, 7100, 12000],
-                     [0.02, 0.06, 1.0, 0.9, 0.6])
+    base = np.interp(freqs, [0, 1400, 3440, 7100, 12000],
+                     [0.0, 0.02, 1.0, 0.9, 0.6])
     # the three bands, split spectrally in one pass — masks compose
     # with the base curve, so this is 1 rfft + 3 irfft total and the
     # crash doesn't keep the render thread (a dropout's worth of FFT)
