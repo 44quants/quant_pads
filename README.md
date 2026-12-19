@@ -55,12 +55,11 @@ the knobs drive the tools around them.
    display1..display8 (left to right), bound in buttons.toml
 
  Enter button (nav cluster)   -> toggle fullscreen on the focused window (SUPER+F)
-REC button                   -> hold 350 ms = dictation start,
-                               release = stop (same push-to-talk as
-                               pad 16, no tap actions). Blinks red
-                               while voxtype is listening — the daemon
-                               polls `voxtype status` so a take that
-                               ends on its own (max_duration_secs)
+REC button                   -> click to start dictating, click again
+                               to stop (toggle, no tap combos). Blinks
+                               red while voxtype is listening — the
+                               daemon polls `voxtype status` so a take
+                               that ends on its own (max_duration_secs)
                                stops the blink
 
 Erase button                 -> triple-press: unload every loaded ollama
@@ -114,7 +113,7 @@ everything else is dimmed.
 | purple | any other app |
 | green | terminals only |
 | near-dark | empty |
-| (pad 16) | dark at rest · blinking red while dictating |
+| (pad 16) | dark at rest · green flash on Enter · blinking red while dictating |
 
 ## Screens
 
