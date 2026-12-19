@@ -177,3 +177,19 @@ Architecture and traps, in decreasing order of pain caused:
   master/debug_velocity. modes.toml [modes] control/audio/jam booleans
   filter the CONTROL cycle (restart to apply). At least one mode
   always survives. numpy missing → jam drops out by itself.
+
+## Idle CPU cost (measured, deliberate)
+
+The daemon idles at ~10% of one core in control mode. Breakdown
+(measured 2025-12): `hypr.poll()` spawns 4 `hyprctl` subprocesses per
+poll (~11ms, 2/s), `/proc` metering ~6ms per poll, per-tick screen
+rendering (pure-python pixel pushing for the robot/graphs, ~1-2.5ms at
+10Hz), plus fork/exec overhead that lands outside python's accounting.
+Known optimization paths, in order of safety: (1) batch the four
+hyprctl queries into one `hyprctl repl` Lua call returning combined
+JSON — one subprocess instead of four; (2) render screens only when
+visible inputs changed rather than every tick; (3) adaptive poll
+backoff. None implemented: the cost predates the jam work, the user
+has never felt it, and every one of them touches working behavior.
+If you attempt them, measure before/after with `top` on the service
+pid and test battery-life impact, not just CPU%.

@@ -72,6 +72,7 @@ class JamMode:
         self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH - 10),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
+        self._drive = 1.0            # knob-7 master drive, session-only
         self._last_hit_pad = -1
         # per-(kit, pad) knob-edit offsets — session-only sound design
         self._edits = [[{} for _ in range(16)] for _ in kits.KITS]
@@ -92,7 +93,9 @@ class JamMode:
     # -- lifecycle ---------------------------------------------------------------
 
     def enter(self) -> None:
-        self.engine.master = self._cfg["master"]
+        # drive is a sound-design choice like the pad edits — it
+        # survives mode trips within the session
+        self.engine.master = self._cfg["master"] * self._drive
         self.engine.start()
 
     def exit(self) -> None:
@@ -182,9 +185,7 @@ class JamMode:
         if idx == 7:
             # knob 7: master bus drive into the soft clipper — the
             # glue control, 0.4..1.6 around the configured center
-            self._drive = min(1.6, max(0.4,
-                                       getattr(self, "_drive", 1.0)
-                                       + delta * 0.02))
+            self._drive = min(1.6, max(0.4, self._drive + delta * 0.02))
             self.engine.master = self._cfg["master"] * self._drive
             self._edit_flash = time.monotonic()
             return
