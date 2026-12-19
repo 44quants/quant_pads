@@ -154,7 +154,10 @@ class AudioMode:
         p = mpris.pick_player()
         if p and p.startswith("stream:"):
             # no MPRIS — arrows to its window (mpv Left/Right = ±5s)
-            if not hypr.seek_stream(secs):
+            delta = hypr.seek_stream(secs)
+            if delta:
+                mpris.adjust_stream(delta)
+            else:
                 print(f"audio: no window for {p}",
                       file=sys.stderr, flush=True)
             return

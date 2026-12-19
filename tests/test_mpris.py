@@ -23,6 +23,8 @@ class PickPlayerTest(unittest.TestCase):
         mpris._prev_active = set()
         mpris._stream_at = 0.0
         mpris._stream_cache = ()
+        mpris._stream_clock = {}
+        mpris._stream_len = {}
         self._players = mock.patch.object(mpris, "players").start()
         self._real_status = mpris.status
         self._status = mock.patch.object(mpris, "status").start()
@@ -32,8 +34,8 @@ class PickPlayerTest(unittest.TestCase):
 
     def _setup(self, names, playing=(), streams=()):
         """names: bus-name tails; playing: heads reporting Playing;
-        streams: (app tokens, live, app, media_name) sink-inputs —
-        live = uncorked. A stream matching no player head becomes a
+        streams: (app tokens, live, app, media_name[, pid]) sink-inputs
+        — live = uncorked. A stream matching no player head becomes a
         'stream:<app>' source."""
         self._players.side_effect = lambda: [MPRIS + n for n in names]
         # 'stream:' names keep the real status() — it reads corked
@@ -44,8 +46,8 @@ class PickPlayerTest(unittest.TestCase):
             if n.removeprefix(MPRIS).split(".", 1)[0] in playing
             else "Paused")
         self._inputs.return_value = tuple(
-            (set(t), not live, app, media)
-            for t, live, app, media in streams)
+            (set(s[0]), not s[1], s[2], s[3],
+             s[4] if len(s) > 4 else None) for s in streams)
 
     def test_playing_wins_and_sticks(self):
         self._setup(["mpv", "vlc"], playing=("vlc",))
@@ -100,6 +102,49 @@ class PickPlayerTest(unittest.TestCase):
         self._setup([], streams=[({"mpv"}, False, "mpv", "f - mpv")])
         self.assertEqual(mpris.pick_player(), "stream:mpv")
         self.assertEqual(mpris.status("stream:mpv"), "Paused")
+
+    def test_stream_position_counts_while_live(self):
+        # a sink-input knows no playhead — the estimate counts
+        # elapsed time while the stream is uncorked
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv")])
+        self.assertEqual(mpris._stream_position("stream:mpv", 10.0), 0.0)
+        self.assertEqual(mpris._stream_position("stream:mpv", 15.0), 5.0)
+        # corked -> frozen; uncorked -> resumes where it stopped
+        self._setup([], streams=[({"mpv"}, False, "mpv", "f - mpv")])
+        self.assertEqual(mpris._stream_position("stream:mpv", 20.0), 5.0)
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv")])
+        self.assertEqual(mpris._stream_position("stream:mpv", 25.0), 5.0)
+        self.assertEqual(mpris._stream_position("stream:mpv", 30.0), 10.0)
+        # a new media name restarts the counter
+        self._setup([], streams=[({"mpv"}, True, "mpv", "g - mpv")])
+        self.assertEqual(mpris._stream_position("stream:mpv", 35.0), 0.0)
+
+    def test_adjust_stream_nudges_the_estimate(self):
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv")])
+        mpris.pick_player()
+        mpris._stream_position("stream:mpv", 10.0)
+        mpris.adjust_stream(5.0)
+        self.assertEqual(mpris._stream_position("stream:mpv", 10.0), 5.0)
+        mpris.adjust_stream(-99.0)         # clamps at 0
+        self.assertEqual(mpris._stream_position("stream:mpv", 10.0), 0.0)
+
+    def test_stream_length_probed_once_per_media(self):
+        # duration comes from ffprobe on the streamer's argv file —
+        # cached until media.name changes (mpv moved to another file)
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv", 4242)])
+        with mock.patch.object(mpris, "_stream_path",
+                               return_value="/m/f.mp4") as sp, \
+             mock.patch.object(mpris, "_ffprobe",
+                               return_value=123.0) as fp:
+            self.assertEqual(mpris.metadata()["length"], 123.0)
+            self.assertEqual(mpris.metadata()["length"], 123.0)
+        sp.assert_called_once_with(4242)
+        fp.assert_called_once_with("/m/f.mp4")
+        self._setup([], streams=[({"mpv"}, True, "mpv", "g - mpv", 4242)])
+        with mock.patch.object(mpris, "_stream_path",
+                               return_value="/m/g.mp4"), \
+             mock.patch.object(mpris, "_ffprobe", return_value=7.0):
+            self.assertEqual(mpris.metadata()["length"], 7.0)
 
     def test_virtual_nodes_are_not_sources(self):
         # our own qp_eq relay must never become a 'stream:' source —

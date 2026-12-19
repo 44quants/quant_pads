@@ -287,15 +287,18 @@ def send_media_play() -> None:
     mpris.play_pause()
 
 
-def seek_stream(secs: float) -> bool:
+def seek_stream(secs: float) -> float:
     """-/+5s on a non-MPRIS streamer: arrows sent to its window —
-    mpv Left/Right jump exactly 5s. False if the target is MPRIS."""
+    mpv Left/Right jump exactly 5s. Returns the applied delta,
+    0.0 if the target is MPRIS or the window can't be reached."""
     src = mpris.pick_player()
     if not (src and src.startswith("stream:")):
-        return False
+        return 0.0
     win = window_for_app(src[7:], mpris.stream_title(src))
-    return bool(win) and send_shortcut(
-        "Right" if secs > 0 else "Left", "address:" + win)
+    if not (win and send_shortcut(
+            "Right" if secs > 0 else "Left", "address:" + win)):
+        return 0.0
+    return 5.0 if secs > 0 else -5.0
 
 
 def track_stream(prev: bool) -> bool:

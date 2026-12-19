@@ -6,9 +6,13 @@
 Picks the player that is actually the audio source — a live
 (uncorked) sink-input beats a Playing claim, since a muted tab can
 sit at Playing while feeding nothing — and the target sticks to the
-last active or commanded player while everything is paused. Exposes
-metadata/status/queries plus the transport calls used by the Hypr
-Audio mode (play-pause, next/previous, seek).
+last active or commanded player while everything is paused. Streams
+owned by no MPRIS player count as sources too ('stream:<app>'):
+status comes from the corked flag, the title from media.name, the
+length is ffprobe'd off the media file in the process's argv, and
+position is estimated client-side, re-synced on our own key seeks.
+Exposes metadata/status/queries plus the transport calls used by
+the Hypr Audio mode (play-pause, next/previous, seek).
 """
 
 from __future__ import annotations
@@ -67,17 +71,32 @@ _last_player: str | None = None   # last active or commanded player
 _prev_active: set[str] = set()    # candidates seen by the last pick
 _stream_at = 0.0
 _stream_cache: tuple = ()
+_stream_clock: dict = {}          # 'stream:app' -> [pos s, since|None, media]
+_stream_len: dict = {}            # 'stream:app' -> (media, duration s)
 
 
 def _sink_inputs() -> tuple:
-    """(({normalized app tokens}, corked, app, media_name), ...) per
-    sink-input, ~1s cached — pick_player() is consulted several times
-    a tick. Virtual nodes (our own qp_eq relay) are skipped."""
+    """(({normalized app tokens}, corked, app, media_name, pid), ...)
+    per sink-input, ~1s cached — pick_player() is consulted several
+    times a tick. Virtual nodes (our own qp_eq relay) are skipped.
+    pid joins via the client list; /proc/<pid>/cmdline then gives the
+    media file."""
     global _stream_at, _stream_cache
     now = time.time()
     if now - _stream_at < 1.0:
         return _stream_cache
     try:
+        out = subprocess.run(
+            ["pactl", "-f", "json", "list", "clients"],
+            capture_output=True, text=True, timeout=3).stdout
+        pids = {}
+        for c in json.loads(out):
+            try:
+                pids[str(c["index"])] = int(
+                    (c.get("properties") or {})
+                    .get("application.process.id", 0))
+            except (KeyError, TypeError, ValueError):
+                pass
         out = subprocess.run(
             ["pactl", "-f", "json", "list", "sink-inputs"],
             capture_output=True, text=True, timeout=3).stdout
@@ -93,7 +112,8 @@ def _sink_inputs() -> tuple:
                 toks, bool(i.get("corked")),
                 p.get("application.id") or p.get("application.name")
                 or p.get("node.name") or "",
-                p.get("media.name") or ""))
+                p.get("media.name") or "",
+                pids.get(str(i.get("client")))))
         _stream_cache = tuple(inputs)
     except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
         _stream_cache = ()
@@ -112,7 +132,7 @@ def _stream_claims(names, heads, inputs) -> dict:
     are real audio sources the bus knows nothing about (mpv without
     an MPRIS plugin, 'Media Viewer', ...)."""
     claims = {}
-    for toks, corked, app, media in inputs:
+    for toks, corked, app, media, _pid in inputs:
         if not app:
             continue
         if any(h in t for h in heads.values() for t in toks):
@@ -159,7 +179,7 @@ def pick_player() -> str | None:
             if not claims[_norm(n[7:])]["corked"]:
                 active.append(n)
             continue
-        corked = [c for toks, c, _a, _m in inputs
+        corked = [c for toks, c, _a, _m, _p in inputs
                   if any(heads[n] in t for t in toks)]
         if (corked and not all(corked)) or \
                 (n in playing and not (corked and all(corked))):
@@ -216,12 +236,18 @@ def metadata() -> dict:
     if not p:
         return {}
     if p.startswith("stream:"):
-        title = stream_title(p)
         app = p[7:]
+        media, pid = "", None
+        for _t, _c, a, m, i in _sink_inputs():
+            if _norm(a) == _norm(app):
+                media, pid = m, i
+                break
+        title = media or app
         if title.lower().endswith(" - " + app):
             title = title[:-(len(app) + 3)]
         return {"title": title, "artist": "", "album": "",
-                "player": app, "length": 0.0, "trackid": ""}
+                "player": app, "trackid": "",
+                "length": _stream_length(p, media, pid)}
     out = _get(p, "Metadata")
 
     def field(key: str) -> str:
@@ -255,14 +281,90 @@ def metadata() -> dict:
     }
 
 
+def _stream_path(pid: int | None) -> str | None:
+    """Media path/URL of a streamer's process: the last argv of
+    /proc/<pid>/cmdline ('mpv --opts -- /path/file.mp4')."""
+    if not pid:
+        return None
+    try:
+        args = open(f"/proc/{pid}/cmdline", "rb").read() \
+            .decode("utf-8", "replace").split("\0")
+    except OSError:
+        return None
+    args = [a for a in args if a]
+    return args[-1] if len(args) > 1 \
+        and not args[-1].startswith("-") else None
+
+
+def _ffprobe(path: str) -> float:
+    """Container duration in seconds; 0 when ffprobe can't tell
+    (live streams, unreachable URLs)."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=5).stdout
+        return max(0.0, float(out.strip()))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0.0
+
+
+def _stream_length(name: str, media: str, pid: int | None) -> float:
+    """Track length (s) of a bare streamer, probed once per media
+    name; 0 stays unknown (the screen shows '--:--')."""
+    hit = _stream_len.get(name)
+    if hit and hit[0] == media:
+        return hit[1]
+    path = _stream_path(pid)
+    dur = _ffprobe(path) if path else 0.0
+    _stream_len[name] = (media, dur)
+    return dur
+
+
+def _stream_position(name: str, now: float | None = None) -> float:
+    """Estimated playhead (s) of a bare streamer — a sink-input knows
+    no position, so count elapsed time while it's uncorked; our own
+    key seeks re-sync it via adjust_stream(). Starts at 0 when the
+    stream first appears, resets when the media changes."""
+    media, live = "", False
+    names = players()
+    heads = {n: _norm(_head(n))[:5] for n in names}
+    c = _stream_claims(names, heads, _sink_inputs()).get(
+        _norm(name[7:]))
+    if c:
+        media, live = c["title"], not c["corked"]
+    now = time.monotonic() if now is None else now
+    e = _stream_clock.get(name)
+    if e is None or e[2] != media:
+        e = [0.0, now if live else None, media]
+    elif live:
+        e[0] += now - e[1] if e[1] is not None else 0.0
+        e[1] = now
+    else:
+        e[1] = None        # corked — the last uncorked observation
+                           # is the last trusted point
+    _stream_clock[name] = e
+    return e[0]
+
+
+def adjust_stream(secs: float) -> None:
+    """Re-sync the estimated playhead after a key seek we sent to a
+    bare streamer's window (hypr.seek_stream reports the delta)."""
+    p = pick_player()
+    e = _stream_clock.get(p) \
+        if p and p.startswith("stream:") else None
+    if e:
+        e[0] = max(0.0, e[0] + secs)
+
+
 def position() -> float | None:
-    """Playback position in seconds (MPRIS Position, µs); 0 for a
-    bare stream source — a sink-input knows no playhead."""
+    """Playback position in seconds (MPRIS Position, µs); for a bare
+    stream source the client-side estimate."""
     p = pick_player()
     if not p:
         return None
     if p.startswith("stream:"):
-        return 0.0
+        return _stream_position(p)
     m = re.search(r"(-?\d+)\s*>", _get(p, "Position"))
     return int(m.group(1)) / 1e6 if m else None
 
