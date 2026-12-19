@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -97,6 +98,13 @@ def _run(cmd: list[str], timeout: float = 4.0) -> str:
                               timeout=timeout).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
+
+
+def _sink_volumes(name: str) -> list[int]:
+    """Per-channel raw volumes of a sink (65536 = 100%), [] on failure."""
+    out = _run(["pactl", "get-sink-volume", name])
+    first = out.splitlines()[0] if out else ""
+    return [int(v) for v in re.findall(r"[\w-]+:\s*(\d+)\s*/", first)]
 
 
 def _nodes() -> list[dict]:
@@ -188,12 +196,22 @@ class FilterEQ:
         if self.ensure() is None:
             return
         cur = _run(["pactl", "get-default-sink"]).strip()
-        if not cur or cur == IN_NODE:
+        if not cur:
             return
-        self._prev_sink = cur
-        _run(["pactl", "set-default-sink", IN_NODE])
-        print(f"eq: session audio -> {IN_NODE} (was {cur})",
-              flush=True)
+        if cur != IN_NODE:
+            self._prev_sink = cur
+            _run(["pactl", "set-default-sink", IN_NODE])
+            print(f"eq: session audio -> {IN_NODE} (was {cur})",
+                  flush=True)
+        # loudness lives on the physical sink: omarchy-audio-output-sink
+        # resolves effect_input.* -> effect_output.* -> the sink below,
+        # so the keys/OSD write hardware volume. The EQ input must stay
+        # transparent or the level applies twice — with both sinks at
+        # 63% the chain measured ~-8dB quieter than the direct path.
+        # Pinned even when already routed: the pactl default survives a
+        # daemon restart, and WirePlumber may have left a stored volume
+        _run(["pactl", "set-sink-volume", IN_NODE, "100%"])
+        _run(["pactl", "set-sink-mute", IN_NODE, "0"])
 
     def unroute(self) -> None:
         """Hand the session default back to hardware."""
@@ -203,6 +221,28 @@ class FilterEQ:
         if name:
             _run(["pactl", "set-default-sink", name])
             print(f"eq: session audio -> {name}", flush=True)
+
+    def enforce_volume(self) -> None:
+        """While routed, qp_eq IS the default: a writer that skips the
+        DSP-sink resolution (pavucontrol, wpctl on @DEFAULT_SINK@) lands
+        on it instead of the hardware. Forward the write downstream and
+        reset the input to transparent, so there is exactly one volume.
+        """
+        if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
+            return
+        name = _hw_sink()
+        if not name:
+            return
+        vols = _sink_volumes(IN_NODE)
+        if vols and any(v != 65536 for v in vols):
+            _run(["pactl", "set-sink-volume", name]
+                 + [str(v) for v in vols])
+            _run(["pactl", "set-sink-volume", IN_NODE, "100%"])
+            print(f"eq: stray volume -> {name}", flush=True)
+        if "yes" in _run(["pactl", "get-sink-mute", IN_NODE]):
+            _run(["pactl", "set-sink-mute", name, "1"])
+            _run(["pactl", "set-sink-mute", IN_NODE, "0"])
+            print(f"eq: stray mute -> {name}", flush=True)
 
     def set_band(self, band: int, gain_db: float) -> bool:
         """band: 0-7 -> eq_band_1..8; gain in dB (clamped +-12)."""

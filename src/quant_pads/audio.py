@@ -323,6 +323,7 @@ class AudioMode:
             except Exception:
                 pass
             self.eq.recover_default()
+            self.eq.enforce_volume()
         # reels roll on real signal: a muted or backgrounded tab can
         # keep MPRIS at 'Playing', so gate on spectrum energy instead
         # (raw levels — the pads' dead zone would stall the tape).

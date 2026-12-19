@@ -191,7 +191,12 @@ daemon, so the main PipeWire instance is never restarted. It registers
 mode is active it becomes the session default so audio flows through
 the EQ (flat at 0dB); leaving the mode hands the default back to your
 hardware sink — a daemon restart or crash never steals routing.
-Knobs write `eq_band_N:Gain` via `pw-cli set-param`. The daemon is
+There is only one volume: `omarchy-audio-output-sink` resolves
+`effect_input.* -> effect_output.* ->` the physical sink, so volume
+keys and the jog write hardware loudness while the EQ input stays
+pinned at 100% — a stray write landing on it gets forwarded to the
+hardware sink and reset. Knobs write `eq_band_N:Gain` via
+`pw-cli set-param`. The daemon is
 intentionally left running so the EQ node survives a quant-pads
 restart; killing the unit (or logging out) removes it.
 
