@@ -168,7 +168,10 @@ class JamMode:
                 print(f"jam volume failed: {e}", flush=True)
         for i in range(16):
             self._flash[i] *= FLASH_DECAY
-        while self._hits and now - self._hits[0][2] > 1.2:
+        # _hits carries monotonic strike times — the `now` param is
+        # the main loop's epoch clock, a different timeline
+        mono = time.monotonic()
+        while self._hits and mono - self._hits[0][2] > 1.2:
             self._hits.pop(0)
 
     # -- LEDs -------------------------------------------------------------------

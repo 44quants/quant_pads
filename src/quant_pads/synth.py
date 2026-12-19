@@ -104,22 +104,43 @@ def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
 # Each returns mono f32. Duration heuristics keep cymbals long and
 # drums tight; _trim drops what decayed to nothing.
 
+def _ring(n: int, freq: float, tau_ms: float,
+          sigh: float = 0.0, sigh_ms: float = 300.0,
+          knock_ms: float = 0.0, phase0: float = 0.0) -> np.ndarray:
+    """The bridged-T resonator as a decaying sinusoid, faithful to the
+    808 measurements: `sigh` is the fractional pitch rise at strike
+    amplitude, leaking away over sigh_ms (R161 in the real circuit —
+    up to ~16% on a fully accented hit); `knock_ms` is the first half
+    cycle at twice the frequency — the three transistors that make
+    'a punchier crisp bass' for ~4ms."""
+    t = _t(n)
+    inst = np.full(n, freq, dtype=np.float64)
+    if sigh > 0:
+        inst *= 1.0 + sigh * np.exp(-t / (sigh_ms / 1000.0))
+    if knock_ms > 0:
+        inst[:int(SR * knock_ms / 1000)] = freq * 2 * (1 + sigh)
+    phase = 2 * np.pi * np.cumsum(inst) / SR + phase0
+    return (np.sin(phase) * exp_decay(n, tau_ms)).astype(np.float32)
+
+
 def kick_808(v: float, tune: float = 1.0, decay: float = 1.0,
-             click: float = 0.6, drive: float = 0.0) -> np.ndarray:
-    """The bridged-T bass drum: pulse-struck resonator ~52Hz, pitch
-    sigh from the trigger envelope, click from the pulse shaper.
-    Harder strikes ring tenser (slightly higher, slightly shorter)."""
-    n = int(0.9 * SR * decay)
-    f = 52.0 * tune * (1.0 + 0.06 * v)
-    body = _damped_sine(n, f, (320 - 60 * v) * decay,
-                        f0_ratio=2.6 + 0.8 * v, sigh_ms=38)
-    # pulse-shaper click: short filtered burst at the strike
-    cn = int(0.012 * SR)
-    c = shape_noise(cn, [(1000, 0.0), (3000, 1.0), (8000, 0.3),
-                         (16000, 0.0)]) * exp_decay(cn, 2.0)
+             attack: float = 0.5, drive: float = 0.0) -> np.ndarray:
+    """Measured against the 808 service notes (simonklee.dk's manual
+    measurements): rings near 55Hz, first half cycle doubled for 4ms,
+    sigh up to 16% at full accent leaking over ~a second, middle decay
+    falls 20dB in 300ms. Accent is loud: +9dB at full — velocity maps
+    steeply."""
+    n = int(1.1 * SR * decay)
+    f = 55.0 * tune
+    body = _ring(n, f, 130 * decay, sigh=0.05 + 0.11 * v, sigh_ms=350,
+                 knock_ms=4.0)
+    # pulse shaper's click contribution, levelled by `attack`
+    cn = int(0.008 * SR)
+    c = shape_noise(cn, [(1500, 0.0), (3500, 1.0), (7000, 0.4),
+                         (12000, 0.0)]) * exp_decay(cn, 1.8)
     out = body
-    out[:cn] += c * click * (0.4 + 0.6 * v) * 0.5
-    return _trim(_norm(out, 0.9 + 0.09 * v))
+    out[:cn] += c * attack * (0.3 + 0.7 * v) * 0.35
+    return _trim(_norm(out, 0.55 + 0.4 * v))
 
 
 def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
@@ -127,9 +148,9 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
     """Tighter, harder, more attack — pitch drop is faster and the
     click is a real transient; a bit of tanh drive by default."""
     n = int(0.7 * SR * decay)
-    f = 55.0 * tune * (1.0 + 0.05 * v)
-    body = _damped_sine(n, f, (240 - 40 * v) * decay,
-                        f0_ratio=3.2, sigh_ms=25)
+    f = 55.0 * tune
+    body = _ring(n, f, (200 - 40 * v) * decay,
+                 sigh=0.08 + 0.12 * v, sigh_ms=90, knock_ms=3.0)
     cn = int(0.015 * SR)
     c = shape_noise(cn, [(2000, 0.0), (4500, 1.0), (10000, 0.6),
                          (16000, 0.1)]) * exp_decay(cn, 1.6)
@@ -137,7 +158,7 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
     out[:cn] += c * click * (0.5 + 0.5 * v) * 0.6
     if drive:
         out = np.tanh(out * (1 + 2.5 * drive)) / (1 + drive)
-    return _trim(_norm(out, 0.9 + 0.09 * v))
+    return _trim(_norm(out, 0.55 + 0.4 * v))
 
 
 def kick_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
@@ -164,18 +185,23 @@ def kick_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
 
 
 def snare_808(v: float, tune: float = 1.0, decay: float = 1.0,
-              snappy: float = 0.7, **_: float) -> np.ndarray:
-    """Two bridged-T networks (238 + 476Hz per the service manual)
-    struck together, noise through a ~5kHz bandpass underneath —
-    'snappy' is the wires' level."""
+              snappy: float = 0.5, tone: float = 0.5,
+              **_: float) -> np.ndarray:
+    """Service-manual exact: two bridged-T networks at 238/476Hz,
+    lower dying to a tenth in 63ms (tau 27), upper in 44 (tau 19),
+    wires' noise at ~5kHz falling to a tenth in 124ms (tau 54).
+    tone is the networks' balance: 19dB down at 0, level at 100."""
     n = int(0.45 * SR * decay)
-    drum = (_damped_sine(n, 238 * tune, 63 * decay) +
-            0.6 * _damped_sine(n, 476 * tune, 44 * decay))
+    ratio = 0.11 + 0.89 * tone           # 19dB down .. unity
+    drum = (_ring(n, 238 * tune, 27 * decay, sigh=0.04 + 0.06 * v) +
+            ratio * _ring(n, 476 * tune, 19 * decay,
+                          sigh=0.04 + 0.06 * v))
     wires = shape_noise(n, [(2500, 0), (4500, 1.0), (6500, 1.0),
                             (9000, 0.2), (14000, 0)]) \
-        * _amp_env(n, 0.5, 124 * decay)
-    out = drum * 0.8 + wires * snappy * 0.55 * (0.5 + 0.5 * v)
-    return _trim(_norm(out, 0.75 + 0.2 * v))
+        * _amp_env(n, 0.5, 54 * decay)
+    # snappy 0..1: silence .. noise level with the drum (+1dB)
+    out = drum * 0.9 + wires * (snappy ** 1.5) * 0.9 * (0.6 + 0.4 * v)
+    return _trim(_norm(out, 0.5 + 0.4 * v))
 
 
 def snare_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
@@ -201,62 +227,66 @@ def snare_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
 
 def clap(v: float, tune: float = 1.0, decay: float = 1.0,
          **_: float) -> np.ndarray:
-    """Many hands, not quite together: noise through a ~1kHz bandpass,
-    envelope = three fast bursts then the room answering."""
+    """Noise through a ~1kHz bandpass into two parallel VCAs: one
+    retriggered — three strikes 11ms apart each dying in 6ms, many
+    hands not quite together — one slow: the room, to a tenth in
+    120ms. Loudest voice of the machine, ~5dB over the kick."""
     n = int(0.5 * SR * decay)
     x = shape_noise(n, [(500, 0), (1000 * tune, 1), (1400 * tune, 0.9),
                         (3000, 0)])
-    env = exp_decay(n, 120 * decay)
-    t = _t(n) * 1000
-    for delay, amp in ((0, 1.0), (11, 0.8), (23, 0.6)):
-        burst = np.exp(-((t - delay) / 3.2) ** 2) * amp
-        burst[t < delay] = 0
-        env += burst * 0.7
-    env /= np.max(env)
-    out = x * env * (0.6 + 0.4 * v)
-    return _trim(_norm(out, 0.7 + 0.2 * v))
+    env = 0.55 * exp_decay(n, 52 * decay)
+    for off in (0, 0.011, 0.022):
+        start = int(off * SR)
+        env[start:] += exp_decay(n - start, 2.6)
+    env = np.clip(env, 0, 1.0)
+    out = x * env * (0.7 + 0.3 * v)
+    return _trim(_norm(out, 0.8 + 0.2 * v))
 
 
 def rimshot(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
-    """Small struck bridged-T — wood on metal: high resonator plus a
-    noise tick, very short."""
-    n = int(0.09 * SR)
-    body = _damped_sine(n, 1720 * tune, 18) \
-        + 0.4 * _damped_sine(n, 520 * tune, 12)
+    """Two networks at 1670/455Hz struck and stopped within 10ms —
+    the shortest sound the 808 makes; the swing-type VCA bends the
+    peaks, adding harmonics. High-passed at 300Hz: clicks, not thumps."""
+    n = int(0.1 * SR)
+    ring = (_ring(n, 1670 * tune, 4.3) +
+            0.45 * _ring(n, 455 * tune, 4.3))
     tick = shape_noise(n, [(2000, 0), (5000, 1), (9000, 0.3),
-                           (14000, 0)]) * exp_decay(n, 4)
-    return _trim(_norm(body * 0.7 + tick * 0.5 * (0.4 + 0.6 * v),
-                       0.65 + 0.25 * v))
+                           (14000, 0)]) * exp_decay(n, 2.0)
+    out = np.tanh((ring * 0.9 + tick * 0.35) * 1.7).astype(np.float32)
+    return _trim(_norm(out, 0.65 + 0.25 * v))
 
 
 def claves(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
-    n = int(0.1 * SR)
-    body = _damped_sine(n, 2600 * tune, 22) \
-        + 0.3 * _damped_sine(n, 3100 * tune, 15)
+    """One network at 2500Hz, to a tenth in 25-35ms — a hard, high,
+    wooden note."""
+    n = int(0.12 * SR)
+    body = _ring(n, 2500 * tune, 13)
     return _trim(_norm(body, 0.6 + 0.25 * v))
 
 
 def cowbell(v: float, tune: float = 1.0, decay: float = 1.0,
             **_: float) -> np.ndarray:
-    """808: two ring-modulated square pairs (800/540Hz-ish ratios)
-    through the shared bandpass — metallic beating is the point."""
-    n = int(0.45 * SR * decay)
+    """Two square waves at 540/800Hz summed through the ~1.1kHz
+    bandpass — the clank is their clash, not ring modulation. The
+    envelope drops 12dB in the first 20ms then ~27dB/100ms."""
+    n = int(0.4 * SR * decay)
     t = _t(n)
-    f1, f2 = 800 * tune, 540 * tune
-    sq = lambda f: np.sign(np.sin(2 * np.pi * f * t))
-    mod = sq(f1) * sq(f2)
-    ring = np.sign(np.sin(2 * np.pi * (f1 + f2) * t / 2)) * mod
-    env = exp_decay(n, 130 * decay * (1 - 0.2 * v))
-    bp = shape_noise(n, [(700, 0.3), (1100, 1), (1600, 0.6),
-                         (4000, 0.1)], seed_noise=None)
-    out = ring * env * 0.6 + mod * env * 0.4
-    # bandpass-ish shaping via fft magnitude
+    ph1, ph2 = _rng.uniform(0, 2 * np.pi, 2)
+    sq = (np.sign(np.sin(2 * np.pi * 540 * tune * t + ph1)) +
+          np.sign(np.sin(2 * np.pi * 800 * tune * t + ph2)))
+    out = sq.astype(np.float32)
+    # bandpass shaping around 1.1kHz
     spec = np.fft.rfft(out)
     freqs = np.fft.rfftfreq(n, 1 / SR)
-    gain = np.interp(freqs, [0, 500, 900, 2000, 5000, 10000],
-                     [0, 0.3, 1.0, 0.8, 0.25, 0.05])
+    gain = np.interp(freqs, [0, 500, 1100, 2000, 5000, 10000],
+                     [0.02, 0.35, 1.0, 0.75, 0.25, 0.05])
     out = np.fft.irfft(spec * gain, n).astype(np.float32)
-    return _trim(_norm(out, 0.6 + 0.25 * v))
+    # two-stage envelope: fast first 20ms, slower tail
+    n1 = int(0.02 * SR)
+    env = np.empty(n, dtype=np.float32)
+    env[:n1] = np.linspace(1.0, 0.25, n1)
+    env[n1:] = 0.25 * exp_decay(n - n1, 32 * decay)
+    return _trim(_norm(out * env, 0.6 + 0.25 * v))
 
 
 def _square_bank(n: int, freqs: tuple[float, ...]) -> np.ndarray:
@@ -269,18 +299,32 @@ def _square_bank(n: int, freqs: tuple[float, ...]) -> np.ndarray:
     return out / len(freqs)
 
 
-_CYMBAL_SQUARES = (204.7, 310.1, 363.4, 420.9, 542.8, 717.1)
+# The six Schmitt-trigger squares, as measured by Werner, Abel & Smith
+# (ICMC 2014): four fixed by their parts, two factory-trimmed to the
+# cowbell's pair.
+_CYMBAL_SQUARES = (205.3, 304.4, 369.6, 522.7, 540.0, 800.0)
+
+
+def _metal(n: int, tune: float, bandpass: float) -> np.ndarray:
+    """Square bank through the accentuating bandpasses — the 808's
+    metal trick: overtones kept, fundamentals cut, so the ear hears
+    no note, only metal."""
+    x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
+    spec = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    bp = bandpass
+    gain = np.interp(freqs,
+                     [0, bp * 0.45, bp, bp * 2.1, bp * 3.2, 16000],
+                     [0.02, 0.25, 1.0, 0.85, 0.5, 0.35])
+    return np.fft.irfft(spec * gain, n).astype(np.float32)
 
 
 def hat_closed(v: float, tune: float = 1.0, decay: float = 1.0,
                **_: float) -> np.ndarray:
-    """Six squares highpassed; closed = the pedal cutting the ring."""
-    n = int(0.06 * SR)
-    x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
-    spec = np.fft.rfft(x)
-    freqs = np.fft.rfftfreq(n, 1 / SR)
-    gain = np.interp(freqs, [0, 6000, 8000, 16000], [0, 0.4, 1.0, 1.0])
-    x = np.fft.irfft(spec * gain, n).astype(np.float32)
+    """The metal's upper band at 7.1kHz through a 7kHz high-pass —
+    closed is the pedal cutting the ring to a tenth in ~25ms."""
+    n = int(0.08 * SR)
+    x = _metal(n, tune, 7100)
     env = exp_decay(n, 11 * decay)
     return _trim(_norm(x * env * (0.7 + 0.3 * v), 0.55 + 0.25 * v))
 
@@ -288,46 +332,57 @@ def hat_closed(v: float, tune: float = 1.0, decay: float = 1.0,
 def hat_open(v: float, tune: float = 1.0, decay: float = 1.0,
              **_: float) -> np.ndarray:
     n = int(0.5 * SR * decay)
-    x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
-    spec = np.fft.rfft(x)
-    freqs = np.fft.rfftfreq(n, 1 / SR)
-    gain = np.interp(freqs, [0, 6000, 8000, 16000], [0, 0.4, 1.0, 1.0])
-    x = np.fft.irfft(spec * gain, n).astype(np.float32)
+    x = _metal(n, tune, 7100)
     env = exp_decay(n, 95 * decay)
     return _trim(_norm(x * env * (0.7 + 0.3 * v), 0.55 + 0.25 * v))
 
 
 def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
            sustain: float = 1.6, **_: float) -> np.ndarray:
-    """Ride/crash family: the square bank plus inharmonic shimmer
-    modes, long exponential wash."""
+    """The square bank split into three bands — high-passed at 2k,
+    4.5k, 10.5k — each with its own envelope: the highest dies within
+    150ms whatever decay says (the sizzle), the middle at 70% of the
+    low, the low carrying the wash. Middle decay falls 20dB in 0.8s."""
     n = int(sustain * SR * decay)
     x = _square_bank(n, tuple(f * tune for f in _CYMBAL_SQUARES))
-    for ratio, tau in ((1.0, 900), (1.37, 700), (1.83, 500)):
-        x += 0.25 * _damped_sine(n, 4200 * ratio * tune, tau)
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
-    gain = np.interp(freqs, [0, 4500, 6000, 9000, 16000],
-                     [0, 0.3, 1.0, 0.9, 0.7])
-    x = np.fft.irfft(spec * gain, n).astype(np.float32)
-    env = _amp_env(n, 1.0, 500 * decay)
-    return _trim(_norm(x * env * (0.65 + 0.35 * v), 0.6 + 0.25 * v))
+    # accentuate overtones, cut fundamentals — nothing below 1.5k
+    base_gain = np.interp(freqs, [0, 1500, 3440, 7100, 12000],
+                          [0.02, 0.06, 1.0, 0.9, 0.6])
+    x = np.fft.irfft(spec * base_gain, n)
+    # split the bands with complementary high-pass slopes
+    def hp(sig, fc):
+        s = np.fft.rfft(sig)
+        g = np.clip((freqs / fc) ** 2, 0, 1)
+        return np.fft.irfft(s * g, n).astype(np.float32)
+    low = x - hp(x, 2000)
+    mid = hp(x, 2000) - hp(x, 4500)
+    high = hp(x, 4500)
+    low_tau = (350 / 2.3) * decay
+    out = (low.astype(np.float32) * exp_decay(n, low_tau) +
+           mid * exp_decay(n, low_tau * 0.7) +
+           high * exp_decay(n, 65))
+    return _trim(_norm(np.tanh(out * 1.4) * (0.65 + 0.35 * v),
+                       0.55 + 0.25 * v))
 
 
 def tom(v: float, tune: float = 1.0, decay: float = 1.0,
         pitch: float = 1.0, **_: float) -> np.ndarray:
-    """Bridged-T drum with a milder sigh than the kick — pitch set
-    per pad (high/mid/low)."""
+    """The bass drum's network tuned higher: sigh starts ~5% high,
+    up to 20% at full velocity — the drop IS the 808 tom sound.
+    Noise ~30dB under the drum is the artificial reverb breath."""
     n = int(0.5 * SR * decay)
-    f = 130 * pitch * tune * (1 + 0.05 * v)
-    body = _damped_sine(n, f, (150 - 20 * v) * decay,
-                        f0_ratio=1.6, sigh_ms=30)
-    cn = int(0.008 * SR)
-    c = shape_noise(cn, [(1500, 0), (3500, 1), (7000, 0)]) \
-        * exp_decay(cn, 1.8)
-    out = body
-    out[:cn] += c * 0.3 * v
-    return _trim(_norm(out, 0.75 + 0.2 * v))
+    f = 130 * pitch * tune
+    # higher networks damp sooner: service-manual taus fit 8000/f —
+    # 185Hz falls to a tenth in 100ms, 135 in 130, 90 in 200
+    tau = min(120.0, 8000.0 / f) * decay * (1 - 0.1 * v)
+    body = _ring(n, f, tau,
+                 sigh=0.05 + 0.15 * v, sigh_ms=120, knock_ms=4.0)
+    breath = shape_noise(n, [(0, 0.4), (1500, 1), (3000, 0.2),
+                             (6000, 0)]) * exp_decay(n, 110 * decay)
+    out = body + breath * 0.03
+    return _trim(_norm(out, 0.6 + 0.3 * v))
 
 
 def tom_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
@@ -349,17 +404,18 @@ def tom_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
 
 def conga(v: float, tune: float = 1.0, pitch: float = 1.0,
           **_: float) -> np.ndarray:
-    """Skin membrane, stronger modes than a tom, slap transient."""
-    n = int(0.4 * SR)
-    f = 230 * pitch * tune
-    out = (_damped_sine(n, f * (1 + 0.05 * v), 120) +
-           0.45 * _damped_sine(n, f * 1.6, 70) +
-           0.2 * _damped_sine(n, f * 2.2, 40))
+    """The 808 swaps the tom network for smaller parts: rings higher
+    and shorter (hi/mid/lo at 400/280/185Hz), sighs less, no noise
+    under it. pitch scales around the mid conga; slap transient on top."""
+    n = int(0.45 * SR)
+    f = 280 * pitch * tune
+    out = (_ring(n, f, 43, sigh=0.02 + 0.05 * v, sigh_ms=60) +
+           0.4 * _ring(n, f * 1.55, 25, sigh=0.02))
     cn = int(0.012 * SR)
     slap = shape_noise(cn, [(2000, 0), (4500, 1), (8000, 0)]) \
         * exp_decay(cn, 2.2)
-    out[:cn] += slap * 0.4 * v
-    return _trim(_norm(out, 0.7 + 0.2 * v))
+    out[:cn] += slap * 0.35 * v
+    return _trim(_norm(out, 0.6 + 0.25 * v))
 
 
 def shaker(v: float, tune: float = 1.0, decay: float = 1.0,

@@ -86,9 +86,8 @@ class Engine:
 
     # -- lifecycle -------------------------------------------------------------
 
-    def start(self) -> bool:
-        if self._proc is not None:
-            return True
+    def _open_stream(self) -> bool:
+        """pw-cat process only — the mix thread is start()'s job."""
         try:
             self._proc = subprocess.Popen(
                 _PW_CAT, stdin=subprocess.PIPE,
@@ -100,11 +99,18 @@ class Engine:
             print(f"jam engine: pw-cat failed: {e}", flush=True)
             self._proc = None
             return False
+        return True
+
+    def start(self) -> bool:
+        if self._proc is not None:
+            return True
+        if not self._open_stream():
+            return False
         self._stop.clear()
         self._thread = threading.Thread(target=self._mix_loop,
                                         daemon=True)
         self._thread.start()
-        print("jam engine: streaming (128-frame quantum)", flush=True)
+        print("jam engine: streaming (64-frame quantum)", flush=True)
         return True
 
     def stop(self) -> None:
@@ -167,12 +173,14 @@ class Engine:
                 ahead = time.monotonic()      # fell behind; re-anchor
 
     def _restart_stream(self) -> bool:
+        """Reopen the process from inside the mix loop — spawning a
+        second mix thread here would double-write the stream."""
         if self._stop.is_set():
             return False
         print("jam engine: pw-cat died — restarting", flush=True)
         self._proc = None
         time.sleep(0.2)
-        return self.start()
+        return self._open_stream()
 
     def _write_block(self) -> None:
         mix = self._mix_block()
