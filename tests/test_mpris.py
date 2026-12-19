@@ -9,12 +9,73 @@ claim Playing while its corked stream betrays it), prefer the lastly
 activated source, and hold the last target while everything pauses.
 """
 
+import contextlib
+import json
+import os
+import socket
+import threading
 import unittest
 from unittest import mock
 
 from quant_pads import mpris
 
 MPRIS = "org.mpris.MediaPlayer2."
+
+
+class _FakeMpv(threading.Thread):
+    """A unix socket answering mpv's JSON IPC — get_property replies
+    by request_id, other commands are recorded and acked."""
+    def __init__(self, path, pid, props):
+        super().__init__(daemon=True)
+        self.pid, self.props, self.commands = pid, props, []
+        self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._srv.settimeout(0.2)
+        self._srv.bind(path)
+        self._srv.listen()
+        self._stop = threading.Event()
+
+    def run(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._srv.accept()
+            except (TimeoutError, OSError):
+                continue
+            with conn:
+                for line in conn.makefile("rb"):
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    cmd = r.get("command") or []
+                    rep = {"request_id": r.get("request_id", 0),
+                           "error": "success"}
+                    if cmd[:1] == ["get_property"]:
+                        rep["data"] = self.pid if cmd[1] == "pid" \
+                            else self.props.get(cmd[1])
+                    else:
+                        self.commands.append(cmd)
+                    conn.sendall(json.dumps(rep).encode() + b"\n")
+            self._stop.wait(0)
+
+    def stop(self):
+        self._stop.set()
+        self._srv.close()
+
+
+@contextlib.contextmanager
+def fake_mpv(props):
+    """Patch mpris._MPV_SOCK onto a live fake mpv IPC socket whose
+    pid property is our own pid."""
+    path = f"/tmp/mpvsocket-test-{os.getpid()}"
+    srv = _FakeMpv(path, os.getpid(), props)
+    srv.start()
+    with mock.patch.object(mpris, "_MPV_SOCK", path):
+        try:
+            yield srv
+        finally:
+            srv.stop()
+            with contextlib.suppress(OSError):
+                os.unlink(path)
 
 
 class PickPlayerTest(unittest.TestCase):
@@ -132,7 +193,8 @@ class PickPlayerTest(unittest.TestCase):
         # duration comes from ffprobe on the streamer's argv file —
         # cached until media.name changes (mpv moved to another file)
         self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv", 4242)])
-        with mock.patch.object(mpris, "_stream_path",
+        with mock.patch.object(mpris, "_MPV_SOCK", "/nonexistent"), \
+             mock.patch.object(mpris, "_stream_path",
                                return_value="/m/f.mp4") as sp, \
              mock.patch.object(mpris, "_ffprobe",
                                return_value=123.0) as fp:
@@ -141,10 +203,26 @@ class PickPlayerTest(unittest.TestCase):
         sp.assert_called_once_with(4242)
         fp.assert_called_once_with("/m/f.mp4")
         self._setup([], streams=[({"mpv"}, True, "mpv", "g - mpv", 4242)])
-        with mock.patch.object(mpris, "_stream_path",
+        with mock.patch.object(mpris, "_MPV_SOCK", "/nonexistent"), \
+             mock.patch.object(mpris, "_stream_path",
                                return_value="/m/g.mp4"), \
              mock.patch.object(mpris, "_ffprobe", return_value=7.0):
             self.assertEqual(mpris.metadata()["length"], 7.0)
+
+    def test_stream_state_via_ipc(self):
+        # mpv with --input-ipc-server gives REAL position/duration —
+        # the estimate and ffprobe are only fallbacks
+        props = {"time-pos": 42.5, "duration": 600.0, "pause": False}
+        with fake_mpv(props) as srv:
+            self._setup([], streams=[({"mpv"}, True, "mpv",
+                                      "f - mpv", os.getpid())])
+            self.assertEqual(mpris.pick_player(), "stream:mpv")
+            self.assertEqual(mpris.position(), 42.5)
+            self.assertEqual(mpris.metadata()["length"], 600.0)
+            # commands go over IPC too
+            self.assertTrue(mpris.stream_command(
+                "stream:mpv", ["cycle", "pause"]))
+            self.assertIn(["cycle", "pause"], srv.commands)
 
     def test_virtual_nodes_are_not_sources(self):
         # our own qp_eq relay must never become a 'stream:' source —

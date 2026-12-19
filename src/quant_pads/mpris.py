@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import time
 
@@ -281,19 +282,116 @@ def metadata() -> dict:
     }
 
 
+def _stream_argv(pid: int | None) -> list:
+    """argv of a streamer's process ([] when unreadable)."""
+    if not pid:
+        return []
+    try:
+        return [a for a in open(f"/proc/{pid}/cmdline", "rb").read()
+                .decode("utf-8", "replace").split("\0") if a]
+    except OSError:
+        return []
+
+
 def _stream_path(pid: int | None) -> str | None:
     """Media path/URL of a streamer's process: the last argv of
     /proc/<pid>/cmdline ('mpv --opts -- /path/file.mp4')."""
-    if not pid:
-        return None
-    try:
-        args = open(f"/proc/{pid}/cmdline", "rb").read() \
-            .decode("utf-8", "replace").split("\0")
-    except OSError:
-        return None
-    args = [a for a in args if a]
+    args = _stream_argv(pid)
     return args[-1] if len(args) > 1 \
         and not args[-1].startswith("-") else None
+
+
+_MPV_SOCK = "/tmp/mpvsocket"
+
+
+def _mpv_query(path: str, *props: str) -> dict:
+    """{prop: value} from one mpv JSON-IPC exchange; {} on any
+    failure. mpv answers each 'get_property' line with a
+    request_id-matched reply."""
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.5)
+        s.connect(path)
+        s.sendall(b"".join(
+            json.dumps({"command": ["get_property", p],
+                        "request_id": i}).encode() + b"\n"
+            for i, p in enumerate(props)))
+        data = b""
+        while data.count(b"\n") < len(props):
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        s.close()
+    except OSError:
+        return {}
+    out = {}
+    for line in data.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        i = r.get("request_id", -1)
+        if r.get("error") == "success" and 0 <= i < len(props):
+            out[props[i]] = r.get("data")
+    return out
+
+
+def _mpv_sock(pid: int | None) -> str | None:
+    """IPC socket of the mpv instance pid: --input-ipc-server= from
+    argv when the launcher set one, else the mpv.conf convention
+    /tmp/mpvsocket — verified by the instance's own 'pid' property so
+    a stale or foreign socket can't impersonate it."""
+    cands = [a.split("=", 1)[1] for a in _stream_argv(pid)
+             if a.startswith("--input-ipc-server=")]
+    for path in cands + [_MPV_SOCK]:
+        if _mpv_query(path, "pid").get("pid") == pid:
+            return path
+    return None
+
+
+def _stream_pid(name: str) -> int | None:
+    idx = _norm(name[7:])
+    return next((i for _t, _c, a, _m, i in _sink_inputs()
+                 if _norm(a) == idx), None)
+
+
+def stream_state(name: str) -> dict:
+    """Real playback state of a bare streamer speaking mpv's JSON IPC
+    — {'pos': s, 'len': s, 'paused': bool} — {} when it has no IPC
+    socket (mpv without --input-ipc-server)."""
+    if _norm(name[7:]) != "mpv":
+        return {}
+    path = _mpv_sock(_stream_pid(name))
+    if not path:
+        return {}
+    q = _mpv_query(path, "time-pos", "duration", "pause")
+    out = {}
+    if isinstance(q.get("time-pos"), (int, float)):
+        out["pos"] = float(q["time-pos"])
+    if isinstance(q.get("duration"), (int, float)):
+        out["len"] = float(q["duration"])
+    if isinstance(q.get("pause"), bool):
+        out["paused"] = q["pause"]
+    return out
+
+
+def stream_command(name: str, cmd: list) -> bool:
+    """An mpv JSON-IPC command on a bare streamer's socket — True on
+    'success'; False with no socket or when mpv errors."""
+    path = _mpv_sock(_stream_pid(name))
+    if not path:
+        return False
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.5)
+        s.connect(path)
+        s.sendall(json.dumps({"command": cmd}).encode() + b"\n")
+        r = json.loads(s.recv(4096).split(b"\n")[0])
+        s.close()
+        return r.get("error") == "success"
+    except (OSError, ValueError):
+        return False
 
 
 def _ffprobe(path: str) -> float:
@@ -310,14 +408,17 @@ def _ffprobe(path: str) -> float:
 
 
 def _stream_length(name: str, media: str, pid: int | None) -> float:
-    """Track length (s) of a bare streamer, probed once per media
-    name; 0 stays unknown (the screen shows '--:--')."""
+    """Track length (s) of a bare streamer — mpv's own 'duration' via
+    IPC when the socket exists, else ffprobe on its argv media file;
+    cached per media name, unknowns retried every ~30s."""
     hit = _stream_len.get(name)
-    if hit and hit[0] == media:
+    if hit and hit[0] == media and (hit[1] or time.time() - hit[2] < 30):
         return hit[1]
-    path = _stream_path(pid)
-    dur = _ffprobe(path) if path else 0.0
-    _stream_len[name] = (media, dur)
+    dur = stream_state(name).get("len", 0.0)
+    if not dur:
+        path = _stream_path(pid)
+        dur = _ffprobe(path) if path else 0.0
+    _stream_len[name] = (media, dur, time.time())
     return dur
 
 
@@ -359,12 +460,14 @@ def adjust_stream(secs: float) -> None:
 
 def position() -> float | None:
     """Playback position in seconds (MPRIS Position, µs); for a bare
-    stream source the client-side estimate."""
+    stream source the streamer's own time-pos when it has an IPC
+    socket, else the client-side estimate."""
     p = pick_player()
     if not p:
         return None
     if p.startswith("stream:"):
-        return _stream_position(p)
+        st = stream_state(p)
+        return st["pos"] if "pos" in st else _stream_position(p)
     m = re.search(r"(-?\d+)\s*>", _get(p, "Position"))
     return int(m.group(1)) / 1e6 if m else None
 

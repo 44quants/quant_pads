@@ -276,11 +276,14 @@ def send_media_play() -> None:
     """Toggle play/pause on the current audio source (YouTube, mpv).
 
     A media keypress can't reach an unfocused player, so this goes
-    through D-Bus — or, for a bare streamer with no MPRIS, a space
-    key sent straight to its window (mpv pauses on space).
+    through D-Bus — or, for a bare streamer with no MPRIS, its own
+    IPC if it has one (mpv cycle pause), else a space key sent
+    straight to its window.
     """
     src = mpris.pick_player()
     if src and src.startswith("stream:"):
+        if mpris.stream_command(src, ["cycle", "pause"]):
+            return
         win = window_for_app(src[7:], mpris.stream_title(src))
         if win and send_shortcut("space", "address:" + win):
             return
@@ -288,12 +291,15 @@ def send_media_play() -> None:
 
 
 def seek_stream(secs: float) -> float:
-    """-/+5s on a non-MPRIS streamer: arrows sent to its window —
-    mpv Left/Right jump exactly 5s. Returns the applied delta,
-    0.0 if the target is MPRIS or the window can't be reached."""
+    """Relative seek on a non-MPRIS streamer: its own IPC seek when a
+    socket exists (exact seconds), else arrows to its window (mpv
+    Left/Right = ±5s). Returns the applied delta, 0.0 if the target
+    is MPRIS or the streamer can't be reached."""
     src = mpris.pick_player()
     if not (src and src.startswith("stream:")):
         return 0.0
+    if mpris.stream_command(src, ["seek", secs, "relative+exact"]):
+        return secs
     win = window_for_app(src[7:], mpris.stream_title(src))
     if not (win and send_shortcut(
             "Right" if secs > 0 else "Left", "address:" + win)):
@@ -302,11 +308,15 @@ def seek_stream(secs: float) -> float:
 
 
 def track_stream(prev: bool) -> bool:
-    """next/prev on a non-MPRIS streamer (mpv playlist keys </>).
+    """next/prev on a non-MPRIS streamer: its IPC playlist command
+    when a socket exists, else mpv's </> keys on its window.
     False if the target is MPRIS."""
     src = mpris.pick_player()
     if not (src and src.startswith("stream:")):
         return False
+    if mpris.stream_command(
+            src, ["playlist-prev" if prev else "playlist-next"]):
+        return True
     win = window_for_app(src[7:], mpris.stream_title(src))
     return bool(win) and send_shortcut(
         "less" if prev else "greater", "address:" + win)
