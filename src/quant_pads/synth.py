@@ -348,19 +348,18 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
     spec = np.fft.rfft(x)
     freqs = np.fft.rfftfreq(n, 1 / SR)
     # accentuate overtones, cut fundamentals — nothing below 1.5k
-    base_gain = np.interp(freqs, [0, 1500, 3440, 7100, 12000],
-                          [0.02, 0.06, 1.0, 0.9, 0.6])
-    x = np.fft.irfft(spec * base_gain, n)
-    # split the bands with complementary high-pass slopes
-    def hp(sig, fc):
-        s = np.fft.rfft(sig)
-        g = np.clip((freqs / fc) ** 2, 0, 1)
-        return np.fft.irfft(s * g, n).astype(np.float32)
-    low = x - hp(x, 2000)
-    mid = hp(x, 2000) - hp(x, 4500)
-    high = hp(x, 4500)
+    base = np.interp(freqs, [0, 1500, 3440, 7100, 12000],
+                     [0.02, 0.06, 1.0, 0.9, 0.6])
+    # the three bands, split spectrally in one pass — masks compose
+    # with the base curve, so this is 1 rfft + 3 irfft total and the
+    # crash doesn't keep the render thread (a dropout's worth of FFT)
+    hp2 = np.clip((freqs / 2000) ** 2, 0, 1)
+    hp45 = np.clip((freqs / 4500) ** 2, 0, 1)
+    low = np.fft.irfft(spec * base * (1 - hp2), n).astype(np.float32)
+    mid = np.fft.irfft(spec * base * (hp2 - hp2 * hp45), n).astype(np.float32)
+    high = np.fft.irfft(spec * base * hp2 * hp45, n).astype(np.float32)
     low_tau = (350 / 2.3) * decay
-    out = (low.astype(np.float32) * exp_decay(n, low_tau) +
+    out = (low * exp_decay(n, low_tau) +
            mid * exp_decay(n, low_tau * 0.7) +
            high * exp_decay(n, 65))
     return _trim(_norm(np.tanh(out * 1.4) * (0.65 + 0.35 * v),

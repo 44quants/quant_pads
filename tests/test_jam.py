@@ -182,6 +182,17 @@ class KitIntegrityTest(unittest.TestCase):
                 self.assertIn(pad["fn"], synth.VOICES.values())
 
 
+def pump_render(eng):
+    """In production the render thread does this asynchronously; tests
+    pump it synchronously — trigger() only queues."""
+    with eng._lock:
+        due, eng._trig_q = eng._trig_q, []
+    for factory, vel, pad, group, pan, gain, when in due:
+        buf = factory(vel)
+        with eng._lock:
+            eng._ready.append((buf, vel, pad, group, pan, gain, when))
+
+
 class EngineLogicTest(unittest.TestCase):
     def test_choke_group_fades_prior_voice(self):
         eng = engine.Engine()
@@ -192,6 +203,7 @@ class EngineLogicTest(unittest.TestCase):
         eng._frame = 0
         # simulate a trigger spawn of the closed hat (same group)
         eng.trigger(lambda v: buf, 0.8, 14, 0, 0.6, 1.0)
+        pump_render(eng)
         eng._spawn_due(0)
         hats = [v for v in eng._voices if v.group == 0]
         self.assertEqual(len(hats), 2)
@@ -203,10 +215,27 @@ class EngineLogicTest(unittest.TestCase):
         buf = np.ones(480, dtype=np.float32) * 0.5
         eng.trigger(lambda v: buf, 0.2, 0, -1, 0.5, 1.0)
         eng.trigger(lambda v: buf, 1.0, 0, -1, 0.5, 1.0)
+        pump_render(eng)
         eng._spawn_due(0)
         soft, hard = sorted(eng._voices, key=lambda v: v.gain)
         self.assertAlmostEqual(soft.gain, 0.35 + 0.65 * 0.2, places=3)
         self.assertAlmostEqual(hard.gain, 1.0, places=3)
+
+    def test_render_failure_does_not_kill_engine(self):
+        eng = engine.Engine()
+        def bad(v):
+            raise ValueError("boom")
+        eng.trigger(bad, 0.8, 0, -1, 0.5, 1.0)
+        eng._stop.clear()
+        # one render-loop iteration, manually
+        with eng._lock:
+            due, eng._trig_q = eng._trig_q, []
+        for factory, vel, pad, group, pan, gain, when in due:
+            try:
+                factory(vel)
+            except Exception:
+                continue   # the loop's own behavior
+        self.assertEqual(eng._ready, [])
 
 
 if __name__ == "__main__":

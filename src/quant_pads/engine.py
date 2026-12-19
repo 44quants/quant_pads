@@ -73,10 +73,13 @@ class Engine:
     def __init__(self):
         self._voices: list[Voice] = []
         self._trig_q: list[tuple] = []
+        self._ready: list[tuple] = []   # rendered, awaiting scheduling
         self._lock = threading.Lock()
+        self._render_wake = threading.Event()
         self._frame = 0               # absolute frames mixed so far
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
+        self._rthread: threading.Thread | None = None
         self._stop = threading.Event()
         self._scope = np.zeros(1024, dtype=np.float32)   # LCD feed
         self._scope_pos = 0
@@ -110,14 +113,21 @@ class Engine:
         self._thread = threading.Thread(target=self._mix_loop,
                                         daemon=True)
         self._thread.start()
+        self._rthread = threading.Thread(target=self._render_loop,
+                                         daemon=True)
+        self._rthread.start()
         print("jam engine: streaming (64-frame quantum)", flush=True)
         return True
 
     def stop(self) -> None:
         self._stop.set()
+        self._render_wake.set()
         if self._thread is not None:
             self._thread.join(timeout=1.5)
             self._thread = None
+        if self._rthread is not None:
+            self._rthread.join(timeout=1.0)
+            self._rthread = None
         if self._proc is not None:
             try:
                 if self._proc.stdin:
@@ -148,7 +158,33 @@ class Engine:
         with self._lock:
             self._trig_q.append((factory, velocity, pad, group, pan,
                                  gain, when or time.monotonic()))
+        self._render_wake.set()
         self.hits += 1
+
+    def _render_loop(self) -> None:
+        """Synthesis happens HERE — never on the mixer thread: a long
+        cymbal costs ~10ms of numpy, six times the block budget, and
+        paying it mid-mix is a dropout exactly on the hit. Rendered
+        buffers go to _ready; the mixer only schedules. A voice whose
+        render outlives its pipeline-delay target simply starts a few
+        ms late — imperceptible on slow-attack metal, and the kick and
+        snare (fast renders) are never late."""
+        while not self._stop.is_set():
+            with self._lock:
+                due, self._trig_q = self._trig_q, []
+            if not due:
+                self._render_wake.wait(0.05)
+                self._render_wake.clear()
+                continue
+            for factory, vel, pad, group, pan, gain, when in due:
+                try:
+                    buf = factory(vel)
+                except Exception as e:
+                    print(f"jam voice render failed: {e}", flush=True)
+                    continue
+                with self._lock:
+                    self._ready.append((buf, vel, pad, group, pan,
+                                        gain, when))
 
     # -- mixing (engine thread) ---------------------------------------------------
 
@@ -241,32 +277,21 @@ class Engine:
         return out.astype("<f4").tobytes()
 
     def _spawn_due(self, f0: int) -> None:
-        """Materialize queued triggers into voices. Rendering happens
-        here — mixer-thread time, inside the prefill lookahead, and
-        outside the lock — so the HID path never pays synthesis cost."""
+        """Move rendered voices into the mix, frame-placed from their
+        strike timestamps. Cheap numpy-free bookkeeping — the mixer
+        thread's budget goes to summing, never to synthesis."""
         with self._lock:
-            if not self._trig_q:
+            if not self._ready:
                 return
-            due, self._trig_q = self._trig_q, []
+            ready, self._ready = self._ready, []
         now = time.monotonic()
-        made = []
-        for factory, vel, pad, group, pan, gain, when in due:
-            # map the strike timestamp into the output timeline at the
-            # fixed pipeline delay; older than the current block means
-            # we fell behind — start at the next frame instead
-            target = f0 + int((when + PIPELINE_DELAY - now) * SR)
-            frame = max(f0, target)
-            try:
-                buf = factory(vel)
-            except Exception as e:
-                print(f"jam voice render failed: {e}", flush=True)
-                continue
-            made.append((frame, factory, vel, pad, group, pan, gain,
-                         buf))
-        if not made:
-            return
         with self._lock:
-            for frame, _f, vel, pad, group, pan, gain, buf in made:
+            for buf, vel, pad, group, pan, gain, when in ready:
+                # map the strike timestamp into the output timeline at
+                # the fixed pipeline delay; older than the current
+                # block means we fell behind — start at the next frame
+                target = f0 + int((when + PIPELINE_DELAY - now) * SR)
+                frame = max(f0, target)
                 if group >= 0:
                     for v in self._voices:
                         if v.group == group and v.choke_frame < 0:
