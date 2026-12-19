@@ -467,3 +467,15 @@ def blip(v: float, tune: float = 1.0, pitch: float = 1.0,
     phase = 2 * np.pi * fc * t + idx * np.sin(2 * np.pi * fm * t)
     out = np.sin(phase) * exp_decay(n, 85)
     return _trim(_norm(out.astype(np.float32), 0.6 + 0.3 * v))
+
+
+VOICES = {
+    "kick_808": kick_808, "kick_909": kick_909,
+    "kick_acoustic": kick_acoustic,
+    "snare_808": snare_808, "snare_acoustic": snare_acoustic,
+    "clap": clap, "rimshot": rimshot, "claves": claves,
+    "cowbell": cowbell, "hat_closed": hat_closed, "hat_open": hat_open,
+    "cymbal": cymbal, "tom": tom, "tom_acoustic": tom_acoustic,
+    "conga": conga, "shaker": shaker, "tambourine": tambourine,
+    "zap": zap, "blip": blip,
+}

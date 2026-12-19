@@ -31,6 +31,12 @@ RETRIG_S = 0.035        # bounce guard: minimum time between hits
 SLOPE_REF = 230.0       # pressure/sec slope of a full-force hit
 VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
 HIST_MS = 30            # pressure history window for slope
+GRAB_P = 0.28           # pressure a grab must reach to choke
+GRAB_HOLD_S = 0.09      # held this long, it's a grab not a strike
+
+# knob 1-6: which voice parameter each edits on the last-hit pad
+_KNOB_PARAMS = {0: "tune", 1: "decay", 2: "attack", 3: "snappy",
+                4: "drive", 5: "pan"}
 
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.16
@@ -38,13 +44,16 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 
 class _PadState:
-    __slots__ = ("hist", "armed", "fired_at", "pressure")
+    __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
+                 "grabbed")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
         self.armed = True
         self.fired_at = 0.0
         self.pressure = 0.0
+        self.held_since: float | None = None
+        self.grabbed = False
 
 
 class JamMode:
@@ -62,6 +71,9 @@ class JamMode:
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
         self._last_hit_pad = -1
+        # per-(kit, pad) knob-edit offsets — session-only sound design
+        self._edits = [[{} for _ in range(16)] for _ in kits.KITS]
+        self._edit_flash = 0.0
 
     def _load_cfg(self) -> dict:
         cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
@@ -100,7 +112,22 @@ class JamMode:
             st.hist.pop(0)
         if p <= RESET_P:
             st.armed = True
+            st.grabbed = False
+            st.held_since = None
             return
+        # the cymbal grab: a strike's pressure is gone in milliseconds,
+        # a grab is pressure HELD — firm press sustained past
+        # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all
+        if p >= GRAB_P:
+            if st.held_since is None:
+                st.held_since = now
+            elif (not st.grabbed
+                  and now - st.held_since > GRAB_HOLD_S):
+                if self.engine.choke_pad(idx):
+                    st.grabbed = True
+                    self._flash[idx] = 0.35
+        else:
+            st.held_since = None
         if not st.armed or p < STRIKE_P:
             return
         if now - st.fired_at < RETRIG_S:
@@ -145,13 +172,49 @@ class JamMode:
             # knob 7: master volume — same resolved path as the rest
             # of the system (omarchy script -> OSD)
             self._vol_acc += delta * 0.3
+            return
+        if idx < 6 and self._last_hit_pad >= 0:
+            # Maschine-style: knobs edit the last-hit pad's voice.
+            # Endless encoders => accumulated offsets per (kit, pad);
+            # multiplicative for tune/decay, additive for the rest.
+            # Voices ignore kwargs they don't know (**_), so one map
+            # serves every voice: attack, snappy, drive, pan as exists.
+            param = _KNOB_PARAMS.get(idx)
+            if param is None:
+                return
+            pad = self._last_hit_pad
+            edit = self._edits[self._kit][pad]
+            if param in ("tune", "decay"):
+                edit[param] = min(3.0, max(0.25,
+                                           edit.get(param, 1.0)
+                                           * (1.0 + delta * 0.02)))
+            else:
+                edit[param] = min(2.0, max(0.0,
+                                           edit.get(param, 0.0)
+                                           + delta * 0.02))
+            self._edit_flash = time.monotonic()
+
+    def _voice_kwargs(self, kit_idx: int, pad: int) -> dict:
+        spec = kits.KITS[kit_idx]["pads"][pad]
+        kw = dict(spec["kw"])
+        for param, off in self._edits[kit_idx][pad].items():
+            if param in ("tune", "decay"):
+                kw[param] = kw.get(param, 1.0) * off
+            elif param == "pan":
+                pass                          # pan lives on the voice
+            else:
+                kw[param] = kw.get(param, 0.5) + off
+        return kw
 
     def _fire(self, idx: int, vel: float, when: float) -> None:
         kit = kits.KITS[self._kit]
         spec = kit["pads"][idx]
-        fn, kw = spec["fn"], dict(spec["kw"])
+        fn = spec["fn"]
+        kw = self._voice_kwargs(self._kit, idx)
+        pan = min(1.0, max(0.0, spec["pan"]
+                           + self._edits[self._kit][idx].get("pan", 0.0)))
         self.engine.trigger(lambda v, f=fn, k=kw: f(v, **k),
-                            vel, idx, spec["group"], spec["pan"],
+                            vel, idx, spec["group"], pan,
                             spec["gain"], when)
         self._flash[idx] = max(0.25, vel)
         self._hits.append((idx, vel, when))

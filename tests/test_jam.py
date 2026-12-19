@@ -1,0 +1,213 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Hypr Jam logic tests — velocity capture, choke-grab, knob edits,
+kit integrity. Engine tests run without audio hardware: the engine is
+never started, so pw-cat is never spawned."""
+
+import sys
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, "src")
+
+import numpy as np
+
+from quant_pads import engine, jam, kits, synth
+
+
+def make_jam():
+    dev = mock.MagicMock()
+    j = jam.JamMode(dev, None, None)
+    return j
+
+
+def strike(j, idx, peak=0.8, rise_ms=4.0, hold_ms=3.0, dt_ms=1.3):
+    """Feed a synthetic strike's pressure curve. Returns fired list."""
+    steps = max(2, int(rise_ms / dt_ms))
+    for i in range(steps):
+        j.on_pressure(idx, peak * (i + 1) / steps)
+        time.sleep(dt_ms / 1000)
+    for _ in range(max(1, int(hold_ms / dt_ms))):
+        j.on_pressure(idx, peak)
+        time.sleep(dt_ms / 1000)
+    for i in range(steps):
+        j.on_pressure(idx, peak * (steps - i - 1) / steps)
+        time.sleep(dt_ms / 1000)
+    j.on_pressure(idx, 0.0)
+
+
+class VelocityCaptureTest(unittest.TestCase):
+    def setUp(self):
+        self.j = make_jam()
+        self.fired = []
+        self.j._fire = lambda idx, vel, when: self.fired.append(
+            (idx, vel))
+
+    def test_hard_medium_soft_ordering(self):
+        for peak, rise in ((0.9, 3.0), (0.5, 8.0), (0.3, 16.0)):
+            strike(self.j, 12, peak=peak, rise_ms=rise)
+            time.sleep(0.08)
+        self.assertEqual(len(self.fired), 3)
+        vels = [v for _, v in self.fired]
+        self.assertGreater(vels[0], vels[1])
+        self.assertGreater(vels[1], vels[2])
+        self.assertGreaterEqual(vels[0], 0.8)
+        self.assertLess(vels[2], 0.45)
+
+    def test_bounce_guard(self):
+        # two crossings 20ms apart: the second is membrane bounce
+        strike(self.j, 5, peak=0.8, rise_ms=3)
+        time.sleep(0.02)
+        strike(self.j, 5, peak=0.5, rise_ms=3)
+        time.sleep(0.08)
+        self.assertEqual(len(self.fired), 1)
+
+    def test_legit_fast_rehit_fires(self):
+        # drummers do play 60ms doubles — the guard must expire
+        strike(self.j, 5, peak=0.8, rise_ms=3)
+        time.sleep(0.08)
+        strike(self.j, 5, peak=0.8, rise_ms=3)
+        time.sleep(0.05)
+        self.assertEqual(len(self.fired), 2)
+
+    def test_slow_press_is_quiet_not_silent(self):
+        # a slow deliberate press still sounds — softly
+        strike(self.j, 3, peak=0.4, rise_ms=40.0)
+        self.assertEqual(len(self.fired), 1)
+        self.assertLess(self.fired[0][1], 0.3)
+
+    def test_retrigger_requires_release(self):
+        # pressure never returns to zero: no re-arm, one hit only
+        for i in range(4):
+            self.j.on_pressure(2, 0.5 * (i + 1) / 4)
+            time.sleep(0.002)
+        for _ in range(30):
+            self.j.on_pressure(2, 0.4)   # wobbling held pressure
+            time.sleep(0.005)
+        self.assertEqual(len(self.fired), 1)
+
+
+class GrabChokeTest(unittest.TestCase):
+    def test_held_pressure_chokes_ringing_voice(self):
+        j = make_jam()
+        eng = j.engine
+        # fake a ringing voice without touching audio
+        buf = np.ones(48000, dtype=np.float32) * 0.1
+        with eng._lock:
+            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=0,
+                                            group=-1, start_frame=0))
+        j._fire = lambda *a: None
+        # press firmly and hold
+        for _ in range(3):
+            j.on_pressure(0, 0.4)
+            time.sleep(0.005)
+        time.sleep(0.1)
+        for _ in range(3):
+            j.on_pressure(0, 0.4)
+            time.sleep(0.01)
+        v = eng._voices[0]
+        self.assertGreaterEqual(v.choke_frame, 0)
+
+    def test_quick_strike_does_not_choke(self):
+        j = make_jam()
+        eng = j.engine
+        buf = np.ones(48000, dtype=np.float32) * 0.1
+        with eng._lock:
+            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=1,
+                                            group=-1, start_frame=0))
+        j._fire = lambda *a: None
+        # fast strike: pressure spikes and falls inside 20ms
+        strike(j, 1, peak=0.7, rise_ms=3, hold_ms=2)
+        self.assertEqual(eng._voices[0].choke_frame, -1)
+
+
+class KnobEditTest(unittest.TestCase):
+    def test_tune_edit_scales_voice_kwargs(self):
+        j = make_jam()
+        j._last_hit_pad = 12          # kick
+        for _ in range(10):
+            j.on_encoder(0, 1)        # knob 1: tune up
+        kw = j._voice_kwargs(0, 12)
+        base = kits.KITS[0]["pads"][12]["kw"].get("tune", 1.0)
+        self.assertGreater(kw.get("tune", 1.0), base)
+
+    def test_edits_are_per_pad(self):
+        j = make_jam()
+        j._last_hit_pad = 12
+        for _ in range(10):
+            j.on_encoder(0, 1)
+        other = j._voice_kwargs(0, 13)
+        self.assertNotIn("tune", j._edits[0][13])
+        self.assertEqual(other.get("tune", 1.0),
+                         kits.KITS[0]["pads"][13]["kw"].get("tune", 1.0))
+
+    def test_no_edit_without_hit(self):
+        j = make_jam()
+        j.on_encoder(0, 1)
+        self.assertEqual(j._edits[0][0], {})
+
+    def test_volume_knob_accumulates(self):
+        j = make_jam()
+        j.on_encoder(7, 2)
+        self.assertAlmostEqual(j._vol_acc, 0.6)
+
+
+class KitIntegrityTest(unittest.TestCase):
+    def test_eight_kits_sixteen_pads(self):
+        self.assertEqual(len(kits.KITS), 8)
+        for k in kits.KITS:
+            self.assertEqual(len(k["pads"]), 16, k["name"])
+            self.assertIn("name", k)
+            self.assertIn("color", k)
+
+    def test_every_pad_renders_finite(self):
+        for k in kits.KITS:
+            for i, pad in enumerate(k["pads"]):
+                x = pad["fn"](0.8, **pad["kw"])
+                self.assertTrue(np.all(np.isfinite(x)),
+                                f"{k['name']} pad {i}")
+                self.assertGreater(len(x), 100)
+                self.assertLessEqual(np.max(np.abs(x)), 1.0)
+
+    def test_hat_choke_groups_shared(self):
+        for k in kits.KITS:
+            self.assertEqual(k["pads"][14]["group"], kits.HATS)
+            self.assertEqual(k["pads"][15]["group"], kits.HATS)
+
+    def test_all_voices_in_registry(self):
+        for k in kits.KITS:
+            for pad in k["pads"]:
+                self.assertIn(pad["fn"], synth.VOICES.values())
+
+
+class EngineLogicTest(unittest.TestCase):
+    def test_choke_group_fades_prior_voice(self):
+        eng = engine.Engine()
+        buf = np.ones(4800, dtype=np.float32) * 0.5
+        with eng._lock:
+            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=15,
+                                            group=0, start_frame=0))
+        eng._frame = 0
+        # simulate a trigger spawn of the closed hat (same group)
+        eng.trigger(lambda v: buf, 0.8, 14, 0, 0.6, 1.0)
+        eng._spawn_due(0)
+        hats = [v for v in eng._voices if v.group == 0]
+        self.assertEqual(len(hats), 2)
+        self.assertGreaterEqual(hats[0].choke_frame, 0)   # open choked
+        self.assertEqual(hats[1].choke_frame, -1)         # closed rings
+
+    def test_voice_gain_velocity_curve(self):
+        eng = engine.Engine()
+        buf = np.ones(480, dtype=np.float32) * 0.5
+        eng.trigger(lambda v: buf, 0.2, 0, -1, 0.5, 1.0)
+        eng.trigger(lambda v: buf, 1.0, 0, -1, 0.5, 1.0)
+        eng._spawn_due(0)
+        soft, hard = sorted(eng._voices, key=lambda v: v.gain)
+        self.assertAlmostEqual(soft.gain, 0.35 + 0.65 * 0.2, places=3)
+        self.assertAlmostEqual(hard.gain, 1.0, places=3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -285,6 +285,22 @@ class Engine:
                         v.choke_frame = f0
                         excess -= 1
 
+    def choke_pad(self, pad: int) -> bool:
+        """The cymbal grab: fade whatever this pad has ringing. True
+        if anything was choked — a grab on silence is just a touch."""
+        choked = False
+        with self._lock:
+            for v in self._voices:
+                if v.pad == pad and v.active and v.choke_frame < 0:
+                    v.choke_frame = self._frame
+                    choked = True
+        return choked
+
+    def pad_ringing(self, pad: int) -> bool:
+        with self._lock:
+            return any(v.pad == pad and v.active and v.choke_frame < 0
+                       for v in self._voices)
+
     def scope_wave(self) -> np.ndarray:
         """Latest mono waveform for the LCD oscilloscope."""
         return self._scope
