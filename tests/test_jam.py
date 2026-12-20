@@ -388,6 +388,45 @@ class PadModeTest(unittest.TestCase):
         self.j.on_pressure(12, 0.0)
         self.assertEqual(len(self.fired), 1)
 
+    def test_fixvel_rest_press_rest_no_echoes(self):
+        # the user's exact complaint, journal-verified: hit, keep the
+        # finger resting, press a bit (fast) — instead of one hit a
+        # couple of very fast hits appear, echoing for a second. The
+        # edge must reference the noise MEAN — with the running
+        # minimum the edge sat ~0.03 above rest and every noise pop
+        # re-fired it. Exactly two intentional sounds here, total.
+        import random
+        random.seed(11)
+        # the strike
+        self._tap(12, peak=0.7)
+        self.assertEqual(len(self.fired), 1)
+        # settle to a 0.35 rest over 200ms with sensor noise
+        steps = int(0.2 / self.dt)
+        for i in range(steps):
+            p = 0.7 - 0.35 * i / steps + random.uniform(-0.015, 0.015)
+            self.j.on_pressure(12, p)
+            time.sleep(self.dt)
+        # rest with noise — silence required
+        for _ in range(int(0.4 / self.dt)):
+            self.j.on_pressure(12, 0.35 + random.uniform(-0.02, 0.02))
+            time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 1)
+        # press a bit, fast: 0.35 -> 0.55 in ~5ms — intentional,
+        # exactly one hit
+        for i in range(4):
+            self.j.on_pressure(12, 0.35 + 0.2 * (i + 1) / 4)
+            time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 2)
+        # release back to rest and sit there, noisy — no echoes,
+        # however long the finger stays
+        for i in range(3):
+            self.j.on_pressure(12, 0.55 - 0.2 * (i + 1) / 3)
+            time.sleep(self.dt)
+        for _ in range(int(0.6 / self.dt)):
+            self.j.on_pressure(12, 0.35 + random.uniform(-0.02, 0.02))
+            time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 2)
+
     def test_fixvel_never_chokes(self):
         # a sustained cymbal hold in FixVel is a hit, never a choke
         choked = []

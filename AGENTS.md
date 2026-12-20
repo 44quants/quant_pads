@@ -227,17 +227,31 @@ simulator tests, don't just eyeball it:
 - RETRIG_S=35ms is the membrane-bounce guard; it also caps true
   double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
   independent of the strike path and must stay that way.
-- **FixVel's edge trigger needs the speed gate (FIXVEL_MIN_SLOPE).**
-  A pure level-edge machine-guns on a resting finger: muscles settle
-  and correct with slow drift (0.05-0.15 over 100-300ms), the running
-  minimum edge_ref tracks the downward half of each adjustment, and
-  the upward half re-crosses +STRIKE_P — 'a couple of hits per rest'
-  (user-reported, regression-tested). White noise (±0.02) can never
-  cross the edge, which is why noise-only simulations miss this. What
-  drift can never do is rise FAST: 3/s is a fraction of the laziest
-  real tap and several times any muscle settle. A rejected rise must
-  consume nothing — not armed, not the retrigger guard — or the real
-  hit gets eaten.
+- **The FixVel trigger is a redesign proven against 230 real hits —
+  every piece of it is a measured bug fix, do not regress:**
+  - The edge references the rate-capped smoothed pressure
+    (smooth + STRIKE_P). The cap (5/s) follows muscle-speed rest
+    changes but can never chase a strike's 100+/s rise — an
+    uncapped fast tracker chases small presses just enough to EAT
+    them; a slow one machine-guns its whole convergence window.
+    Never reference the running noise minimum (noise dips drag the
+    edge down and noise pops re-fire it) or a slow EMA unaided.
+  - The smooth update must happen at on_pressure ENTRY, before the
+    re-arm early-return — same bug class as the _prev_p lesson.
+  - Stability detection must compare SMOOTHED pressure: raw ±0.02
+    sensor noise spans 0.04 peak-to-peak, wider than any useful
+    band — raw comparison never proves stability in real noise, so
+    the baseline snap never fires.
+  - The speed-gate slope measurement must be STATELESS: a fixed
+    4ms window. The dip-walk overextends into the noise floor and
+    measures presses-from-rest attenuated enough to die to the
+    gate; a tracked breakout timestamp goes stale exactly in
+    convergence windows. Over 4ms noise can fake at most ~10/s
+    (its whole amplitude is 0.04), real contact is always faster.
+  - FIXVEL_MIN_SLOPE 20/s sits in the measured gap: echo hits
+    cluster 3-19/s, intentional presses populate 40+ (journal
+    histogram). Config key fixvel_min_slope. Sparse in-window
+    history gets benefit-of-doubt (a fast strike by construction).
 - Jam owns NO transport LEDs: play/rec/erase are control/audio
   hardware-colored LEDs whose last state persists across a mode
   switch unless jam explicitly darkens them in update_buttons.

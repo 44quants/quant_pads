@@ -41,10 +41,13 @@ VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
 HIST_MS = 30            # pressure history window for slope
 GRAB_P = 0.28           # pressure a grab must reach to choke
 GRAB_HOLD_S = 0.09      # held this long, it's a grab not a strike
-FIXVEL_MIN_SLOPE = 3.0  # pressure/sec: the slowest rise that is still a
-                        # strike. Muscle settling on a resting finger
-                        # moves at a fraction of this; the laziest real
-                        # tap is several times faster
+FIXVEL_MIN_SLOPE = 20.0  # pressure/sec: the slowest rise that is still
+                         # a strike. Measured on real playing (230-hit
+                         # journal): echo hits from settling muscles
+                         # cluster densely at 3-19/s, intentional
+                         # presses — even light ones, a light touch is
+                         # still fast contact — populate 40+. The gap
+                         # is the floor's home
 XTALK_MS = 12.0         # crosstalk correlation window: vibration hits
                         # land within milliseconds of the strike that
                         # shook the board; flams start at 15-20ms
@@ -69,7 +72,7 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
                  "grabbed", "peak", "tail_clear", "baseline",
-                 "stable_ref", "stable_since", "edge_ref")
+                 "stable_ref", "stable_since", "smooth", "smooth_at")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -82,7 +85,8 @@ class _PadState:
         self.baseline = 0.0
         self.stable_ref = 0.0
         self.stable_since = 0.0
-        self.edge_ref = 0.0
+        self.smooth = 0.0
+        self.smooth_at = 0.0
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
@@ -117,7 +121,7 @@ class JamMode:
     def _load_cfg(self) -> dict:
         cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
                "vel_gamma": VEL_GAMMA, "master": engine.MASTER_GAIN,
-               "fixed_velocity": 1.0,
+               "fixed_velocity": 1.0, "fixvel_min_slope": FIXVEL_MIN_SLOPE,
                "layer_soft": 0.32, "layer_mid": 0.62, "layer_hard": 0.95}
         try:
             with open(JAM_CONFIG, "rb") as fh:
@@ -179,8 +183,24 @@ class JamMode:
             # low pressure never reaches it and no grab ever fires
             st.tail_clear = True
             st.held_since = None
-        if p < st.edge_ref:
-            st.edge_ref = p
+        # the smoothed pressure feeds both the strike edge and the
+        # stability detector, and it is RATE-LIMITED, not a plain EMA:
+        # muscle-speed rest-level changes (settling, leaning — 1-2/s)
+        # it follows within tens of ms, but a strike's ballistic rise
+        # (100+/s) it can never chase — the edge stays anchored at the
+        # pre-strike rest level and every real press crosses it, while
+        # noise pops and settling meanders never rise +STRIKE_P above
+        # their own mean. An un-capped EMA chases small presses just
+        # enough to eat them; a slow one machine-guns the whole
+        # convergence window. Both bugs were measured, not theorized.
+        # Updates happen here at entry: anywhere later the re-arm
+        # early-return skips them exactly when pressure is low.
+        if st.smooth_at:
+            cap = 5.0 * min(0.05, now - st.smooth_at)
+            step = (p - st.smooth) * 0.05
+            st.smooth += max(-cap, min(cap, step))
+        st.smooth_at = now
+
         st.hist.append((now, p))
         cutoff = now - HIST_MS / 1000
         while len(st.hist) > 1 and st.hist[0][0] < cutoff:
@@ -201,14 +221,13 @@ class JamMode:
         # lean-then-strike work at ANY resting pressure — a fixed or
         # peak-only threshold dies the first time a finger is placed
         # firmly, because the fall never reaches it.
-        st.baseline += (p - st.baseline) * 0.0043
+        st.baseline += (p - st.baseline) * 0.01
         rearm = st.baseline + 0.35 * max(0.0, st.peak - st.baseline)
         if p <= max(RESET_P, rearm):
             st.armed = True
             st.grabbed = False
             st.held_since = None
             st.peak = 0.0 if p <= RESET_P else p
-            st.edge_ref = p
             return
         # resting IS stability: pressure sitting inside a narrow band
         # for 120ms is a finger at rest whatever its level — the
@@ -221,14 +240,27 @@ class JamMode:
         # deep lean, which is exactly what must never happen. A
         # cymbal grab still chokes through the grab path; re-arming
         # under the hold is harmless because the hold makes no edges.
-        if abs(p - st.stable_ref) > 0.03:
-            st.stable_ref = p
+        # stability must be measured on SMOOTHED pressure: raw ±0.02
+        # sensor noise spans 0.04 peak-to-peak — wider than any useful
+        # band — so comparing raw samples never proves stability in
+        # real noise, the baseline snap never happens, and the strike
+        # edge sits inside the noise for the EMA's whole convergence
+        # time (the machine-gun window, journal-verified). The fast
+        # EMA shrinks the noise spread ~6x; a 0.02 band on it is real
+        # movement, not noise.
+        if abs(st.smooth - st.stable_ref) > 0.02:
+            st.stable_ref = st.smooth
             st.stable_since = now
         elif now - st.stable_since > 0.12 and st.stable_since:
             st.armed = True
             st.grabbed = False
             st.peak = p
-            st.edge_ref = p
+            # snap the baseline to the proven rest level. The EMA
+            # would take ~130ms to converge here on its own, and
+            # until it did the strike edge would sit inside the
+            # resting pressure — the first strike after a deep lean
+            # eaten, exactly what must never happen
+            st.baseline = st.smooth
         # the cymbal grab: a strike's pressure is gone in milliseconds,
         # a grab is pressure HELD — firm press sustained past
         # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all.
@@ -263,15 +295,20 @@ class JamMode:
             # crosses anything, while even the fastest real strike
             # always crosses upward. The retrigger guard alone keeps
             # membrane bounce from machine-gunning doubles.
-            # the edge references the running minimum since the last
-            # re-arm: a finger parked on the pad rests ABOVE the
-            # absolute strike threshold, and a fixed level would
-            # never edge again — every hit eaten, the exact thing
-            # this mode exists not to do. The minimum of a resting
-            # level IS the resting level — no convergence lag, unlike
-            # the EMA baseline — and noise wobble (±0.02) never
-            # reaches +STRIKE_P above it.
-            edge = st.edge_ref + STRIKE_P
+            # the edge references the fast-smoothed pressure — the
+            # noise mean at whatever level the finger actually rests.
+            # Two rejected alternatives, both journal-verified bugs:
+            # the running MINIMUM tracks noise dips downward, leaving
+            # the edge ~0.03 above rest so every noise pop re-fires;
+            # the slow baseline EMA needs 130ms+ to converge after
+            # any rest-level change — exactly when the user presses —
+            # and noise machine-guns the whole window. smooth's tau
+            # (~27ms) converges to a new rest within ~30ms of it
+            # forming, yet lags far behind any real strike's ballistic
+            # rise, so strikes cross while noise and drift never can:
+            # noise can't rise +STRIKE_P above its own mean, and slow
+            # drift is chased upward by the edge itself.
+            edge = st.smooth + STRIKE_P
             if not st.armed or p < edge or prev_p >= edge:
                 return
             # the edge alone is not enough: resting pressure is not a
@@ -283,37 +320,49 @@ class JamMode:
             # intentional tap is ballistic. Measure the rise out of
             # its dip (the same walk DynVel uses) and reject anything
             # slower than a fraction of the slowest real strike.
-            base_p, t0 = p, now
+            # slope over a fixed short window — the measurement must
+            # be STATELESS. Every stateful variant failed measurably:
+            # the dip-walk overextends into the noise floor and
+            # measures presses-from-rest attenuated enough to die to
+            # the gate; a tracked breakout time goes stale exactly in
+            # the convergence windows and eats real strikes. Over 4ms
+            # the truth is simple: a real press — even a feather, a
+            # light touch is still fast contact — rises far; ±0.02
+            # sensor noise can never sustain more than ~10/s of
+            # apparent slope (its whole amplitude is 0.04); settling
+            # meanders are slow by definition.
+            dt, base_p, seen = 0.004, p, 0
             for t, hp in reversed(st.hist):
-                if hp < base_p:
-                    base_p, t0 = hp, t
-                elif hp > base_p + 0.02:
+                if now - t > 0.004:
                     break
-            slope = 0.0
-            if base_p < p:
-                dt = max(0.0008, now - t0)
-                slope = (p - base_p) / dt
-                if slope < FIXVEL_MIN_SLOPE:
-                    # slow drift/settle — never a strike. Not consuming
-                    # anything: the pad stays armed, the retrigger
-                    # guard unspent, so the real hit is never eaten.
-                    return
-            elif len(st.hist) >= 2:
-                return
-            else:
-                # sparse stream: the rise vanished into a report gap —
-                # such a strike IS fast by construction (one report
-                # period, same benefit-of-doubt as DynVel). Estimating
-                # matters: 0 would make the hardest hits invisible as
-                # crosstalk references
+                if hp != p or seen:
+                    base_p, dt = hp, max(0.0015, now - t)
+                seen += 1
+            slope = max(0.0, p - base_p) / dt
+            if seen < 2:
+                # nothing but the strike's own sample inside the
+                # window: the rise vanished into a report gap, and
+                # such a strike is fast by construction — benefit of
+                # the doubt, same as DynVel. (Hist LENGTH proves
+                # nothing — samples can be dense yet older than the
+                # window, which is exactly how a fast first strike
+                # after idle presents.)
                 slope = p / 0.0015
+            if slope < float(self._cfg.get("fixvel_min_slope",
+                                           FIXVEL_MIN_SLOPE)):
+                # slow drift/settle — never a strike. Not consuming
+                # anything: the pad stays armed, the retrigger
+                # guard unspent, so the real hit is never eaten.
+                if self._cfg.get("debug_velocity"):
+                    print(f"jam slow: pad{idx} slope={slope:.0f}/s "
+                          f"rejected", flush=True)
+                return
             if now - st.fired_at < RETRIG_S:
                 st.armed = False
                 return
             st.armed = False
             st.fired_at = now
             st.tail_clear = False
-            st.edge_ref = p
             vel = min(1.0, float(self._cfg.get("fixed_velocity", 1.0)))
             xt = self._xtalk(idx, slope, now)
             if xt is not None:
