@@ -66,10 +66,10 @@ KITS: list[dict] = [
         "name": "ACOUSTIC",
         "color": (80, 55, 10),         # woody amber
         "pads": lay(
-            v(synth.cymbal, 0.3, CYMBALS, tune=0.9, sustain=1.8,
-              gain=0.9),
-            v(synth.cymbal, 0.68, CYMBALS, tune=1.05, sustain=1.5,
-              decay=0.8, gain=0.9),
+            v(synth.cymbal_acoustic, 0.3, CYMBALS, tune=0.9,
+              sustain=1.3, gain=0.9),
+            v(synth.cymbal_acoustic, 0.68, CYMBALS, tune=1.1,
+              sustain=1.05, decay=0.85, gain=0.9),
             v(synth.tambourine, 0.6, tune=1.1),
             v(synth.shaker, 0.62, tune=0.9, gain=1.2),
             v(synth.tom_acoustic, 0.4, pitch=1.35),
@@ -82,17 +82,19 @@ KITS: list[dict] = [
             v(synth.tambourine, 0.62),
             v(synth.kick_acoustic, 0.5),
             v(synth.snare_acoustic, 0.5),
-            v(synth.hat_closed, 0.66, HATS, tune=0.92, gain=1.2),
-            v(synth.hat_open, 0.7, HATS, tune=0.92, gain=1.2),
+            v(synth.hat_acoustic, 0.66, HATS, tune=0.92, gain=1.2),
+            v(synth.hat_acoustic, 0.7, HATS, tune=0.92, open_hat=1.0,
+              gain=1.2),
         ),
     },
     {
         "name": "PERCUSSION",
         "color": (10, 70, 25),         # green, the latin shelf
         "pads": lay(
-            v(synth.cymbal, 0.35, CYMBALS, sustain=1.2, gain=0.8),
-            v(synth.cymbal, 0.65, CYMBALS, tune=1.2, sustain=1.1,
-              decay=0.7, gain=0.8),
+            v(synth.cymbal_acoustic, 0.35, CYMBALS, sustain=1.0,
+              gain=0.8),
+            v(synth.cymbal_acoustic, 0.65, CYMBALS, tune=1.2,
+              sustain=0.9, decay=0.7, gain=0.8),
             v(synth.claves, 0.6),
             v(synth.claves, 0.55, tune=1.2, gain=0.9),
             v(synth.conga, 0.4, pitch=1.3),
@@ -141,10 +143,10 @@ KITS: list[dict] = [
         "name": "BOOM BAP",
         "color": (55, 30, 50),         # dusty mauve
         "pads": lay(
-            v(synth.cymbal, 0.35, CYMBALS, tune=0.75, sustain=1.1,
-              gain=0.7),
-            v(synth.cymbal, 0.65, CYMBALS, tune=0.9, sustain=0.9,
-              decay=0.6, gain=0.7),
+            v(synth.cymbal_acoustic, 0.35, CYMBALS, tune=0.75,
+              sustain=0.9, gain=0.7),
+            v(synth.cymbal_acoustic, 0.65, CYMBALS, tune=0.9,
+              sustain=0.8, decay=0.6, gain=0.7),
             v(synth.claves, 0.6, tune=0.9),
             v(synth.cowbell, 0.55, tune=0.75, gain=0.8),
             v(synth.tom_acoustic, 0.4, pitch=1.2, decay=0.7),
@@ -162,10 +164,10 @@ KITS: list[dict] = [
             v(synth.snare_acoustic, 0.5, tune=0.88, decay=0.7,
               snappy=0.6, gain=1.05),
             # dull dark hats
-            v(synth.hat_closed, 0.66, HATS, tune=0.7, decay=0.8,
+            v(synth.hat_acoustic, 0.66, HATS, tune=0.7, decay=0.8,
               gain=1.1),
-            v(synth.hat_open, 0.7, HATS, tune=0.7, decay=0.7,
-              gain=1.1),
+            v(synth.hat_acoustic, 0.7, HATS, tune=0.7, decay=0.7,
+              open_hat=1.0, gain=1.1),
         ),
     },
     {
@@ -200,10 +202,10 @@ KITS: list[dict] = [
         "name": "HOUSE",
         "color": (70, 10, 60),         # club purple
         "pads": lay(
-            v(synth.cymbal, 0.35, CYMBALS, sustain=1.5),
+            v(synth.cymbal_acoustic, 0.35, CYMBALS, sustain=1.2),
             # the ride is the star of this kit: bright and long
-            v(synth.cymbal, 0.65, CYMBALS, tune=1.2, sustain=1.4,
-              decay=0.9, gain=1.1),
+            v(synth.cymbal_acoustic, 0.65, CYMBALS, tune=1.2,
+              sustain=1.15, decay=0.9, gain=1.1),
             v(synth.claves, 0.6),
             v(synth.cowbell, 0.55, tune=1.05),
             v(synth.tom, 0.4, pitch=1.35, decay=0.9),

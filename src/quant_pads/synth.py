@@ -128,6 +128,87 @@ def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
     return x.astype(np.float32)
 
 
+# -- naturalness infrastructure ----------------------------------------------
+# What makes synthesized drums scream "computer" is not the parts but
+# the perfection: every hit identical, every envelope exact, and a
+# vacuum where the room should be. Real drums vary — stick lands in a
+# slightly different spot, tension fluctuates — and they sound IN a
+# space. Two cheap, fully-vectorized fixes baked into render time.
+
+
+def _vary(depth: float = 1.0) -> tuple[float, float]:
+    """Per-hit round-robin micro-variation: (pitch_mult, decay_mult).
+    A drummer never hits the same way twice; a sampler that does is
+    the machine-gun effect. ±1% pitch and ±5% decay are each inaudible
+    solo and decisive in a roll. depth scales for voices that should
+    stay machine-tight (808) vs human (acoustic)."""
+    pitch = float(np.exp(_rng.normal(0, 0.006 * depth)))
+    dec = float(np.exp(_rng.normal(0, 0.045 * depth)))
+    return pitch, dec
+
+
+def _room_ir(n: int = int(0.09 * SR)) -> np.ndarray:
+    """Small-room impulse response: the direct sound's neighbours —
+    a few discrete early reflections inside 30ms (floor, walls, the
+    kit itself) then a dense exponentially-decaying diffuse tail.
+    Lengths and levels shaped by ear-in-the-literature: ERs -12..-18dB,
+    tail RT60-ish 120ms, bandpassed — rooms don't reflect much air."""
+    ir = np.zeros(n, dtype=np.float64)
+    t = _t(n)
+    # early reflections: discrete taps, diminishing
+    for ms, amp in ((4.7, 0.42), (8.9, 0.34), (13.1, 0.28), (19.7, 0.22),
+                    (27.3, 0.16)):
+        ir[int(ms / 1000 * SR)] += amp
+    # diffuse tail: decaying noise, tau ~25ms, under the ERs
+    tail = noise(n).astype(np.float64) * np.exp(-t / 0.025)
+    tail *= 0.16
+    # fade the tail in after the ERs so the dense part doesn't
+    # smear the attack
+    fade = np.clip((t - 0.012) / 0.012, 0, 1)
+    ir += tail * fade
+    # bandpass the room: energy roughly 250-6000 — real rooms are dark
+    spec = np.fft.rfft(ir)
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    gain = np.interp(freqs, [0, 180, 300, 2500, 6000, 9000],
+                     [0.0, 0.4, 1.0, 1.0, 0.35, 0.0])
+    ir = np.fft.irfft(spec * gain, n)
+    return (ir / max(1e-9, np.max(np.abs(ir)))).astype(np.float32)
+
+
+_ROOM = _room_ir()
+_ROOM_SPEC: np.ndarray | None = None
+
+
+def roomify(x: np.ndarray, amount: float) -> np.ndarray:
+    """Bake a small room into a voice at render time — convolution is
+    linear, so convolving each voice with the same IR is EXACTLY the
+    mix played in that room, and it costs nothing realtime. amount is
+    the wet level relative to dry (0.1-0.2 is a small live room)."""
+    if amount <= 0.001:
+        return x
+    global _ROOM_SPEC
+    n = len(x) + len(_ROOM) - 1
+    nf = _fast_n(n)
+    if _ROOM_SPEC is None or len(_ROOM_SPEC) != nf // 2 + 1:
+        _ROOM_SPEC = np.fft.rfft(_ROOM, nf)
+    wet = np.fft.irfft(np.fft.rfft(x, nf) * _ROOM_SPEC, nf)[:len(x)]
+    return (x + wet.astype(np.float32) * amount).astype(np.float32)
+
+
+def roomify_attack(x: np.ndarray, amount: float,
+                   window_ms: float = 150.0) -> np.ndarray:
+    """Room where the ear can hear it: the transient and early body.
+    Convolving a whole ring-out doubles the FFT size for a diffuse
+    improvement nobody can hear under the tail itself."""
+    if amount <= 0.001:
+        return x
+    k = min(len(x), int(window_ms / 1000 * SR))
+    wet = roomify(x[:k], amount)
+    out = x.copy()
+    out[:k] = wet[:k]
+    return out
+
+
 # -- voices: v in 0..1, params per kit --------------------------------------
 # Each returns mono f32. Duration heuristics keep cymbals long and
 # drums tight; _trim drops what decayed to nothing.
@@ -160,11 +241,12 @@ def kick_808(v: float, tune: float = 1.0, decay: float = 1.0,
     steeply."""
     # the ring is 50dB down at tau*5.81 — beyond that is render cost
     # without sound; 1.1s stays the musical ceiling
+    pv, dv = _vary(0.45)
     n = _fast_n(min(int(1.1 * SR * decay),
                         int((130 * decay * 5.81 + 25) / 1000 * SR)))
-    f = 55.0 * tune
-    body = _ring(n, f, 130 * decay, sigh=0.05 + 0.11 * v, sigh_ms=350,
-                 knock_ms=4.0)
+    f = 55.0 * tune * pv
+    body = _ring(n, f, 130 * decay * dv, sigh=0.05 + 0.11 * v,
+                 sigh_ms=350, knock_ms=4.0)
     # pulse shaper's click contribution, levelled by `attack`
     cn = int(0.008 * SR)
     c = shape_noise(cn, [(1500, 0.0), (3500, 1.0), (7000, 0.4),
@@ -178,9 +260,10 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
              click: float = 1.0, drive: float = 0.3) -> np.ndarray:
     """Tighter, harder, more attack — pitch drop is faster and the
     click is a real transient; a bit of tanh drive by default."""
+    pv, dv = _vary(0.45)
     n = int(0.7 * SR * decay)
-    f = 55.0 * tune
-    body = _ring(n, f, (200 - 40 * v) * decay,
+    f = 55.0 * tune * pv
+    body = _ring(n, f, (200 - 40 * v) * decay * dv,
                  sigh=0.08 + 0.12 * v, sigh_ms=90, knock_ms=3.0)
     cn = int(0.015 * SR)
     c = shape_noise(cn, [(2000, 0.0), (4500, 1.0), (10000, 0.6),
@@ -193,25 +276,49 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
 
 
 def kick_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                  **_: float) -> np.ndarray:
-    """Membrane modes, not a resonator: the beater's thump excites
-    inharmonic Bessel-ratio partials that die at different rates —
-    plus the low boom mode doing most of the work. Velocity moves
-    tension: hard hits start sharper and settle."""
-    n = int(0.8 * SR * decay)
-    f = 60.0 * tune
-    modes = ((1.0, 300, 1.0), (1.59, 150, 0.35), (2.14, 90, 0.22),
-             (2.65, 60, 0.1))
+                  room: float = 0.16, **_: float) -> np.ndarray:
+    """A real membrane, after the Synth Secrets physics (Gordon Reid,
+    SoS Jan 2002): the modes are quasi-harmonic — evenly spaced but
+    shifted off integer ratios; the lowest mode is DOUBLED (the two
+    membranes coupled through the trapped air produce two frequencies
+    for the 0,1 mode) and the few-Hz beat between them is the slow
+    organic wobble no single sine ever has. The pitch drop is
+    quadratic in strike force — displacement stretches the membrane
+    by its square, so hard hits start sharper and bend down more:
+    velocity IS the pitch envelope depth. Plus round-robin variation
+    and a small room baked in."""
+    pv, dv = _vary(1.0)
+    n = _fast_n(int(0.9 * SR * decay * dv))
+    f = 62.0 * tune * pv
+    # quasi-harmonic series: measured spacing ~43Hz shifted +7 — as
+    # ratios against a 55-ish fundamental that is even spacing, not
+    # integer multiples. Amplitudes fall fast with mode number;
+    # decays are near-constant across partials but not identical —
+    # identical is what sounds computer
+    bend = 0.05 + 0.16 * v * v       # pitch drop depth ∝ displacement²
     out = np.zeros(n, dtype=np.float32)
-    for ratio, tau, amp in modes:
-        out += amp * _damped_sine(n, f * ratio * (1 + 0.08 * v),
-                                  tau * decay * (1 - 0.15 * v),
-                                  f0_ratio=1.0 + 0.1 * v, sigh_ms=20)
-    # beater snap: felt mallet on skin — bandpassed noise transient
-    cn = int(0.02 * SR)
-    snap = shape_noise(cn, [(800, 0), (2200, 1), (5000, 0.5),
-                            (9000, 0)]) * exp_decay(cn, 3.5)
-    out[:cn] += snap * (0.25 + 0.45 * v)
+    # the doubled 0,1 mode: two membranes + trapped air split it;
+    # a few Hz apart, they beat — the slow wobble of a real drum
+    beat_hz = 2.6 + _rng.uniform(-0.5, 0.9)
+    for ratio, tau, amp in ((1.0, 280, 1.0),):
+        out += amp * 0.62 * _damped_sine(n, f * ratio, tau * decay * dv,
+                                         f0_ratio=1.0 + bend, sigh_ms=32)
+        out += amp * 0.55 * _damped_sine(n, f * ratio + beat_hz,
+                                         tau * 0.92 * decay * dv,
+                                         f0_ratio=1.0 + bend, sigh_ms=32)
+    # upper partials: quasi-harmonic spacing ~x1.86/x2.72/x3.58
+    for ratio, tau, amp in ((1.86, 150, 0.30), (2.72, 95, 0.17),
+                            (3.58, 60, 0.09)):
+        out += amp * _damped_sine(n, f * ratio, tau * decay * dv,
+                                  f0_ratio=1.0 + bend * 0.8, sigh_ms=28)
+    # the beater click: hundreds of short-lived HF partials — shaped
+    # noise burst, harder hits brighter (velocity opens the filter)
+    cn = int(0.018 * SR)
+    edge = 1800 + 1400 * v
+    click = shape_noise(cn, [(600, 0), (edge, 1), (edge * 2.2, 0.5),
+                             (9000, 0)]) * exp_decay(cn, 3.2)
+    out[:cn] += click * (0.2 + 0.42 * v)
+    out = roomify_attack(out, room * (0.6 + 0.4 * v))
     return _trim(_norm(out, 0.88 + 0.1 * v))
 
 
@@ -222,10 +329,12 @@ def snare_808(v: float, tune: float = 1.0, decay: float = 1.0,
     lower dying to a tenth in 63ms (tau 27), upper in 44 (tau 19),
     wires' noise at ~5kHz falling to a tenth in 124ms (tau 54).
     tone is the networks' balance: 19dB down at 0, level at 100."""
+    pv, dv = _vary(0.45)
     n = int(0.45 * SR * decay)
     ratio = 0.11 + 0.89 * tone           # 19dB down .. unity
-    drum = (_ring(n, 238 * tune, 27 * decay, sigh=0.04 + 0.06 * v) +
-            ratio * _ring(n, 476 * tune, 19 * decay,
+    drum = (_ring(n, 238 * tune * pv, 27 * decay * dv,
+                  sigh=0.04 + 0.06 * v) +
+            ratio * _ring(n, 476 * tune * pv, 19 * decay * dv,
                           sigh=0.04 + 0.06 * v))
     wires = shape_noise(n, [(2500, 0), (4500, 1.0), (6500, 1.0),
                             (9000, 0.2), (14000, 0)]) \
@@ -235,24 +344,79 @@ def snare_808(v: float, tune: float = 1.0, decay: float = 1.0,
     return _trim(_norm(out, 0.5 + 0.4 * v))
 
 
+def _rattle(n: int, v: float, decay: float) -> np.ndarray:
+    """The snare cables: not smooth noise but a nonlinear chatter.
+    The head and cables part company and re-collide at random times —
+    each collision a small impact. Modelled as impact-weighted noise:
+    an amplitude envelope that fluctuates randomly (the cable hits)
+    over the overall energy decay, with bandwidth growing with strike
+    force — measured fact: soft hits barely excite the snare at all,
+    hard hits widen the modes into a complex noise spectrum."""
+    x = noise(n)
+    # random impact structure: smoothed noise gate that chatters —
+    # the envelope never settles to smooth, that's the point
+    t = _t(n)
+    ch = noise(n)
+    # smooth the chatter control heavily: impact rate ~300-500/s
+    k = 24
+    kernel = np.hanning(k)
+    kernel /= kernel.sum()
+    ch = np.convolve(ch, kernel, mode="same")
+    ch = np.clip(ch * 3.2, -1, 1)
+    # overall energy decay of the rattle
+    env = exp_decay(n, (90 - 20 * v) * decay)
+    # chatter is multiplicative — bursts of contact
+    am = (0.55 + 0.75 * np.clip(ch, 0, None)).astype(np.float32)
+    return (x * am * env).astype(np.float32)
+
+
 def snare_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                   snappy: float = 0.8, **_: float) -> np.ndarray:
-    """Head modes + the wires' broadband rattle; hard hits choke the
-    head slightly and drive the wires harder — the velocity split is
-    most of the realism."""
-    n = int(0.5 * SR * decay)
-    f = 195 * tune
-    head = (_damped_sine(n, f * (1 + 0.05 * v), 70 * decay) +
-            0.5 * _damped_sine(n, f * 1.59, 42 * decay) +
-            0.3 * _damped_sine(n, f * 2.3, 25 * decay))
-    wires = shape_noise(n, [(3000, 0), (5500, 1), (9000, 0.9),
-                            (15000, 0.2)]) \
-        * _amp_env(n, 0.4, (95 - 25 * v) * decay)
-    crack = shape_noise(int(0.008 * SR), [(2500, 0), (4000, 1),
-                                          (7000, 0.4), (10000, 0)]) \
-        * exp_decay(int(0.008 * SR), 1.2)
-    out = head * 0.7 + wires * snappy * (0.35 + 0.5 * v)
-    out[:len(crack)] += crack * 0.8 * v
+                   snappy: float = 0.8, room: float = 0.18,
+                   **_: float) -> np.ndarray:
+    """The measured physics (SoS Mar 2002): the drum without wires is
+    two quasi-harmonic series plus the DOUBLED 0,1 modes (~180/330Hz)
+    that decay twice as fast as everything else — that's the depth
+    that dies early. The cables are a band-limited noise generator
+    hitting the head at random times. And the velocity split is the
+    whole instrument: SOFT hits are mode-dominated (tonal, the wires
+    barely move), HARD hits are noise-dominated with wider peaks.
+    Round-robin and room on top."""
+    pv, dv = _vary(1.0)
+    n = _fast_n(int(0.55 * SR * decay * dv))
+    f = 195 * tune * pv
+    bend = 0.03 + 0.08 * v * v
+    # the 0,1 pair: depth that dies at twice the rate
+    deep = (0.8 * _damped_sine(n, f * 0.92, 34 * decay * dv,
+                               f0_ratio=1 + bend, sigh_ms=18) +
+            0.55 * _damped_sine(n, f * 1.7, 30 * decay * dv,
+                                f0_ratio=1 + bend, sigh_ms=18))
+    # the longer series: shell-coupled modes living twice as long
+    body = (_damped_sine(n, f, 68 * decay * dv,
+                         f0_ratio=1 + bend, sigh_ms=22) +
+            0.45 * _damped_sine(n, f * 1.53, 48 * decay * dv,
+                                f0_ratio=1 + bend, sigh_ms=22) +
+            0.25 * _damped_sine(n, f * 2.32, 30 * decay * dv,
+                                f0_ratio=1 + bend, sigh_ms=22))
+    tonal = deep + body
+    # the wires: chatter noise, bandwidth and level scale with force
+    wires = _rattle(n, v, decay)
+    cutoff = 4200 + 3800 * v
+    spec = np.fft.rfft(wires)
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    lp = np.interp(freqs, [0, cutoff, cutoff * 1.8, 16000],
+                   [1.0, 1.0, 0.15, 0.0])
+    hp = np.clip((freqs / 2400) ** 1.5, 0, 1)
+    wires = np.fft.irfft(spec * lp * hp, n).astype(np.float32)
+    # velocity split — THE realism: tonal dominates soft, noise hard
+    noise_share = snappy * (0.12 + 0.75 * v ** 1.4)
+    tone_share = 0.85 - 0.35 * v ** 1.2
+    # stick crack: the attack transient, brighter when harder
+    cn = int(0.008 * SR)
+    crack = shape_noise(cn, [(2500, 0), (4000 + 1500 * v, 1),
+                             (8000, 0.4), (11000, 0)]) * exp_decay(cn, 1.2)
+    out = tonal * tone_share + wires * noise_share * 1.4
+    out[:cn] += crack * (0.3 + 0.6 * v)
+    out = roomify_attack(out, room * (0.55 + 0.45 * v))
     return _trim(_norm(out, 0.75 + 0.2 * v))
 
 
@@ -268,8 +432,9 @@ def clap(v: float, tune: float = 1.0, decay: float = 1.0,
     # the retriggered VCA dominates the first 30ms — the rattly clap
     # character is bursts standing ~3:1 over the room tail
     env = 0.3 * exp_decay(n, 52 * decay)
-    for off, amp in ((0, 1.0), (0.011, 0.85), (0.022, 0.7)):
-        start = int(off * SR)
+    j1, j2 = _rng.uniform(-0.0025, 0.0025, 2)
+    for off, amp in ((0, 1.0), (0.011 + j1, 0.85), (0.022 + j2, 0.7)):
+        start = max(0, int(off * SR))
         env[start:] += amp * exp_decay(n - start, 2.6)
     out = x * env * (0.7 + 0.3 * v)
     return _trim(_norm(out, 0.8 + 0.2 * v))
@@ -279,9 +444,10 @@ def rimshot(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
     """Two networks at 1670/455Hz struck and stopped within 10ms —
     the shortest sound the 808 makes; the swing-type VCA bends the
     peaks, adding harmonics. High-passed at 300Hz: clicks, not thumps."""
+    pv, dv = _vary(0.5)
     n = int(0.1 * SR)
-    ring = (_ring(n, 1670 * tune, 4.3) +
-            0.45 * _ring(n, 455 * tune, 4.3))
+    ring = (_ring(n, 1670 * tune * pv, 4.3 * dv) +
+            0.45 * _ring(n, 455 * tune * pv, 4.3 * dv))
     tick = shape_noise(n, [(2000, 0), (5000, 1), (9000, 0.3),
                            (14000, 0)]) * exp_decay(n, 2.0)
     out = np.tanh((ring * 0.9 + tick * 0.35) * 1.7).astype(np.float32)
@@ -429,6 +595,128 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
                        0.55 + 0.25 * v))
 
 
+# -- acoustic metals ----------------------------------------------------------
+# The 808's square bank is the right model OF THE 808 — but it is a
+# comb: six harmonic series, regular and periodic, and that regularity
+# is exactly what the ear files under "computer". Real cymbals are
+# chaotic plates: hundreds of inharmonic modes, dense over ~3kHz,
+# excited differently every hit. Modelled here as spectrally shaped
+# noise — fresh random realization per hit, so round-robin comes free
+# — with narrow resonance peaks at fixed plate modes whose per-hit
+# amplitudes dance (the strike point picks which modes sing).
+
+# fixed mode positions for a crash-ish plate: sparse low hum modes,
+# then density growing with frequency — proportions loosely after
+# measured cymbal spectra
+_CRASH_MODES = (tuple(f for f in (297, 413, 559, 731, 887)) +
+                tuple(1100 + 3900 * (i / 23) ** 1.35 for i in range(24)) +
+                tuple(5300 + 6800 * (i / 29) ** 1.2 for i in range(30)))
+_HAT_MODES = (tuple(f * 1.9 for f in (297, 413, 559)) +
+              tuple(3200 + 5200 * (i / 17) ** 1.3 for i in range(18)) +
+              tuple(8700 + 5300 * (i / 21) ** 1.15 for i in range(22)))
+
+
+def _plate_spec(n: int, modes: tuple[float, ...], tune: float,
+                bright: float, rng_depth: float = 1.0) -> np.ndarray:
+    """The plate's magnitude ENVELOPE over rfft bins: base brightness
+    curve plus a resonance peak at each mode, each peak's gain
+    randomized per hit — which modes the strike point wakes. Peaks
+    are written into narrow slices only: 59 full-width triangles cost
+    more than the FFTs they shape."""
+    freqs = np.fft.rfftfreq(n, 1 / SR)
+    base = np.interp(freqs,
+                     [0, 250 * tune, 900 * tune, 3200 * tune,
+                      7000 * tune, 12000, 16000],
+                     [0.0, 0.25, 0.8, 1.0, 0.9 * bright, 0.5 * bright,
+                      0.1 * bright])
+    bin_hz = SR / n
+    pos = np.searchsorted(freqs, np.asarray(modes) * tune)
+    amps = np.exp(_rng.normal(0, 0.55 * rng_depth, len(modes))) * 0.85
+    for c, m, amp in zip(pos, modes, amps):
+        width_hz = m * tune * 0.025
+        w = max(2, int(width_hz / bin_hz))
+        lo, hi = max(0, c - w), min(len(freqs), c + w + 1)
+        idx = np.arange(lo, hi)
+        base[lo:hi] += (1 - np.abs(idx - c) / w) * amp
+    return freqs, base
+
+
+def cymbal_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
+                    sustain: float = 1.0, room: float = 0.22,
+                    **_: float) -> np.ndarray:
+    """A real crash: the stick's broadband burst, then the plate's
+    modes ringing down at band-dependent rates — the shimmer is the
+    dense high modes beating against each other, free in the noise.
+    Harder hits are brighter and wash longer; no two hits share a
+    noise realization or a mode-excitation pattern. Structure is one
+    rfft + three band irffts, nothing wasted in between."""
+    pv, dv = _vary(0.6)
+    n = _fast_n(int(min(2.8, 1.5 * decay * sustain) * SR))
+    bright = 0.75 + 0.45 * v
+    freqs, base = _plate_spec(n, _CRASH_MODES, tune * pv, bright)
+    spec = np.fft.rfft(noise(n)) * base
+    lp1 = 1 - np.clip((freqs / 1400) ** 2, 0, 1)
+    hp = np.clip((freqs / 4200) ** 2, 0, 1)
+    bp = (1 - lp1) - hp
+    low = np.fft.irfft(spec * lp1, n).astype(np.float32)
+    mid = np.fft.irfft(spec * bp, n).astype(np.float32)
+    high = np.fft.irfft(spec * hp, n).astype(np.float32)
+    wash_tau = (300 + 120 * v) * decay * sustain * dv
+    out = (low * exp_decay(n, wash_tau * 1.35) +
+           mid * exp_decay(n, wash_tau) +
+           high * exp_decay(n, wash_tau * 0.45))
+    # normalize pre-burst so hit level is velocity-driven, not
+    # noise-realization-driven
+    peak = np.max(np.abs(out))
+    if peak > 0:
+        out /= peak
+    # the crash attack: a few ms of full-spectrum burst
+    cn = int(0.012 * SR)
+    burst = shape_noise(cn, [(900, 0), (3000, 1), (8000, 0.9),
+                             (14000, 0.3)]) * exp_decay(cn, 2.6)
+    out[:cn] += burst * (0.4 + 0.6 * v) * 1.1
+    out = np.tanh(out * 1.25).astype(np.float32)
+    # the room matters on the transient — the wash is already as
+    # diffuse as any room could make it; convolve only the first
+    # 150ms and let the tail carry itself. Huge cost save, no
+    # audible difference.
+    if room > 0.001:
+        k = min(len(out), int(0.15 * SR))
+        wet = roomify(out[:k], room * (0.5 + 0.5 * v))
+        out[:k] = wet[:k]
+    return _trim(_norm(out, 0.55 + 0.3 * v))
+
+
+def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
+                 open_hat: float = 0.0, room: float = 0.14,
+                 **_: float) -> np.ndarray:
+    """The hats are small plates: same physics, higher modes, and the
+    pedal decides the ring — closed chokes to ~30ms of tick, open
+    washes. open_hat blends the two so one voice serves both pads."""
+    pv, dv = _vary(0.6)
+    long_ms = (26 + 340 * open_hat) * decay * dv
+    n = _fast_n(int(min(1.2, long_ms / 1000 * 5.81 + 0.05) * SR))
+    bright = 0.8 + 0.4 * v
+    freqs, base = _plate_spec(n, _HAT_MODES, tune * pv, bright)
+    spec = np.fft.rfft(noise(n)) * base
+    x = np.fft.irfft(spec, n).astype(np.float32)
+    peak = np.max(np.abs(x))
+    if peak > 0:
+        x /= peak
+    env = exp_decay(n, long_ms / 5.81)
+    # the chick: the edge strike's metallic tick in the first ms
+    cn = int(0.005 * SR)
+    chick = shape_noise(cn, [(3500, 0), (7000, 1), (11000, 0.5),
+                             (15000, 0)]) * exp_decay(cn, 1.0)
+    out = x * env
+    out[:cn] += chick * (0.5 + 0.5 * v) * 0.8
+    if room > 0.001:
+        k = min(len(out), int(0.1 * SR))
+        wet = roomify(out[:k], room * (0.5 + 0.5 * v))
+        out[:k] = wet[:k]
+    return _trim(_norm(out, 0.5 + 0.3 * v))
+
+
 def tom(v: float, tune: float = 1.0, decay: float = 1.0,
         pitch: float = 1.0, **_: float) -> np.ndarray:
     """The bass drum's network tuned higher: sigh starts ~5% high,
@@ -438,7 +726,9 @@ def tom(v: float, tune: float = 1.0, decay: float = 1.0,
     f = 130 * pitch * tune
     # higher networks damp sooner: service-manual taus fit 8000/f —
     # 185Hz falls to a tenth in 100ms, 135 in 130, 90 in 200
-    tau = min(120.0, 8000.0 / f) * decay * (1 - 0.1 * v)
+    pv, dv = _vary(0.5)
+    f = f * pv
+    tau = min(120.0, 8000.0 / f) * decay * dv * (1 - 0.1 * v)
     body = _ring(n, f, tau,
                  sigh=0.05 + 0.15 * v, sigh_ms=120, knock_ms=4.0)
     breath = shape_noise(n, [(0, 0.4), (1500, 1), (3000, 0.2),
@@ -448,19 +738,27 @@ def tom(v: float, tune: float = 1.0, decay: float = 1.0,
 
 
 def tom_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                 pitch: float = 1.0, **_: float) -> np.ndarray:
-    n = int(0.55 * SR * decay)
-    f = 140 * pitch * tune
+                 pitch: float = 1.0, room: float = 0.16,
+                 **_: float) -> np.ndarray:
+    pv, dv = _vary(1.0)
+    n = _fast_n(int(0.55 * SR * decay * dv))
+    f = 140 * pitch * tune * pv
+    bend = 0.06 + 0.1 * v * v
     out = np.zeros(n, dtype=np.float32)
-    for ratio, tau, amp in ((1.0, 160, 1.0), (1.59, 95, 0.4),
-                            (2.14, 55, 0.2)):
-        out += amp * _damped_sine(n, f * ratio * (1 + 0.06 * v),
-                                  tau * decay, f0_ratio=1.15,
-                                  sigh_ms=25)
+    # doubled low mode — the coupling beat is the organic wobble
+    beat_hz = 2.2 + _rng.uniform(-0.4, 0.8)
+    out += 0.6 * _damped_sine(n, f, 160 * decay * dv,
+                              f0_ratio=1.0 + bend, sigh_ms=25)
+    out += 0.45 * _damped_sine(n, f + beat_hz, 150 * decay * dv,
+                               f0_ratio=1.0 + bend, sigh_ms=25)
+    for ratio, tau, amp in ((1.59, 95, 0.4), (2.14, 55, 0.2)):
+        out += amp * _damped_sine(n, f * ratio, tau * decay * dv,
+                                  f0_ratio=1.0 + bend * 0.85, sigh_ms=22)
     cn = int(0.01 * SR)
-    stick = shape_noise(cn, [(1200, 0), (3000, 1), (6000, 0)]) \
+    stick = shape_noise(cn, [(1200, 0), (3000 + 800 * v, 1), (6000, 0)]) \
         * exp_decay(cn, 2.0)
-    out[:cn] += stick * 0.35 * v
+    out[:cn] += stick * (0.2 + 0.3 * v)
+    out = roomify_attack(out, room * (0.6 + 0.4 * v))
     return _trim(_norm(out, 0.75 + 0.2 * v))
 
 
@@ -469,10 +767,11 @@ def conga(v: float, tune: float = 1.0, pitch: float = 1.0,
     """The 808 swaps the tom network for smaller parts: rings higher
     and shorter (hi/mid/lo at 400/280/185Hz), sighs less, no noise
     under it. pitch scales around the mid conga; slap transient on top."""
+    pv, dv = _vary(0.8)
     n = int(0.45 * SR)
-    f = 280 * pitch * tune
-    out = (_ring(n, f, 43, sigh=0.02 + 0.05 * v, sigh_ms=60) +
-           0.4 * _ring(n, f * 1.55, 25, sigh=0.02))
+    f = 280 * pitch * tune * pv
+    out = (_ring(n, f, 43 * dv, sigh=0.02 + 0.05 * v, sigh_ms=60) +
+           0.4 * _ring(n, f * 1.55, 25 * dv, sigh=0.02))
     cn = int(0.012 * SR)
     slap = shape_noise(cn, [(2000, 0), (4500, 1), (8000, 0)]) \
         * exp_decay(cn, 2.2)
@@ -537,7 +836,9 @@ VOICES = {
     "snare_808": snare_808, "snare_acoustic": snare_acoustic,
     "clap": clap, "rimshot": rimshot, "claves": claves,
     "cowbell": cowbell, "hat_closed": hat_closed, "hat_open": hat_open,
-    "cymbal": cymbal, "tom": tom, "tom_acoustic": tom_acoustic,
+    "cymbal": cymbal, "cymbal_acoustic": cymbal_acoustic,
+    "hat_acoustic": hat_acoustic,
+    "tom": tom, "tom_acoustic": tom_acoustic,
     "conga": conga, "shaker": shaker, "tambourine": tambourine,
     "zap": zap, "blip": blip,
 }
