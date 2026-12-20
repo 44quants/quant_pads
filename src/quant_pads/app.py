@@ -677,14 +677,19 @@ class App:
                 print(f"mode worker: {e}",
                       file=sys.stderr, flush=True)
 
-    def _switch_mode(self) -> None:
-        """CONTROL button: cycle the enabled modes."""
+    def _switch_mode(self, direction: int = 1) -> None:
+        """CONTROL button: cycle the enabled modes. SHIFT+CONTROL
+        cycles backward — with three modes the long way round is
+        two presses, and backing out of a wrong mode should be one."""
         old = self._mode
         try:
             i = self._modes.index(old)
         except ValueError:
-            i = -1
-        self._mode = self._modes[(i + 1) % len(self._modes)]
+            # unknown position (mode disabled while active): forward
+            # restarts at the first mode, backward at the last —
+            # symmetric ends of the same cycle
+            i = -1 if direction > 0 else 0
+        self._mode = self._modes[(i + direction) % len(self._modes)]
         self._splash_until = time.time() + 1.5
         self._screen_hash = [None, None]
         # drop in-flight gestures so a half-finished hold/jog can't
@@ -712,7 +717,10 @@ class App:
             return                      # locked: only the dimmer works
         if name == "control":
             if down:
-                self._switch_mode()
+                # SHIFT+CONTROL reverses the cycle. The chord reads
+                # shift-first like any modifier, and shift_held()
+                # lags at most one report behind that press.
+                self._switch_mode(-1 if self.dev.shift_held() else 1)
             return
         if self._mode == "jam":
             # jam owns every other button in its mode — including PLAY,

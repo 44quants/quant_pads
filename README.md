@@ -67,8 +67,9 @@ Erase button                 -> triple-press: unload every loaded ollama
                                 VRAM sweep; confirmed by one orange
                                 all-pads flash (erase's led is white-only)
 
- CONTROL button               -> switch mode: Hypr Control <-> Hypr Audio
-                                 (see "Hypr Audio mode" below)
+ CONTROL button               -> cycle modes forward: Control -> Audio
+                                 -> Jam (see "Hypr Audio mode" below);
+                                 SHIFT+CONTROL cycles backward
 
  Jog wheel                    -> cycles every app: monitors A->H,
                                  workspaces ascending inside each, windows
@@ -136,9 +137,11 @@ everything else is dimmed.
 
 ## Hypr Audio mode
 
-`CONTROL` cycles the modes: **Hypr Control** (the workspace controller
-above — the default) → **Hypr Audio** (media center) → **Hypr Jam**
-(the drum machine) → back. Any mode can be unplugged from the cycle —
+`CONTROL` cycles the modes forward: **Hypr Control** (the workspace
+controller above — the default) → **Hypr Audio** (media center) →
+**Hypr Jam** (the drum machine) → back; `SHIFT`+`CONTROL` walks the
+same cycle backward — one press back out of a mode you overshot.
+Any mode can be unplugged from the cycle —
 see `modes.toml` below. On each switch the screens clear, the left LCD
 shows the mode name and the right plays a short animation (~1.5s).
 
