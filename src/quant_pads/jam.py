@@ -45,6 +45,15 @@ FIXVEL_MIN_SLOPE = 3.0  # pressure/sec: the slowest rise that is still a
                         # strike. Muscle settling on a resting finger
                         # moves at a fraction of this; the laziest real
                         # tap is several times faster
+XTALK_MS = 12.0         # crosstalk correlation window: vibration hits
+                        # land within milliseconds of the strike that
+                        # shook the board; flams start at 15-20ms
+XTALK_RATIO = 0.25      # weaker than this fraction of a simultaneous
+                        # hit's slope = board-shake, not intention.
+                        # Conservative: intentional simultaneous hits
+                        # (kick+hat, snare+crash — groove constants)
+                        # differ far less than 4x in force, and losing
+                        # one is worse than a phantom
 
 # knobs 1-6: which voice parameter each edits on the last-hit pad.
 # Encoder indices: 0 is the jog wheel, knobs are 1-8 (knob 8 is the
@@ -98,6 +107,7 @@ class JamMode:
         # PAD MODE button toggles; session-only, always starts fixed.
         self._padmode = "fix"
         self._prev_p = [0.0] * 16
+        self._recent: list[tuple[float, int, float]] = []  # xtalk feed
         self._drive = 1.0            # knob-7 master drive, session-only
         self._last_hit_pad = -1
         # per-(kit, pad) knob-edit offsets — session-only sound design
@@ -138,6 +148,20 @@ class JamMode:
         pads = kits.KITS[kit_idx]["pads"]
         return [0 <= i < len(pads) and pads[i].get("group", -1) >= 0
                 for i in range(16)]
+
+    def _xtalk(self, idx: int, slope: float, now: float):
+        """Board-shake crosstalk: a hard strike vibrates the whole
+        unit, and shaken neighbors edge within milliseconds of the
+        real hit. The discriminator is simultaneity PLUS weakness —
+        an intentional double (the kick+crash accent) is comparable
+        force on both pads, membrane shake is a fraction of it.
+        Returns the suppressing hit (t, pad, slope) or None."""
+        cutoff = now - XTALK_MS / 1000
+        self._recent = [h for h in self._recent if h[0] >= cutoff]
+        for h in self._recent:
+            if h[1] != idx and slope < h[2] * XTALK_RATIO:
+                return h
+        return None
 
     def on_pressure(self, idx: int, p: float) -> None:
         """Continuous pressure feed (reader thread). Slope capture:
@@ -265,15 +289,24 @@ class JamMode:
                     base_p, t0 = hp, t
                 elif hp > base_p + 0.02:
                     break
+            slope = 0.0
             if base_p < p:
                 dt = max(0.0008, now - t0)
-                if (p - base_p) / dt < FIXVEL_MIN_SLOPE:
+                slope = (p - base_p) / dt
+                if slope < FIXVEL_MIN_SLOPE:
                     # slow drift/settle — never a strike. Not consuming
                     # anything: the pad stays armed, the retrigger
                     # guard unspent, so the real hit is never eaten.
                     return
             elif len(st.hist) >= 2:
                 return
+            else:
+                # sparse stream: the rise vanished into a report gap —
+                # such a strike IS fast by construction (one report
+                # period, same benefit-of-doubt as DynVel). Estimating
+                # matters: 0 would make the hardest hits invisible as
+                # crosstalk references
+                slope = p / 0.0015
             if now - st.fired_at < RETRIG_S:
                 st.armed = False
                 return
@@ -282,9 +315,21 @@ class JamMode:
             st.tail_clear = False
             st.edge_ref = p
             vel = min(1.0, float(self._cfg.get("fixed_velocity", 1.0)))
+            xt = self._xtalk(idx, slope, now)
+            if xt is not None:
+                # board shake, not intention — the vibration consumed
+                # the pad's armed state (it was a real pressure event)
+                # but it must not sound. Logged: the suppression stream
+                # IS the calibration data for window/ratio tuning.
+                if self._cfg.get("debug_velocity"):
+                    print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
+                          f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
+                          f"dt={1000 * (now - xt[0]):.1f}ms", flush=True)
+                return
             if self._cfg.get("debug_velocity"):
-                print(f"jam hit: pad{idx} FIXVEL vel={vel:.2f}",
-                      flush=True)
+                print(f"jam hit: pad{idx} FIXVEL slope={slope:.0f}/s "
+                      f"vel={vel:.2f}", flush=True)
+            self._recent.append((now, idx, slope))
             self._fire(idx, vel, now)
             return
         if not st.armed or p < STRIKE_P:
@@ -364,12 +409,21 @@ class JamMode:
                 vel = float(self._cfg["layer_mid"])
             else:
                 vel = float(self._cfg["layer_hard"])
+        if fired:
+            xt = self._xtalk(idx, slope, now)
+            if xt is not None:
+                fired = False
+                if self._cfg.get("debug_velocity"):
+                    print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
+                          f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
+                          f"dt={1000 * (now - xt[0]):.1f}ms", flush=True)
         if self._cfg.get("debug_velocity"):
             print(f"jam hit: pad{idx} p={p:.3f} rise={dt*1000:.1f}ms "
                   f"slope={slope:.0f}/s vel={vel:.2f}"
                   f"{'' if fired else ' (phantom)'}", flush=True)
         if fired:
             st.tail_clear = False
+            self._recent.append((now, idx, slope))
             self._fire(idx, vel, now)
 
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:

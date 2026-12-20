@@ -625,3 +625,93 @@ class EngineLogicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrosstalkTest(unittest.TestCase):
+    """Board-shake crosstalk: hitting one pad hard vibrates the unit,
+    and shaken neighbors edge within milliseconds. The suppression
+    must kill those — and NEVER eat intentional simultaneous hits:
+    kick+hat, snare+crash are groove constants (user requirement)."""
+
+    def setUp(self):
+        self.j = make_jam(padmode="fix")
+        self.fired = []
+        self.j._fire = lambda idx, vel, when: self.fired.append(
+            (idx, vel))
+        self.dt = 1 / 750.0
+
+    def _hit(self, idx, peak, rise_ms):
+        # leading zeros: the real pressure stream is continuous, the
+        # dip-walk needs the baseline history reality always provides
+        for _ in range(3):
+            self.j.on_pressure(idx, 0.0)
+            time.sleep(self.dt)
+        steps = max(1, int(rise_ms / self.dt / 1000))
+        for i in range(steps):
+            self.j.on_pressure(idx, peak * (i + 1) / steps)
+            time.sleep(self.dt)
+        self.j.on_pressure(idx, 0.0)
+        time.sleep(self.dt)
+
+    def _duo(self, pad_a, peak_a, pad_b, peak_b, lag_ms):
+        """Two simultaneous strikes fed in lockstep — the way reality
+        streams both pads at once. pad_b's rise starts lag_ms after
+        pad_a's; timing between fire events is exact, unpolluted by
+        the baseline padding."""
+        rise = [0.0] * 4
+        steps = 2
+        for pad, peak in ((pad_a, peak_a), (pad_b, peak_b)):
+            for _ in range(3):
+                self.j.on_pressure(pad, 0.0)
+                time.sleep(self.dt)
+        lag_steps = max(1, round(lag_ms / self.dt / 1000))
+        # interleave: a rises from step 0, b from step lag_steps
+        for s in range(steps + lag_steps):
+            if s < steps:
+                self.j.on_pressure(pad_a, peak_a * (s + 1) / steps)
+            if s >= lag_steps:
+                self.j.on_pressure(pad_b,
+                                   peak_b * (s - lag_steps + 1) / steps)
+            time.sleep(self.dt)
+        for pad in (pad_a, pad_b):
+            self.j.on_pressure(pad, 0.0)
+        time.sleep(self.dt)
+
+    def test_simultaneous_weak_hit_suppressed(self):
+        # hard snare, and 4ms later the shaken neighbor edges at a
+        # small fraction of the force — crosstalk, must not sound
+        self._duo(13, 0.9, 9, 0.10, lag_ms=4)
+        time.sleep(0.05)
+        pads = [p for p, _ in self.fired]
+        self.assertEqual(pads, [13])
+
+    def test_simultaneous_real_double_both_fire(self):
+        # snare+crash accent — both struck with real force. A hit
+        # at half the neighbor's slope is an intentional softer
+        # hand, never board shake: BOTH must sound
+        self._duo(13, 0.9, 0, 0.5, lag_ms=4)
+        time.sleep(0.05)
+        pads = sorted(p for p, _ in self.fired)
+        self.assertEqual(pads, [0, 13])
+
+    def test_kick_hat_groove_survives(self):
+        # the pattern the user warned about: kick and hat together,
+        # over and over — a whole groove of simultaneous doubles
+        for _ in range(4):
+            self._duo(12, 0.8, 14, 0.45, lag_ms=3)
+            time.sleep(0.2)
+        self.assertEqual(len(self.fired), 8)
+
+    def test_weak_hit_alone_fires(self):
+        # no simultaneous neighbor — a feather touch is a real touch
+        self._hit(9, 0.10, 3.0)
+        time.sleep(0.05)
+        self.assertEqual(len(self.fired), 1)
+
+    def test_weak_hit_outside_window_fires(self):
+        # 30ms later is a flam, not a shake — outside the window
+        self._hit(13, 0.9, 3.0)
+        time.sleep(0.030)
+        self._hit(9, 0.10, 3.0)
+        time.sleep(0.05)
+        self.assertEqual(len(self.fired), 2)

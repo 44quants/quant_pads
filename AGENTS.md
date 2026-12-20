@@ -241,6 +241,19 @@ simulator tests, don't just eyeball it:
 - Jam owns NO transport LEDs: play/rec/erase are control/audio
   hardware-colored LEDs whose last state persists across a mode
   switch unless jam explicitly darkens them in update_buttons.
+- **Crosstalk suppression is ratio-based, never a floor** (XTALK_MS/
+  XTALK_RATIO in jam.py): board shake edges within milliseconds of
+  the strike that caused it, at a fraction of its force. Intentional
+  simultaneous hits (kick+hat, snare+crash — groove constants, the
+  user warned explicitly) differ far less in force and MUST survive.
+  A suppression that eats real doubles is worse than the phantom.
+  Every suppression is logged (`jam xtalk:`) with both slopes and
+  dt — that stream is the calibration data for tuning the constants.
+  Sparse-history strikes get an estimated slope (p/0.0015), not 0 —
+  a zero slope makes the hardest hits invisible as references.
+- Test-choreography trap: simultaneous-pad scenarios must interleave
+  the pressure feeds in lockstep; sequential feeding inflates the
+  inter-fire interval past the xtalk window and tests nothing.
 
 ## Pad modes (FixVel/DynVel)
 
