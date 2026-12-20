@@ -2114,6 +2114,9 @@ class App:
         reader.start()
         threading.Thread(target=self._sleep_watch, daemon=True).start()
         self.splash()
+        # boot greeting: the same HYPR CONTROL splash a mode switch
+        # plays — the pads say 'ready' the way they do everywhere else
+        self._splash_until = time.time() + 1.5
         last_poll = 0.0
 
         while not self.stop.is_set():
@@ -2125,6 +2128,9 @@ class App:
                     break
                 print(f"reconnected on {self.dev.path}", flush=True)
                 self._screen_hash = [None, None]
+                # a re-plugged unit is the same user-facing moment as
+                # a boot: blank screens, pads back — greet like it
+                self._splash_until = time.time() + 1.5
 
             now = time.time()
             if self._follow_at and now >= self._follow_at:
