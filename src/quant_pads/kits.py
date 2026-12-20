@@ -258,6 +258,26 @@ _ORDER = ["BOX-8", "TECHNO-9", "ACOUSTIC", "BOOM BAP", "PERCUSSION",
 KITS.sort(key=lambda k: _ORDER.index(k["name"]))
 
 
+# short display names per pad slot for the peek-mode pad map.
+# Positional by default — the slots ARE the layout — but voices that
+# fundamentally break the slot family override (a conga is never a
+# kick, wherever it sits).
+_POSITION_LABELS = [
+    "CRASH", "RIDE", "PRC2", "PRC3",
+    "TOMH", "TOMM", "TOML", "COWB",
+    "RIM", "CLAP", "SHAK", "TAMB",
+    "KICK", "SNARE", "HATC", "HATO",
+]
+_VOICE_LABELS = {
+    "conga": "CONGA", "zap": "ZAP", "blip": "BLIP", "claves": "CLAV",
+}
+
+
+def pad_label(kit_idx: int, pad: int) -> str:
+    fn = KITS[kit_idx]["pads"][pad]["fn"].__name__
+    return _VOICE_LABELS.get(fn, _POSITION_LABELS[pad])
+
+
 # pad visual families for the idle LED guide — dim colors per slot
 FAMILY = [
     "cymbal", "cymbal", "perc", "perc",

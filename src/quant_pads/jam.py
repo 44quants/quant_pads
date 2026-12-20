@@ -56,7 +56,7 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
                  "grabbed", "peak", "tail_clear", "baseline",
-                 "stable_ref", "stable_since")
+                 "stable_ref", "stable_since", "edge_ref")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -69,6 +69,7 @@ class _PadState:
         self.baseline = 0.0
         self.stable_ref = 0.0
         self.stable_since = 0.0
+        self.edge_ref = 0.0
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
@@ -87,6 +88,12 @@ class JamMode:
         self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
+        # FixVel is the default mode: edge-triggered full-level pads —
+        # fast finger drumming where nothing may be eaten. DynVel is
+        # the expressive mode: three discrete velocity layers. The
+        # PAD MODE button toggles; session-only, always starts fixed.
+        self._padmode = "fix"
+        self._prev_p = [0.0] * 16
         self._drive = 1.0            # knob-7 master drive, session-only
         self._last_hit_pad = -1
         # per-(kit, pad) knob-edit offsets — session-only sound design
@@ -95,7 +102,9 @@ class JamMode:
 
     def _load_cfg(self) -> dict:
         cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
-               "vel_gamma": VEL_GAMMA, "master": engine.MASTER_GAIN}
+               "vel_gamma": VEL_GAMMA, "master": engine.MASTER_GAIN,
+               "fixed_velocity": 1.0,
+               "layer_soft": 0.32, "layer_mid": 0.62, "layer_hard": 0.95}
         try:
             with open(JAM_CONFIG, "rb") as fh:
                 cfg.update(tomllib.load(fh))
@@ -134,12 +143,16 @@ class JamMode:
         now = time.monotonic()
         st = self._pst[idx]
         st.pressure = p
+        prev_p = self._prev_p[idx]
+        self._prev_p[idx] = p
         if p < GRAB_P:
             # the tail is clear — a hold from here is a fresh gesture.
             # This must run before the re-arm early-return below, or
             # low pressure never reaches it and no grab ever fires
             st.tail_clear = True
             st.held_since = None
+        if p < st.edge_ref:
+            st.edge_ref = p
         st.hist.append((now, p))
         cutoff = now - HIST_MS / 1000
         while len(st.hist) > 1 and st.hist[0][0] < cutoff:
@@ -167,22 +180,27 @@ class JamMode:
             st.grabbed = False
             st.held_since = None
             st.peak = 0.0 if p <= RESET_P else p
+            st.edge_ref = p
             return
         # resting IS stability: pressure sitting inside a narrow band
         # for 120ms is a finger at rest whatever its level — the
         # strike/re-arm arithmetic can never prove it (a sustained
         # rest above the re-arm level is indistinguishable from a
         # strike's peak otherwise, and the pad dies after one hit).
-        # Below GRAB_P only: a cymbal grab is a deliberate steady hold
-        # and must not re-arm into phantom hits mid-choke.
-        if p < GRAB_P:
-            if abs(p - st.stable_ref) > 0.03:
-                st.stable_ref = p
-                st.stable_since = now
-            elif now - st.stable_since > 0.12 and st.stable_since:
-                st.armed = True
-                st.grabbed = False
-                st.peak = p
+        # No GRAB_P gate: firing requires an edge (FixVel) or rise
+        # evidence (DynVel) either way, and a steady hold has neither
+        # — the gate only managed to kill the first strike after a
+        # deep lean, which is exactly what must never happen. A
+        # cymbal grab still chokes through the grab path; re-arming
+        # under the hold is harmless because the hold makes no edges.
+        if abs(p - st.stable_ref) > 0.03:
+            st.stable_ref = p
+            st.stable_since = now
+        elif now - st.stable_since > 0.12 and st.stable_since:
+            st.armed = True
+            st.grabbed = False
+            st.peak = p
+            st.edge_ref = p
         # the cymbal grab: a strike's pressure is gone in milliseconds,
         # a grab is pressure HELD — firm press sustained past
         # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all.
@@ -192,7 +210,13 @@ class JamMode:
         # since the strike is the strike's own tail, not a grab —
         # otherwise every firm hit chokes itself 90ms in. A real grab
         # is a second gesture: the finger must come off first.
-        if p >= GRAB_P and st.tail_clear and self._chokable[idx]:
+        # grab-choke is a DynVel feature only. In FixVel every press
+        # is a hit by design — a grab-press would retrigger the cymbal
+        # at full level, and the hit/tail evidence collapses; the
+        # user's prime directive for the mode is that hits always
+        # ring. Purity over cleverness: no choke in FixVel.
+        if self._padmode == "dyn" and p >= GRAB_P and st.tail_clear \
+                and self._chokable[idx]:
             if st.held_since is None:
                 st.held_since = now
             elif (not st.grabbed
@@ -202,6 +226,39 @@ class JamMode:
                     self._flash[idx] = 0.35
         else:
             st.held_since = None
+        if self._padmode == "fix":
+            # FixVel — the simple mode. Edge-triggered at the strike
+            # threshold: every touch that crosses it sounds, full
+            # level, no slope measurement, no floors. Edge — not
+            # level — is what makes resting pressure safe: a finger
+            # parked on the pad holds a constant level and never
+            # crosses anything, while even the fastest real strike
+            # always crosses upward. The retrigger guard alone keeps
+            # membrane bounce from machine-gunning doubles.
+            # the edge references the running minimum since the last
+            # re-arm: a finger parked on the pad rests ABOVE the
+            # absolute strike threshold, and a fixed level would
+            # never edge again — every hit eaten, the exact thing
+            # this mode exists not to do. The minimum of a resting
+            # level IS the resting level — no convergence lag, unlike
+            # the EMA baseline — and noise wobble (±0.02) never
+            # reaches +STRIKE_P above it.
+            edge = st.edge_ref + STRIKE_P
+            if not st.armed or p < edge or prev_p >= edge:
+                return
+            if now - st.fired_at < RETRIG_S:
+                st.armed = False
+                return
+            st.armed = False
+            st.fired_at = now
+            st.tail_clear = False
+            st.edge_ref = p
+            vel = min(1.0, float(self._cfg.get("fixed_velocity", 1.0)))
+            if self._cfg.get("debug_velocity"):
+                print(f"jam hit: pad{idx} FIXVEL vel={vel:.2f}",
+                      flush=True)
+            self._fire(idx, vel, now)
+            return
         if not st.armed or p < STRIKE_P:
             return
         # slope from the dip this rise grew out of — NOT necessarily
@@ -261,6 +318,24 @@ class JamMode:
             # double-tap lands firmer or later
             floor = max(floor, BOUNCE_VEL)
         fired = vel >= floor
+        if fired:
+            # three distinct layers — the velocity split you can
+            # actually aim for mid-groove. The split reads the RAW
+            # force ratio (slope/slope_ref), not the gamma-lifted
+            # velocity: gamma exists to lift soft hits in continuous
+            # response, and letting it lift them INTO the mid layer
+            # would destroy 'soft taps stay quiet'. Bottom fifth of
+            # force is the soft layer, top fifth the hard, and the
+            # middle three-fifths the default groove level — inside
+            # a layer the level is fixed (distinctness is the point)
+            # while round-robin keeps hits alive.
+            raw = slope / self._cfg["slope_ref"]
+            if raw < 0.2:
+                vel = float(self._cfg["layer_soft"])
+            elif raw < 0.8:
+                vel = float(self._cfg["layer_mid"])
+            else:
+                vel = float(self._cfg["layer_hard"])
         if self._cfg.get("debug_velocity"):
             print(f"jam hit: pad{idx} p={p:.3f} rise={dt*1000:.1f}ms "
                   f"slope={slope:.0f}/s vel={vel:.2f}"
@@ -283,6 +358,10 @@ class JamMode:
                 self._chokable = self._chokable_table(gi)
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
+        elif name == "pad_mode":
+            self._padmode = "dyn" if self._padmode == "fix" else "fix"
+            print(f"jam: pad mode {self._padmode.upper()}VEL",
+                  flush=True)
         elif name == "play":
             # reserved: sequencer transport (phase 3) — flash for now
             self._flash = [0.5] * 16
@@ -397,7 +476,10 @@ class JamMode:
                 self.dev.set_group_rgb(gi, 0, 0, 0)
 
     def update_buttons(self) -> None:
-        pass                    # CONTROL stays lit; nothing else yet
+        # PAD MODE lit = DynVel active. The LED is single-color
+        # hardware — white is the only cyan it knows.
+        self.dev.set_button_led("pad_mode",
+                                1.0 if self._padmode == "dyn" else 0.0)
 
     # -- screens ------------------------------------------------------------------
 
@@ -463,18 +545,31 @@ class JamMode:
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         if half == 0:
-            c.text(4, 4, "HYPR JAM", self.font)
-            c.text(4, 16, f"kit {kits.KITS[self._kit]['name']}",
-                   self.font_s)
-            rows = ("CRASH RIDE  PRC2 PRC3", "TOMH TOMM TOML COWB",
-                    "RIM  CLAP  SHAK TAMB", "KICK SNARE HATC HATO")
-            for i, r in enumerate(rows):
-                c.text(4, 30 + i * 8, r, self.font_s)
+            # the pad map: 16 rectangles in the physical layout, each
+            # naming its sound — full screen, because this is what
+            # the peek is FOR. A pad flashing under a hit inverts.
+            cw, ch = lcd.WIDTH // 4, lcd.HEIGHT // 4
+            for i in range(16):
+                col, row = i % 4, i // 4
+                x, y = col * cw, row * ch
+                hot = self._flash[i] > 0.15
+                if hot:
+                    c.fill_rect(x + 1, y + 1, cw - 2, ch - 2)
+                else:
+                    c.frame_rect(x + 1, y + 1, cw - 2, ch - 2)
+                label = kits.pad_label(self._kit, i)
+                tw = len(label) * (self.font_s.width + 1)
+                c.text(x + (cw - tw) // 2,
+                       y + (ch - self.font_s.height) // 2,
+                       label, self.font_s, on=not hot)
         else:
-            c.text(4, 4, "A-H = kits", self.font_s)
-            c.text(4, 14, "knob7 = volume", self.font_s)
-            c.text(4, 24, "knob8 = dim", self.font_s)
-            c.text(4, 34, "pads = velocity", self.font_s)
+            mode = "DYNVEL" if self._padmode == "dyn" else "FIXVEL"
+            c.text(4, 4, f"kit: {kits.KITS[self._kit]['name']}",
+                   self.font_s)
+            c.text(4, 16, f"PAD MODE btn = {mode}", self.font_s)
+            c.text(4, 28, "A-H = kits", self.font_s)
+            c.text(4, 40, "jog = vol, knob7 = drive", self.font_s)
+            c.text(4, 52, "knobs 1-6 edit last hit", self.font_s)
 
     def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
         """The 4x4 pad grid with a hit ripple sweeping through it —

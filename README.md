@@ -239,6 +239,13 @@ published measurements of the real machines.
 - **The cymbal grab**: press a pad firmly and *hold* (~90ms) — whatever
   it has ringing chokes out with a short fade, like palming a cymbal.
   Closed hat chokes open hat too, as drum machines have always done.
+- **PAD MODE toggles the velocity response** — the button lit means
+  **DynVel**: three discrete layers, soft taps quiet in the bottom
+  fifth of force, hard hits loud and bright in the top fifth, and
+  the middle three-fifths the default groove level. Unlit is
+  **FixVel** (the default): every touch fires at full level, no
+  velocity measurement, no choke — fast finger drumming where
+  nothing gets eaten. Grab-choke is a DynVel feature.
 - **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
   snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
   so you shape the kit while you play it. Voices ignore parameters
@@ -246,9 +253,9 @@ published measurements of the real machines.
   in Hypr Audio, through the system's usual volume path with
   on-screen OSD), knob 7 drives the master bus into the soft clipper,
   knob 8 dims the unit.
-- **Left LCD** — the hit grid: a 4×4 mirror of the pads, cells flashing
-  with strike velocity and cooling down, the kit name and your latest
-  knob edits beside it. **Right LCD** — a phosphor-persistence
+- **Left LCD** — the kit name; **SHIFT-peek** shows the pad map:
+  16 labeled rectangles in the physical layout, inverting under hits.
+  **Right LCD** — a phosphor-persistence
   oscilloscope of the master bus with auto-gain (you *see* the kick
   waveform you just struck) plus a stereo peak strip.
 

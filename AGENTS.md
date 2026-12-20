@@ -228,6 +228,27 @@ simulator tests, don't just eyeball it:
   double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
   independent of the strike path and must stay that way.
 
+## Pad modes (FixVel/DynVel)
+
+- FixVel is the DEFAULT: edge-triggered at edge_ref+STRIKE_P where
+  edge_ref is the running pressure minimum since re-arm — never the
+  EMA baseline (convergence lag eats the first strike after a deep
+  lean) and never an absolute level (resting above STRIKE_P means no
+  edges ever — every hit eaten). `_prev_p` updates at on_pressure
+  ENTRY — the re-arm early-return otherwise eats reports and the
+  edge detector goes blind (12/12 rapid-fire tested this).
+- FixVel has NO choke by design: a grab-press is a hit, the hit/tail
+  evidence collapses, and the user's prime directive is hits always
+  ring. Grab-choke is a DynVel feature.
+- DynVel quantizes to 3 layers on the RAW slope ratio (bottom 20%
+  force = layer_soft, mid 60% = layer_mid, top 20% = layer_hard) —
+  NOT the gamma-lifted velocity: gamma lifting soft hits INTO mid
+  would destroy 'soft taps stay quiet'. Floors still read the
+  gamma-lifted vel (bounce data was calibrated against it).
+- PAD MODE button toggles, LED lit = DynVel. The button LED is
+  single-color hardware — cyan is physically impossible.
+- jam.toml keys: fixed_velocity, layer_soft/mid/hard.
+
 ## Jam synthesis — naturalness architecture (post-808-realism round)
 
 The kit realism rests on four pillars, all in synth.py — removing any
