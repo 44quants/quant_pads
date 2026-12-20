@@ -38,6 +38,14 @@ bites.
 - **corked = the truth about playback.** mpv corks on pause; a muted
   tab stays MPRIS "Playing" while its sink-input sits corked. Stream
   state beats status claims.
+- **`audible()` is the playing verdict everywhere** (PLAY LEDs,
+  position ticker): claim "Playing" PLUS an uncorked stream. Two
+  zombie variants otherwise breathe the LED forever: the muted/
+  backgrounded tab (corked stream) and the closed window — chromium's
+  background process keeps the bus name AND its frozen PlaybackStatus
+  registered after the tab's stream is gone entirely. The browser
+  agent (`_browser_media`) deliberately keeps the raw claim — it
+  cares about decode activity, not audibility.
 - Filter-chain sink **monitors can emit silence**
   (`effect_input.qp_eq.monitor` stayed IDLE). To meter EQ'd audio, tap
   the hardware sink's monitor — it's post-EQ anyway.

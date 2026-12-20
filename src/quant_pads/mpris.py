@@ -226,9 +226,27 @@ def status(name: str) -> str:
     return m.group(1) if m else ""
 
 
+def audible(name: str) -> bool:
+    """Truth about audible playback. MPRIS claims lie twice over:
+    a muted or backgrounded tab reports Playing while its sink-input
+    sits corked, and a closed tab leaves the claim behind with no
+    stream at all — the browser's background process keeps the bus
+    name (and its last PlaybackStatus) registered after the window
+    is gone. Playing means the claim PLUS an uncorked stream:
+    corked is the truth about playback."""
+    if name.startswith("stream:"):
+        return status(name) == "Playing"      # already cork-derived
+    if "Playing" not in status(name):
+        return False
+    head = _norm(_head(name))[:5]
+    mine = [c for toks, c, _a, _m, _p in _sink_inputs()
+            if any(head in t for t in toks)]
+    return bool(mine) and not all(mine)
+
+
 def playing() -> bool:
     p = pick_player()
-    return p is not None and status(p) == "Playing"
+    return p is not None and audible(p)
 
 
 def metadata() -> dict:

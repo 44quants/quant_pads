@@ -2157,7 +2157,7 @@ class App:
                     p = mpris.pick_player()
                     self._has_player = p is not None
                     self._player_playing = (
-                        self._has_player and mpris.status(p) == "Playing")
+                        self._has_player and mpris.audible(p))
                     if self.cfg["browser_agent_cpu"] > 0:
                         self._browser_media = any(
                             mpris.status(n) == "Playing"

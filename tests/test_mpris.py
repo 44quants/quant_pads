@@ -142,6 +142,49 @@ class PickPlayerTest(unittest.TestCase):
         self.assertEqual(mpris.pick_player(),
                          MPRIS + "chromium.instance1")
 
+    def test_audible_zombie_player_no_stream(self):
+        # THE BUG: window closed mid-playback — chromium's background
+        # process keeps the bus name registered with PlaybackStatus
+        # frozen at Playing, but the stream died with the tab. The
+        # PLAY LED breathed forever with nothing audible.
+        self._setup(["chromium.instance1"], playing=("chromium",),
+                    streams=[])
+        self.assertEqual(mpris.pick_player(), MPRIS + "chromium.instance1")
+        self.assertFalse(mpris.audible(MPRIS + "chromium.instance1"))
+        self.assertFalse(mpris.playing())
+
+    def test_audible_muted_tab_corked(self):
+        # a muted/backgrounded tab claims Playing while its
+        # sink-input sits corked — claims lie, streams don't
+        self._setup(["chromium.instance1"], playing=("chromium",),
+                    streams=[({"googlechrome"}, False, "chrome", "")])
+        self.assertFalse(mpris.audible(MPRIS + "chromium.instance1"))
+        self.assertFalse(mpris.playing())
+
+    def test_audible_real_playback(self):
+        self._setup(["chromium.instance1"], playing=("chromium",),
+                    streams=[({"googlechrome"}, True, "chrome", "")])
+        self.assertTrue(mpris.audible(MPRIS + "chromium.instance1"))
+        self.assertTrue(mpris.playing())
+        # one corked tab + one live tab: still audible
+        self._setup(["chromium.instance1"], playing=("chromium",),
+                    streams=[({"googlechrome"}, False, "chrome", ""),
+                             ({"googlechrome"}, True, "chrome", "")])
+        self.assertTrue(mpris.audible(MPRIS + "chromium.instance1"))
+
+    def test_audible_paused_is_never_audible(self):
+        self._setup(["chromium.instance1"], playing=(),
+                    streams=[({"googlechrome"}, True, "chrome", "")])
+        self.assertFalse(mpris.audible(MPRIS + "chromium.instance1"))
+
+    def test_audible_bare_streamer_follows_cork(self):
+        self._setup([], streams=[({"mpv"}, True, "mpv", "f - mpv")])
+        self.assertTrue(mpris.audible("stream:mpv"))
+        self.assertTrue(mpris.playing())
+        self._setup([], streams=[({"mpv"}, False, "mpv", "f - mpv")])
+        self.assertFalse(mpris.audible("stream:mpv"))
+        self.assertFalse(mpris.playing())
+
     def test_bare_streamer_is_a_source(self):
         # mpv streams audio but has no MPRIS bus name at all — the
         # sink-input alone makes it the control target
