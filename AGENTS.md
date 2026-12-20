@@ -201,10 +201,18 @@ non-obvious interactions. All of these have regression tests in
 tests/test_jam.py — if you change the logic, extend the strike
 simulator tests, don't just eyeball it:
 
-- **Re-arm is dynamic**: pressure must fall below 35% of the strike's
-  own peak (never near-zero — a resting finger's dead weight reads
-  0.03-0.05 forever, and zero-required re-arming kills the pad after
-  one hit). The peak resets at each re-arm.
+- **Re-arm is dynamic and resting-aware**: pressure must fall most of
+  the way back toward a TRACKING baseline (EMA tau ~300ms) — never
+  near-zero: a resting finger reads 0.03-0.05 forever, a firm lean
+  0.2-0.3+, and any fixed or peak-only threshold eventually sits
+  below the baseline and kills the pad after one hit. There is also
+  a stability re-arm: pressure inside a ±0.03 band for 120ms IS a
+  rest whatever its level (below GRAB_P only — a cymbal grab is a
+  deliberate steady hold and must not re-arm mid-choke).
+- **The rise floor is load-bearing**: noise wobble on a resting finger
+  is ±0.01-0.02 and the stability re-arm would machine-gun phantom
+  taps without it — strikes require ≥0.045 total displacement from
+  the dip. Real ghost notes displace far more; noise never does.
 - **Firing requires rise evidence**: the dynamic re-arm can trigger
   inside the strike's own falling tail — without the dip-walk gate
   (`base_p >= p` => not a strike) the tail machine-guns re-fires all

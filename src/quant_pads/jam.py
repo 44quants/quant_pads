@@ -55,7 +55,8 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
-                 "grabbed", "peak", "tail_clear")
+                 "grabbed", "peak", "tail_clear", "baseline",
+                 "stable_ref", "stable_since")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -65,6 +66,9 @@ class _PadState:
         self.held_since: float | None = None
         self.grabbed = False
         self.tail_clear = True
+        self.baseline = 0.0
+        self.stable_ref = 0.0
+        self.stable_since = 0.0
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
@@ -149,12 +153,36 @@ class JamMode:
         # its own threshold.
         if p > st.peak:
             st.peak = p
-        if p <= max(RESET_P, st.peak * 0.35):
+        # the baseline TRACKS resting pressure (tau ~300ms — a strike's
+        # few ms barely move it, a resting finger owns it). Re-arming
+        # is relative to it: pressure must fall most of the way back
+        # toward wherever the finger actually rests. This is what makes
+        # lean-then-strike work at ANY resting pressure — a fixed or
+        # peak-only threshold dies the first time a finger is placed
+        # firmly, because the fall never reaches it.
+        st.baseline += (p - st.baseline) * 0.0043
+        rearm = st.baseline + 0.35 * max(0.0, st.peak - st.baseline)
+        if p <= max(RESET_P, rearm):
             st.armed = True
             st.grabbed = False
             st.held_since = None
             st.peak = 0.0 if p <= RESET_P else p
             return
+        # resting IS stability: pressure sitting inside a narrow band
+        # for 120ms is a finger at rest whatever its level — the
+        # strike/re-arm arithmetic can never prove it (a sustained
+        # rest above the re-arm level is indistinguishable from a
+        # strike's peak otherwise, and the pad dies after one hit).
+        # Below GRAB_P only: a cymbal grab is a deliberate steady hold
+        # and must not re-arm into phantom hits mid-choke.
+        if p < GRAB_P:
+            if abs(p - st.stable_ref) > 0.03:
+                st.stable_ref = p
+                st.stable_since = now
+            elif now - st.stable_since > 0.12 and st.stable_since:
+                st.armed = True
+                st.grabbed = False
+                st.peak = p
         # the cymbal grab: a strike's pressure is gone in milliseconds,
         # a grab is pressure HELD — firm press sustained past
         # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all.
@@ -203,6 +231,14 @@ class JamMode:
             if len(st.hist) >= 2:
                 return
             base_p, t0 = 0.0, now - 0.0015
+        if p - base_p < 0.045:
+            # noise floor: sensor jitter on a resting finger produces
+            # 1-2-report rises of 0.01-0.03 total displacement — a
+            # real strike, even the softest ghost note, displaces far
+            # more. Without this the stability re-arm turns resting
+            # noise into random phantom taps. Not consuming the
+            # retrigger guard — this was never a strike at all.
+            return
         if now - st.fired_at < RETRIG_S:
             st.armed = False
             return

@@ -142,6 +142,95 @@ class VelocityCaptureTest(unittest.TestCase):
         self.assertEqual(len(self.fired), 2)
 
 
+class RestingStabilityTest(unittest.TestCase):
+    """The firm-resting-finger family: sustained pressure at ANY level
+    must not kill the pad, and sensor noise on a resting finger must
+    not machine-gun. These regress the stability re-arm + rise floor."""
+
+    def setUp(self):
+        self.j = make_jam()
+        self.fired = []
+        self.j._fire = lambda idx, vel, when: self.fired.append(
+            (idx, vel))
+        self.dt = 1 / 750.0
+
+    def _feed(self, idx, p, ms):
+        for _ in range(max(1, int(ms / 1000 / self.dt))):
+            self.j.on_pressure(idx, p)
+            time.sleep(self.dt)
+
+    def _ramp(self, idx, rest):
+        steps = int(0.025 / self.dt)
+        for i in range(steps):
+            self.j.on_pressure(idx, rest * (i + 1) / steps)
+            time.sleep(self.dt)
+
+    def _strike_from_rest(self, idx, peak, rest, rise_ms=4.0,
+                          fall_ms=15.0):
+        steps = max(1, int(rise_ms / 1000 / self.dt))
+        for i in range(steps):
+            self.j.on_pressure(idx, rest + (peak - rest)
+                               * (i + 1) / steps)
+            time.sleep(self.dt)
+        steps_f = max(1, int(fall_ms / 1000 / self.dt))
+        for i in range(steps_f):
+            self.j.on_pressure(idx, peak - (peak - rest)
+                               * (i + 1) / steps_f)
+            time.sleep(self.dt)
+
+    def test_firm_rest_rearms_every_strike(self):
+        # a deliberate lean at 0.25 — sustained pressure far above any
+        # fixed re-arm level. Every strike must fire.
+        self._ramp(12, 0.25)
+        self._feed(12, 0.25, 400)
+        self.fired.clear()
+        for _ in range(3):
+            self._strike_from_rest(12, 0.55, 0.25)
+            self._feed(12, 0.25, 130)
+        self.assertEqual(len(self.fired), 3)
+
+    def test_medium_rest_softer_hits_fire(self):
+        self._ramp(12, 0.15)
+        self._feed(12, 0.15, 400)
+        self.fired.clear()
+        for _ in range(3):
+            self._strike_from_rest(12, 0.45, 0.15)
+            self._feed(12, 0.15, 130)
+        self.assertEqual(len(self.fired), 3)
+
+    def test_constant_rest_no_machine_gun(self):
+        self._ramp(12, 0.2)
+        self.fired.clear()
+        self._feed(12, 0.2, 1500)
+        self.assertEqual(len(self.fired), 0)
+
+    def test_noisy_rest_no_phantoms(self):
+        # +-0.02 sensor jitter on a resting finger, 2.5s exposure:
+        # noise rises are 1-2 reports of tiny displacement — the rise
+        # floor must reject every one of them
+        import random
+        random.seed(7)
+        self._ramp(12, 0.2)
+        self.fired.clear()
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 2.5:
+            self.j.on_pressure(12, 0.2 + random.uniform(-0.02, 0.02))
+            time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 0)
+
+    def test_soft_ghost_notes_survive_rise_floor(self):
+        # gentle deliberate strikes displace far more than noise —
+        # they must still sound, softly
+        self._feed(12, 0.05, 300)
+        self.fired.clear()
+        for _ in range(3):
+            self._strike_from_rest(12, 0.25, 0.05, rise_ms=5)
+            self._feed(12, 0.05, 120)
+        self.assertEqual(len(self.fired), 3)
+        for _, vel in self.fired:
+            self.assertLess(vel, 0.45)    # genuinely quiet
+
+
 class GrabChokeTest(unittest.TestCase):
     def test_held_pressure_chokes_ringing_voice(self):
         j = make_jam()
