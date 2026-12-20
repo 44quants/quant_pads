@@ -603,6 +603,65 @@ class KitIntegrityTest(unittest.TestCase):
             for pad in k["pads"]:
                 self.assertIn(pad["fn"], synth.VOICES.values())
 
+    def test_render_budget(self):
+        # voices render serially on one thread at trigger time — the
+        # budget is PIPELINE_DELAY. Full-length FFTs at sizes with
+        # large prime factors multiply the transform cost several-fold
+        # (measured twice: the snare length and the cymbal window),
+        # which is why _fast_n is mandatory. 2x margin: the trap costs
+        # 2.6x+, machine noise nowhere near it. Median-of-3.
+        import time as _time
+        from quant_pads.engine import PIPELINE_DELAY
+        budget_ms = 2 * PIPELINE_DELAY * 1000
+        worst = ("", 0.0)
+        for name, fn in synth.VOICES.items():
+            ts = []
+            for _ in range(3):
+                t0 = _time.perf_counter()
+                fn(0.8)
+                ts.append((_time.perf_counter() - t0) * 1000)
+            med = sorted(ts)[1]
+            worst = max(worst, (name, med), key=lambda w: w[1])
+        self.assertLess(
+            worst[1], budget_ms,
+            f"{worst[0]} renders in {worst[1]:.1f}ms — over 2x the "
+            f"{PIPELINE_DELAY * 1000:.1f}ms pipeline budget (prime-factor "
+            f"FFT size? _fast_n is mandatory for full-length transforms)")
+
+    def test_round_robin_every_hit_differs(self):
+        # deterministic-per-velocity rendering IS the machine-gun
+        # effect — the core complaint of the naturalness round. Every
+        # voice must vary hit to hit (pitch/decay _vary, random phases
+        # or fresh noise). claves/zap/blip were caught fully
+        # deterministic — bit-identical hits in exactly the repetitive
+        # patterns claves get played in.
+        for name, fn in synth.VOICES.items():
+            a, b = fn(0.8), fn(0.8)
+            same = len(a) == len(b) and np.array_equal(a, b)
+            self.assertFalse(
+                same, f"{name} renders bit-identical hits — "
+                      f"the machine-gun effect")
+
+    def test_roomify_boundary_continuous(self):
+        # the wet room contribution must crossfade out at the analysis
+        # window's end — a hard wet/dry switch steps the waveform
+        # (measured up to 0.18) and clicks on every hit, worst on
+        # cymbals. Feed a low sine (slow natural slew): any large
+        # single-sample jump near the boundary is the switch, not
+        # the signal.
+        n = int(0.3 * synth.SR)
+        t = np.arange(n) / synth.SR
+        x = (0.5 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+        out = synth.roomify_attack(x, 0.5)
+        k = int(0.150 * synth.SR)
+        lo, hi = k - 12, min(len(out), k + 12)
+        jumps = np.abs(np.diff(out[lo:hi].astype(np.float64)))
+        # 200Hz sine at amp 0.5 slews at most ~0.013/sample; a hard
+        # switch steps by the wet residue — far beyond any fade slope
+        self.assertLess(float(np.max(jumps)), 0.05,
+                        f"wet/dry boundary steps {np.max(jumps):.3f} "
+                        f"— the crossfade is broken")
+
 
 def pump_render(eng):
     """In production the render thread does this asynchronously; tests

@@ -80,3 +80,47 @@ class ModeCycleDirectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SplashPrecedenceTest(unittest.TestCase):
+    """Splash beats peek: SHIFT+CONTROL switches backward while shift
+    is HELD — the mode-name splash is exactly the feedback that gesture
+    needs; hiding it behind the peek screen leaves the switch
+    unconfirmed. Regression: the peek branch originally won because it
+    was evaluated first."""
+
+    def _stub(self, splash_active, shift):
+        import time as _time
+        calls = []
+        dev = types.SimpleNamespace(
+            shift_held=lambda: shift,
+            send_display=lambda disp, buf: None)
+        st = types.SimpleNamespace(
+            use_screens=True, _screens_off=False,
+            _splash_until=(_time.time() + 1.5) if splash_active else 0.0,
+            dev=dev, _mode="control",
+            _draw_splash=lambda l, r, t: calls.append("splash"),
+            draw_info=lambda l, s: calls.append("peek"),
+            draw_stats=lambda l: calls.append("stats"),
+            draw_right=lambda r, t: calls.append("right"),
+            _screen_hash={0: None, 1: None}, _disp_at={0: 0.0, 1: 0.0},
+            _audio=None, _jam=None)
+        return st, calls
+
+    def test_splash_beats_peek(self):
+        st, calls = self._stub(splash_active=True, shift=True)
+        app_mod.App.update_screens(st)
+        self.assertIn("splash", calls)
+        self.assertNotIn("peek", calls)
+
+    def test_peek_when_splash_expired(self):
+        st, calls = self._stub(splash_active=False, shift=True)
+        app_mod.App.update_screens(st)
+        self.assertIn("peek", calls)
+        self.assertNotIn("splash", calls)
+
+    def test_normal_draw_when_neither(self):
+        st, calls = self._stub(splash_active=False, shift=False)
+        app_mod.App.update_screens(st)
+        self.assertIn("stats", calls)
+        self.assertNotIn("splash", calls)

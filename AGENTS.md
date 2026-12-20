@@ -279,13 +279,15 @@ simulator tests, don't just eyeball it:
 
 ## Pad modes (FixVel/DynVel)
 
-- FixVel is the DEFAULT: edge-triggered at edge_ref+STRIKE_P where
-  edge_ref is the running pressure minimum since re-arm — never the
-  EMA baseline (convergence lag eats the first strike after a deep
-  lean) and never an absolute level (resting above STRIKE_P means no
-  edges ever — every hit eaten). `_prev_p` updates at on_pressure
-  ENTRY — the re-arm early-return otherwise eats reports and the
-  edge detector goes blind (12/12 rapid-fire tested this).
+- FixVel is the DEFAULT: edge-triggered at st.smooth+STRIKE_P where
+  smooth is the RATE-LIMITED tracker described in the trigger-logic
+  section above — NOT the running pressure minimum and NOT the EMA
+  baseline (both journal-verified machine-gun machines; an earlier
+  revision of this paragraph recommended the minimum, which is the
+  bug itself — noise dips drag it down and noise pops re-fire it).
+  `_prev_p` updates at on_pressure ENTRY — the re-arm early-return
+  otherwise eats reports and the edge detector goes blind (12/12
+  rapid-fire tested this).
 - FixVel has NO choke by design: a grab-press is a hit, the hit/tail
   evidence collapses, and the user's prime directive is hits always
   ring. Grab-choke is a DynVel feature.
@@ -344,6 +346,16 @@ transform cost several-fold (this mistake was made twice).
   (must be 750/sec) and reconstruct pipe occupancy from write timestamps.
   The mix data itself can be perfectly clean while delivery is broken —
   always check BOTH. `/tmp/qp_rec` at engine start records mix+telemetry.
+- **No voice may end hot**: playback hard-stops at the buffer end, so a
+  voice still ringing there clicks on EVERY hit — in a rhythmic sequence
+  the clicks interleave between hits and read as crackle (the TECHNO-9
+  kick crackle was exactly this: 8 of 19 voices ended at up to 5.7%
+  amplitude). `_trim` in synth.py is the choke point every voice passes
+  through and fades the final 15ms to zero — KitIntegrityTest.
+  test_no_voice_ends_hot enforces it at 3 velocities. The companion
+  lesson: buffer length must follow the decay tau (kick_909 had a fixed
+  0.7s buffer against a ring that needs ~1.05s — sized like kick_808's
+  now), or the fade amputates the sustain audibly.
 - numpy releases the GIL; pure-python (font rendering, byte shuffling)
   does not. GIL-stress tests must use pure-python hogs or they prove nothing.
 - **Phantom hits**: membrane bounce re-fires pads at low velocity mostly

@@ -492,8 +492,9 @@ def rimshot(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
 def claves(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
     """One network at 2500Hz, to a tenth in 25-35ms — a hard, high,
     wooden note."""
+    pv, dv = _vary(0.5)
     n = int(0.12 * SR)
-    body = _ring(n, 2500 * tune, 13)
+    body = _ring(n, 2500 * tune * pv, 13 * dv)
     return _trim(_norm(body, 0.6 + 0.25 * v))
 
 
@@ -835,13 +836,14 @@ def tambourine(v: float, tune: float = 1.0, **_: float) -> np.ndarray:
 def zap(v: float, tune: float = 1.0, pitch: float = 1.0,
         **_: float) -> np.ndarray:
     """Toybox: laser chirp — fast exponential pitch dive."""
+    pv, dv = _vary(0.5)
     n = int(0.3 * SR)
     t = _t(n)
     k = np.exp(-t / 0.09)
-    phase = 2 * np.pi * 2400 * pitch * tune * np.cumsum(
+    phase = 2 * np.pi * 2400 * pitch * tune * pv * np.cumsum(
         0.2 + 1.8 * k) / SR
-    out = np.sin(phase) * exp_decay(n, 110) \
-        + 0.3 * np.sign(np.sin(phase)) * exp_decay(n, 60)
+    out = np.sin(phase) * exp_decay(n, 110 * dv) \
+        + 0.3 * np.sign(np.sin(phase)) * exp_decay(n, 60 * dv)
     return _trim(_norm(out.astype(np.float32), 0.6 + 0.3 * v))
 
 
@@ -849,13 +851,14 @@ def blip(v: float, tune: float = 1.0, pitch: float = 1.0,
          **_: float) -> np.ndarray:
     """Toybox: FM-ish percussive blip — carrier with a decaying
     modulation index sweep."""
+    pv, dv = _vary(0.5)
     n = int(0.22 * SR)
     t = _t(n)
-    fc = 700 * pitch * tune
+    fc = 700 * pitch * tune * pv
     fm = 2.3 * fc
     idx = 6 * np.exp(-t / 0.03)
     phase = 2 * np.pi * fc * t + idx * np.sin(2 * np.pi * fm * t)
-    out = np.sin(phase) * exp_decay(n, 85)
+    out = np.sin(phase) * exp_decay(n, 85 * dv)
     return _trim(_norm(out.astype(np.float32), 0.6 + 0.3 * v))
 
 
