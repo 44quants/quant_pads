@@ -2026,7 +2026,13 @@ class App:
         t = time.time()
         left = lcd.Canvas()
         right = lcd.Canvas()
-        if self.dev.shift_held():
+        if t < self._splash_until:
+            # splash beats peek: SHIFT+CONTROL switches modes backward,
+            # and the mode name is exactly the feedback that gesture
+            # needs — hiding it behind the peek screen until shift
+            # comes up would leave the switch unconfirmed
+            self._draw_splash(left, right, t)
+        elif self.dev.shift_held():
             if self._mode == "audio":
                 self._audio.draw_info(left, 0)
                 self._audio.draw_info(right, 1)
@@ -2036,8 +2042,6 @@ class App:
             else:
                 self.draw_info(left, 0)
                 self.draw_info(right, 1)
-        elif t < self._splash_until:
-            self._draw_splash(left, right, t)
         elif self._mode == "audio":
             self._audio.draw_left(left, t)
             self._audio.draw_right(right, t)
