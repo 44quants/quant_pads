@@ -41,6 +41,10 @@ VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
 HIST_MS = 30            # pressure history window for slope
 GRAB_P = 0.28           # pressure a grab must reach to choke
 GRAB_HOLD_S = 0.09      # held this long, it's a grab not a strike
+FIXVEL_MIN_SLOPE = 3.0  # pressure/sec: the slowest rise that is still a
+                        # strike. Muscle settling on a resting finger
+                        # moves at a fraction of this; the laziest real
+                        # tap is several times faster
 
 # knobs 1-6: which voice parameter each edits on the last-hit pad.
 # Encoder indices: 0 is the jog wheel, knobs are 1-8 (knob 8 is the
@@ -49,7 +53,7 @@ _KNOB_PARAMS = {1: "tune", 2: "decay", 3: "attack", 4: "snappy",
                 5: "drive", 6: "pan"}
 
 # idle pad guide: fraction of family color shown at rest
-GUIDE_DIM = 0.16
+GUIDE_DIM = 0.5
 FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 
@@ -245,6 +249,30 @@ class JamMode:
             # reaches +STRIKE_P above it.
             edge = st.edge_ref + STRIKE_P
             if not st.armed or p < edge or prev_p >= edge:
+                return
+            # the edge alone is not enough: resting pressure is not a
+            # constant — muscles settle and correct, the running
+            # minimum tracks the downward half of every slow
+            # adjustment, and the upward half eventually crosses
+            # +STRIKE_P and machine-guns extra hits out of one rest.
+            # What drift can never do is rise FAST — even the laziest
+            # intentional tap is ballistic. Measure the rise out of
+            # its dip (the same walk DynVel uses) and reject anything
+            # slower than a fraction of the slowest real strike.
+            base_p, t0 = p, now
+            for t, hp in reversed(st.hist):
+                if hp < base_p:
+                    base_p, t0 = hp, t
+                elif hp > base_p + 0.02:
+                    break
+            if base_p < p:
+                dt = max(0.0008, now - t0)
+                if (p - base_p) / dt < FIXVEL_MIN_SLOPE:
+                    # slow drift/settle — never a strike. Not consuming
+                    # anything: the pad stays armed, the retrigger
+                    # guard unspent, so the real hit is never eaten.
+                    return
+            elif len(st.hist) >= 2:
                 return
             if now - st.fired_at < RETRIG_S:
                 st.armed = False
@@ -478,9 +506,18 @@ class JamMode:
     def update_buttons(self) -> None:
         # PAD MODE lit = DynVel active. The LED is single-color
         # hardware — white is the only cyan it knows. Values are raw
-        # LED counts (CONTROL idles at 30): 70 is unmistakably lit.
+        # LED counts (CONTROL idles at 30): half of that is a clear
+        # but unobtrusive indicator.
         self.dev.set_button_led("pad_mode",
-                                70 if self._padmode == "dyn" else 0)
+                                35 if self._padmode == "dyn" else 0)
+        # transport/display LEDs belong to the control and audio
+        # modes — whatever they last lit would otherwise stay frozen
+        # on the unit for the whole jam session (the green PLAY glow
+        # was exactly that). Jam doesn't use them: dark.
+        for name in ("play", "rec", "erase", "restart", "grid"):
+            self.dev.set_button_led(name, 0)
+        for i in range(1, 9):
+            self.dev.set_button_led(f"display{i}", 0)
 
     # -- screens ------------------------------------------------------------------
 

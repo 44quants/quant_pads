@@ -284,10 +284,23 @@ class PadModeTest(unittest.TestCase):
         dev = mock.MagicMock()
         j = jam.JamMode(dev, None, None)
         j.update_buttons()
-        dev.set_button_led.assert_called_with("pad_mode", 0)
+        dev.set_button_led.assert_any_call("pad_mode", 0)
         j.on_button("pad_mode", True)
         j.update_buttons()
-        dev.set_button_led.assert_called_with("pad_mode", 70)
+        dev.set_button_led.assert_any_call("pad_mode", 35)
+
+    def test_transport_leds_dark_in_jam(self):
+        # play/rec/erase belong to control/audio — in jam they must
+        # not stay frozen at whatever the last mode lit (the green
+        # PLAY glow the user reported)
+        dev = mock.MagicMock()
+        j = jam.JamMode(dev, None, None)
+        j.update_buttons()
+        for name in ("play", "rec", "erase"):
+            dev.set_button_led.assert_any_call(name, 0)
+        for call in dev.set_button_led.call_args_list:
+            if call.args[0] in ("play", "rec", "erase"):
+                self.assertEqual(call.args[1], 0)
 
     def test_fixvel_every_hit_full_level(self):
         for _ in range(6):
@@ -325,6 +338,55 @@ class PadModeTest(unittest.TestCase):
             self.j.on_pressure(12, 0.15 + random.uniform(-0.02, 0.02))
             time.sleep(self.dt)
         self.assertEqual(len(self.fired), 0)
+
+    def test_fixvel_rest_after_strike_fires_exactly_once(self):
+        # the user's report: hit, keep the finger down instead of
+        # lifting — extra hits appear. Real settling is not white
+        # noise: the finger presses deep on impact, partially
+        # releases, then muscles re-engage — slow corrections of
+        # 0.05-0.15 over 100-300ms that the running minimum hands
+        # back as fresh edges. Exactly one hit may fire, total.
+        # the strike itself — fast, ballistic, must fire
+        self._tap(12, peak=0.7)
+        self.assertEqual(len(self.fired), 1)
+        # settle: slow release from 0.7 to a 0.35 rest over 250ms,
+        # then muscle corrections — re-press waves slow enough to be
+        # drift, large enough to re-cross any level threshold
+        steps = int(0.25 / self.dt)
+        for i in range(steps):
+            self.j.on_pressure(12, 0.7 - 0.35 * i / steps)
+            time.sleep(self.dt)
+        for cycle in range(3):
+            # slow re-press wave: 0.35 -> 0.45 -> 0.35 over ~240ms
+            half = int(0.12 / self.dt)
+            for i in range(half):
+                self.j.on_pressure(12, 0.35 + 0.10 * i / half)
+                time.sleep(self.dt)
+            for i in range(half):
+                self.j.on_pressure(12, 0.45 - 0.10 * i / half)
+                time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 1)
+
+    def test_fixvel_slow_drift_up_never_fires(self):
+        # pure slow pressure increase on a resting finger — the
+        # machine-gun mechanism at its purest. Not a strike at all.
+        self._feed(12, 0.2, 400)
+        self.fired.clear()
+        steps = int(0.3 / self.dt)
+        for i in range(steps):
+            self.j.on_pressure(12, 0.2 + 0.15 * i / steps)
+            time.sleep(self.dt)
+        self.assertEqual(len(self.fired), 0)
+
+    def test_fixvel_lazy_tap_still_fires(self):
+        # the gate must not eat real touches: a lazy but deliberate
+        # tap — 10ms rise — is far slower than a strike, far faster
+        # than drift, and must still sound
+        for i in range(8):
+            self.j.on_pressure(12, 0.4 * (i + 1) / 8)
+            time.sleep(self.dt)
+        self.j.on_pressure(12, 0.0)
+        self.assertEqual(len(self.fired), 1)
 
     def test_fixvel_never_chokes(self):
         # a sustained cymbal hold in FixVel is a hit, never a choke

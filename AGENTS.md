@@ -227,6 +227,20 @@ simulator tests, don't just eyeball it:
 - RETRIG_S=35ms is the membrane-bounce guard; it also caps true
   double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
   independent of the strike path and must stay that way.
+- **FixVel's edge trigger needs the speed gate (FIXVEL_MIN_SLOPE).**
+  A pure level-edge machine-guns on a resting finger: muscles settle
+  and correct with slow drift (0.05-0.15 over 100-300ms), the running
+  minimum edge_ref tracks the downward half of each adjustment, and
+  the upward half re-crosses +STRIKE_P — 'a couple of hits per rest'
+  (user-reported, regression-tested). White noise (±0.02) can never
+  cross the edge, which is why noise-only simulations miss this. What
+  drift can never do is rise FAST: 3/s is a fraction of the laziest
+  real tap and several times any muscle settle. A rejected rise must
+  consume nothing — not armed, not the retrigger guard — or the real
+  hit gets eaten.
+- Jam owns NO transport LEDs: play/rec/erase are control/audio
+  hardware-colored LEDs whose last state persists across a mode
+  switch unless jam explicitly darkens them in update_buttons.
 
 ## Pad modes (FixVel/DynVel)
 
