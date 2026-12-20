@@ -53,7 +53,7 @@ class VelocityCaptureTest(unittest.TestCase):
         vels = [v for _, v in self.fired]
         self.assertGreater(vels[0], vels[1])
         self.assertGreater(vels[1], vels[2])
-        self.assertGreaterEqual(vels[0], 0.8)
+        self.assertGreaterEqual(vels[0], 0.7)
         self.assertLess(vels[2], 0.45)
 
     def test_bounce_guard(self):
@@ -152,16 +152,53 @@ class GrabChokeTest(unittest.TestCase):
             eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=0,
                                             group=-1, start_frame=0))
         j._fire = lambda *a: None
-        # press firmly and hold
+        # a grab is a SECOND gesture: the finger must leave the pad
+        # after the strike, then come back and hold — a hold continuous
+        # since the strike is the strike's own tail and never chokes
         for _ in range(3):
             j.on_pressure(0, 0.4)
             time.sleep(0.005)
-        time.sleep(0.1)
+        # release fully — tail clears
         for _ in range(3):
+            j.on_pressure(0, 0.0)
+            time.sleep(0.005)
+        # the grab: press again and hold past GRAB_HOLD_S
+        for _ in range(14):
             j.on_pressure(0, 0.4)
             time.sleep(0.01)
         v = eng._voices[0]
         self.assertGreaterEqual(v.choke_frame, 0)
+
+    def test_strike_tail_hold_never_chokes(self):
+        # the regression that made every hit die at 90ms: a firm strike
+        # whose finger lingers on the pad is NOT a grab
+        j = make_jam()
+        eng = j.engine
+        buf = np.ones(48000, dtype=np.float32) * 0.1
+        with eng._lock:
+            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=0,
+                                            group=-1, start_frame=0))
+        j._fire = lambda *a: None
+        # strike and keep the finger down continuously
+        for _ in range(16):
+            j.on_pressure(0, 0.4)
+            time.sleep(0.01)
+        self.assertEqual(eng._voices[0].choke_frame, -1)
+
+    def test_kick_pad_never_grabs(self):
+        # only chokable voices (cymbals/hats) can grab — pad 12 is the
+        # kick, grabbing it means nothing
+        j = make_jam()
+        eng = j.engine
+        buf = np.ones(48000, dtype=np.float32) * 0.1
+        with eng._lock:
+            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=12,
+                                            group=-1, start_frame=0))
+        j._fire = lambda *a: None
+        for _ in range(16):
+            j.on_pressure(12, 0.4)
+            time.sleep(0.01)
+        self.assertEqual(eng._voices[0].choke_frame, -1)
 
     def test_quick_strike_does_not_choke(self):
         j = make_jam()

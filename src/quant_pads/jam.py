@@ -55,7 +55,7 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
-                 "grabbed", "peak")
+                 "grabbed", "peak", "tail_clear")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -64,6 +64,7 @@ class _PadState:
         self.pressure = 0.0
         self.held_since: float | None = None
         self.grabbed = False
+        self.tail_clear = True
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
@@ -74,6 +75,7 @@ class JamMode:
         self.font = font
         self.engine = engine.Engine()
         self._kit = 0
+        self._chokable = self._chokable_table(0)
         self._pst = [_PadState() for _ in range(16)]
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed
@@ -112,6 +114,14 @@ class JamMode:
 
     # -- input -------------------------------------------------------------------
 
+    @staticmethod
+    def _chokable_table(kit_idx: int) -> list[bool]:
+        # which pads may grab-choke: only voices in a choke group
+        # (cymbals, hats) — grabbing a kick or snare means nothing
+        pads = kits.KITS[kit_idx]["pads"]
+        return [0 <= i < len(pads) and pads[i].get("group", -1) >= 0
+                for i in range(16)]
+
     def on_pressure(self, idx: int, p: float) -> None:
         """Continuous pressure feed (reader thread). Slope capture:
         the moment pressure crosses STRIKE_P, the rise rate since the
@@ -120,6 +130,12 @@ class JamMode:
         now = time.monotonic()
         st = self._pst[idx]
         st.pressure = p
+        if p < GRAB_P:
+            # the tail is clear — a hold from here is a fresh gesture.
+            # This must run before the re-arm early-return below, or
+            # low pressure never reaches it and no grab ever fires
+            st.tail_clear = True
+            st.held_since = None
         st.hist.append((now, p))
         cutoff = now - HIST_MS / 1000
         while len(st.hist) > 1 and st.hist[0][0] < cutoff:
@@ -141,8 +157,14 @@ class JamMode:
             return
         # the cymbal grab: a strike's pressure is gone in milliseconds,
         # a grab is pressure HELD — firm press sustained past
-        # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all
-        if p >= GRAB_P:
+        # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all.
+        # Two discriminations that are NOT optional: only chokable pads
+        # (cymbals/hats — group >= 0) can grab, since grabbing a kick
+        # or snare means nothing; and a hold that never left GRAB_P
+        # since the strike is the strike's own tail, not a grab —
+        # otherwise every firm hit chokes itself 90ms in. A real grab
+        # is a second gesture: the finger must come off first.
+        if p >= GRAB_P and st.tail_clear and self._chokable[idx]:
             if st.held_since is None:
                 st.held_since = now
             elif (not st.grabbed
@@ -188,6 +210,7 @@ class JamMode:
         since_last = now - st.fired_at
         st.fired_at = now
         if self._cfg["velocity_mode"] == "peak":
+            st.tail_clear = False
             self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
             return
         dt = max(0.0008, now - t0)
@@ -207,6 +230,7 @@ class JamMode:
                   f"slope={slope:.0f}/s vel={vel:.2f}"
                   f"{'' if fired else ' (phantom)'}", flush=True)
         if fired:
+            st.tail_clear = False
             self._fire(idx, vel, now)
 
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
@@ -220,6 +244,7 @@ class JamMode:
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
                 self._kit = gi
+                self._chokable = self._chokable_table(gi)
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
         elif name == "play":
