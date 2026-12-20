@@ -543,6 +543,22 @@ class KitIntegrityTest(unittest.TestCase):
             self.assertEqual(k["pads"][14]["group"], kits.HATS)
             self.assertEqual(k["pads"][15]["group"], kits.HATS)
 
+    def test_no_voice_ends_hot(self):
+        # playback hard-stops at the buffer end — a voice still
+        # ringing there steps to silence in one sample, a click on
+        # every hit. In a hit sequence those clicks interleave
+        # between strikes and read as crackle (user-reported on the
+        # TECHNO-9 kick, whose fixed 0.7s buffer cut a 180ms-tau
+        # ring at 2.5% amplitude). _trim now fades the tail; this
+        # invariant guards every voice, present and future.
+        for name, fn in synth.VOICES.items():
+            for vel in (0.2, 0.5, 1.0):
+                buf = fn(vel)
+                end = float(np.max(np.abs(buf[-48:])))
+                self.assertLess(
+                    end, 0.002,
+                    f"{name}@{vel} ends at {end:.4f} — hot cut clicks")
+
     def test_all_voices_in_registry(self):
         for k in kits.KITS:
             for pad in k["pads"]:

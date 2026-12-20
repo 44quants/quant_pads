@@ -114,12 +114,24 @@ def shape_noise(n: int, curve: list[tuple[float, float]],
 
 
 def _trim(x: np.ndarray, floor: float = 1e-4) -> np.ndarray:
-    """Cut the silent tail — less memory, faster mixing."""
+    """Cut the silent tail — less memory, faster mixing. And fade the
+    cut to zero: playback hard-stops at the buffer end, so a voice
+    still ringing there steps to silence in one sample — a click on
+    EVERY hit, the crackle a hit sequence never stops making (808
+    voices were immune by sizing their buffers 50dB down; fixed-length
+    voices were not). A raised cosine over the final 15ms is inaudible
+    as truncation — the level there is already tens of dB down — and
+    decisive as cleanup."""
     idx = np.nonzero(np.abs(x) > floor)[0]
     if len(idx) == 0:
         return x[:256]
     end = min(len(x), idx[-1] + int(0.01 * SR))
-    return x[:end]
+    x = x[:end].copy()
+    nf = min(int(0.015 * SR), len(x) // 2)
+    if nf > 1:
+        x[-nf:] *= (0.5 + 0.5 * np.cos(np.pi * np.arange(nf) / nf)
+                    ).astype(np.float32)
+    return x
 
 
 def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
@@ -280,9 +292,13 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
     """Tighter, harder, more attack — pitch drop is faster and the
     click is a real transient; a bit of tanh drive by default."""
     pv, dv = _vary(0.45)
-    n = int(0.7 * SR * decay)
+    # sized like the 808: the ring is 50dB down at tau*5.81 — a fixed
+    # 0.7s cut the 180ms tau at 2.5% amplitude, still ringing
+    tau = (200 - 40 * v) * decay * dv
+    n = _fast_n(min(int(1.1 * SR * decay),
+                    int((tau * 5.81 + 25) / 1000 * SR)))
     f = 55.0 * tune * pv
-    body = _ring(n, f, (200 - 40 * v) * decay * dv,
+    body = _ring(n, f, tau,
                  sigh=0.08 + 0.12 * v, sigh_ms=90, knock_ms=3.0)
     cn = int(0.015 * SR)
     c = shape_noise(cn, [(2000, 0.0), (4500, 1.0), (10000, 0.6),
