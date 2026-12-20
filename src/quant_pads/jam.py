@@ -477,9 +477,10 @@ class JamMode:
 
     def update_buttons(self) -> None:
         # PAD MODE lit = DynVel active. The LED is single-color
-        # hardware — white is the only cyan it knows.
+        # hardware — white is the only cyan it knows. Values are raw
+        # LED counts (CONTROL idles at 30): 70 is unmistakably lit.
         self.dev.set_button_led("pad_mode",
-                                1.0 if self._padmode == "dyn" else 0.0)
+                                70 if self._padmode == "dyn" else 0)
 
     # -- screens ------------------------------------------------------------------
 

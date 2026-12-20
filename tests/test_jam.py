@@ -284,10 +284,10 @@ class PadModeTest(unittest.TestCase):
         dev = mock.MagicMock()
         j = jam.JamMode(dev, None, None)
         j.update_buttons()
-        dev.set_button_led.assert_called_with("pad_mode", 0.0)
+        dev.set_button_led.assert_called_with("pad_mode", 0)
         j.on_button("pad_mode", True)
         j.update_buttons()
-        dev.set_button_led.assert_called_with("pad_mode", 1.0)
+        dev.set_button_led.assert_called_with("pad_mode", 70)
 
     def test_fixvel_every_hit_full_level(self):
         for _ in range(6):
