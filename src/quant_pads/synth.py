@@ -27,8 +27,20 @@ SR = 48000
 _rng = np.random.default_rng()
 
 
+# White noise is white noise: a long cached field read at random
+# offsets is statistically identical to fresh generation per hit,
+# and costs a memory copy instead of a gaussian draw (~1.3ms at
+# cymbal lengths — the single biggest line item in a metal render).
+# Overlaps between hits are partial and spectrally shaped beyond
+# recognition; the field is 10s so collisions are rare anyway.
+_NOISE_FIELD = _rng.standard_normal(int(10 * SR)).astype(np.float32)
+
+
 def noise(n: int) -> np.ndarray:
-    return _rng.standard_normal(n).astype(np.float32)
+    if n >= len(_NOISE_FIELD):
+        return _rng.standard_normal(n).astype(np.float32)
+    off = int(_rng.integers(0, len(_NOISE_FIELD) - n))
+    return _NOISE_FIELD[off:off + n].copy()
 
 
 def _t(n: int) -> np.ndarray:
@@ -199,13 +211,20 @@ def roomify_attack(x: np.ndarray, amount: float,
                    window_ms: float = 150.0) -> np.ndarray:
     """Room where the ear can hear it: the transient and early body.
     Convolving a whole ring-out doubles the FFT size for a diffuse
-    improvement nobody can hear under the tail itself."""
+    improvement nobody can hear under the tail itself. The wet part
+    is crossfaded out over the window's last 30ms — a hard wet/dry
+    switch clicks at the boundary (measured: steps up to 0.18)."""
     if amount <= 0.001:
         return x
     k = min(len(x), int(window_ms / 1000 * SR))
     wet = roomify(x[:k], amount)
+    fade = min(k, int(0.03 * SR))
+    ramp = (0.5 + 0.5 * np.cos(np.pi * np.arange(fade) / fade)
+            ).astype(np.float32)
     out = x.copy()
-    out[:k] = wet[:k]
+    wetpart = wet[:k] - x[:k]          # the room's contribution only
+    wetpart[k - fade:] *= ramp
+    out[:k] += wetpart
     return out
 
 
@@ -680,10 +699,7 @@ def cymbal_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     # diffuse as any room could make it; convolve only the first
     # 150ms and let the tail carry itself. Huge cost save, no
     # audible difference.
-    if room > 0.001:
-        k = min(len(out), int(0.15 * SR))
-        wet = roomify(out[:k], room * (0.5 + 0.5 * v))
-        out[:k] = wet[:k]
+    out = roomify_attack(out, room * (0.5 + 0.5 * v))
     return _trim(_norm(out, 0.55 + 0.3 * v))
 
 
@@ -710,10 +726,7 @@ def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
                              (15000, 0)]) * exp_decay(cn, 1.0)
     out = x * env
     out[:cn] += chick * (0.5 + 0.5 * v) * 0.8
-    if room > 0.001:
-        k = min(len(out), int(0.1 * SR))
-        wet = roomify(out[:k], room * (0.5 + 0.5 * v))
-        out[:k] = wet[:k]
+    out = roomify_attack(out, room * (0.5 + 0.5 * v), window_ms=100)
     return _trim(_norm(out, 0.5 + 0.3 * v))
 
 
