@@ -220,6 +220,40 @@ simulator tests, don't just eyeball it:
   double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
   independent of the strike path and must stay that way.
 
+## Jam synthesis — naturalness architecture (post-808-realism round)
+
+The kit realism rests on four pillars, all in synth.py — removing any
+of them reverts to the "computer sound" the user complained about:
+
+- **Round-robin variation**: `_vary(depth)` per hit — pitch ±~0.6%,
+  decay ±~4.5% log-normal. Deterministic-per-velocity rendering is the
+  machine-gun effect; depth is 0.45 for machine voices (808s really
+  are tight), 1.0 for acoustic.
+- **Membrane physics** (SoS Synth Secrets, Gordon Reid): acoustic
+  kick/snare/toms use quasi-harmonic partials, DOUBLED low modes a
+  few Hz apart (membrane-air coupling — the beat is the organic
+  wobble), and pitch drop ∝ velocity² (tension ∝ displacement²).
+  Snare velocity split is measured fact: soft = mode-dominated/tonal,
+  hard = noise-dominated. The cables are impact chatter (`_rattle`),
+  not smooth noise.
+- **Acoustic metals are shaped noise, not square combs**: `cymbal`/
+  `hat` stay for the machine kits (correct 808 model), but the
+  natural kits use `cymbal_acoustic`/`hat_acoustic` — dense
+  inharmonic modes (664 spectral peaks vs the comb's 30), per-mode
+  excitation randomized per hit, band-dependent decay. Fresh noise
+  realization per hit = round-robin for free.
+- **Room baked at render time**: `_room_ir` + `roomify_attack` —
+  convolution is linear so per-voice convolution IS the shared room;
+  windowed to the first 150ms because room under a ring-out tail is
+  inaudible but costs full-length FFTs. Zero realtime cost.
+
+Render-time budget: PIPELINE_DELAY is 5.3ms and voices render
+serially on one thread. All voices measured ≤5.6ms at default decay
+(cymbal_acoustic worst); average density cost is a few percent of the
+thread. `_fast_n` (5-smooth FFT sizes) is MANDATORY for any new
+full-length FFT voice — an 11- or 101-factor size multiplies
+transform cost several-fold (this mistake was made twice).
+
 ## Jam audio pipeline — hard-won invariants (do not regress)
 
 - **The pacing loop must carry small negative delays, never re-anchor them.**
