@@ -28,7 +28,7 @@ except Exception:                   # pragma: no cover
 # exist here at all — the shell treats them as unpopulated.
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
-    1: (gopher.GopherGame, (0, 200, 0)),       # B: gopher — green
+    1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
 }
 
 # invader sprite, two leg frames — the arcade coat of arms
