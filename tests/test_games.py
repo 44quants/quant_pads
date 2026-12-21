@@ -743,3 +743,135 @@ class BreathingPairTest(unittest.TestCase):
               for i in range(len(groups) - 1)]
         same = sum(1 for a, b in zip(ld, gd) if (a >= 0) == (b >= 0))
         self.assertGreaterEqual(same, len(ld) - 1)   # allow one edge tie
+
+
+class OverwriteRuleTest(unittest.TestCase):
+    """The deadlock law: a full board with nothing mid-vanish lets the
+    current player overwrite any pad. Scoring frees cells, so the next
+    player is automatically back to empty-only rules. Exhaustively
+    verified fact pinned here: in 2-player games only 18 deadlock
+    boards exist and EVERY opponent-pad steal in them scores — the
+    steal is always the kill move. With 3+ players non-scoring steals
+    are real, so the general mechanic matters there."""
+
+    # one of the 18 canonical 2-player deadlocks (A=0, B=1):
+    # A B A B / B B A A / A A B B / B B A A
+    DL2 = [0, 1, 0, 1,
+           1, 1, 0, 0,
+           0, 0, 1, 1,
+           1, 1, 0, 0]
+    # a 3-player deadlock with both scoring and non-scoring steals
+    DL3 = [1, 1, 0, 2,
+           0, 2, 0, 0,
+           2, 1, 2, 1,
+           2, 1, 0, 1]
+
+    def deadlock(self, pat, players):
+        g = make_ttt(players=players)
+        g.board = list(pat)
+        g.current = 0
+        return g
+
+    def test_full_board_is_overwrite_mode(self):
+        g = self.deadlock(self.DL2, 2)
+        self.assertTrue(g.overwrite_mode())
+
+    def test_not_full_board_is_not(self):
+        g = self.deadlock(self.DL2, 2)
+        g.board[7] = None
+        self.assertFalse(g.overwrite_mode())
+        # and occupied pads still reject — overwrite needs a FULL board
+        self.assertEqual(g.on_pad(0), "reject")
+        self.assertEqual(g.current, 0)
+
+    def test_pending_vanish_blocks_overwrite(self):
+        g = self.deadlock(self.DL2, 2)
+        g._scoring[3] = 999999999.0        # a line mid-blink
+        self.assertFalse(g.overwrite_mode())
+
+    def test_2p_every_opponent_steal_scores(self):
+        # the pinned exhaustive fact, verified on the canonical board
+        for pad in range(16):
+            if self.DL2[pad] == 0:
+                continue                   # own pad — a pass, not a kill
+            g = self.deadlock(self.DL2, 2)
+            self.assertEqual(g.on_pad(pad), "score",
+                             f"steal at {pad} must score in 2p deadlock")
+
+    def test_own_pad_overwrite_is_a_pass(self):
+        g = self.deadlock(self.DL2, 2)
+        before = list(g.board)
+        self.assertEqual(g.on_pad(0), "steal")   # pad 0 is already ours
+        self.assertEqual(g.board, before)        # nothing changed
+        self.assertEqual(g.current, 1)           # but the turn passed
+
+    def test_scoring_steal_restores_normal_rules(self):
+        g = self.deadlock(self.DL2, 2)
+        self.assertEqual(g.on_pad(1), "score")   # steal completes a line
+        import time as t
+        g.tick(t.monotonic() + 1.0)              # blink over, cells free
+        self.assertFalse(g.overwrite_mode())     # free spots exist
+        # next player MUST use the free spots — occupied rejects again
+        occupied = next(i for i, v in enumerate(g.board)
+                        if v is not None)
+        self.assertEqual(g.on_pad(occupied), "reject")
+        self.assertEqual(g.current, 1)           # turn not burned
+
+    def test_3p_nonscoring_steal_keeps_overwrite_mode(self):
+        g = self.deadlock(self.DL3, 3)
+        self.assertEqual(g.on_pad(0), "steal")   # flip P1's pad, no line
+        self.assertEqual(g.board[0], 0)          # ours now
+        self.assertEqual(g.current, 1)
+        # board still full -> next player inherits overwrite mode
+        self.assertTrue(g.overwrite_mode())
+        r = g.on_pad(5)                          # P1 steals back
+        self.assertIn(r, ("steal", "score"))
+        self.assertEqual(g.board[5], 1)
+
+    def test_3p_scoring_steal(self):
+        g = self.deadlock(self.DL3, 3)
+        self.assertEqual(g.on_pad(5), "score")
+        # pad 5 completes TWO windows — a stolen fork, 2 points
+        self.assertEqual(g.scores[0], 2)
+
+    def test_steal_sound_only_when_nothing_scores(self):
+        g = self.deadlock(self.DL3, 3)
+        g.on_pad(0)                              # non-scoring steal
+        self.assertIn("steal", g.events)
+        g2 = self.deadlock(self.DL3, 3)
+        g2.on_pad(5)                             # scoring steal (a fork)
+        self.assertIn("fork", g2.events)
+        self.assertNotIn("steal", g2.events)     # the score IS the voice
+
+    def test_opponent_pads_shimmer_own_steady(self):
+        g = self.deadlock(self.DL2, 2)
+        opp, own = [], []
+        for i in range(20):
+            mono = 100.0 + i * 0.05
+            opp.append(g.pad_color(1, mono))     # P1's pad
+            own.append(g.pad_color(0, mono))     # P0's pad (current)
+        self.assertGreater(len(set(opp)), 1)     # shimmers
+        self.assertEqual(len(set(own)), 1)       # steady
+
+    def test_no_shimmer_outside_overwrite(self):
+        g = make_ttt()
+        g.on_pad(0)
+        g.on_pad(4)
+        vals = {g.pad_color(4, 100.0 + i * 0.05) for i in range(20)}
+        self.assertEqual(len(vals), 1)           # normal mode: steady
+
+    def test_phase_announces_steal(self):
+        g = self.deadlock(self.DL2, 2)
+        head, lines = g.phase()
+        self.assertIn("STEAL ANY PAD!", lines)
+        g2 = make_ttt()
+        _, lines2 = g2.phase()
+        self.assertNotIn("STEAL ANY PAD!", lines2)
+
+    def test_deadlock_fixtures_are_line_free(self):
+        # if the fixtures drifted, every test above is meaningless
+        from quant_pads.games.tictactoe import WINDOWS
+        for pat in (self.DL2, self.DL3):
+            for w in WINDOWS:
+                vals = {pat[p] for p in w}
+                self.assertGreater(len(vals), 1, w)

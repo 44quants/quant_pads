@@ -15,6 +15,14 @@ faintly in the current player's color — every placement passes the
 turn, so a screen flash per turn would be pure noise. No randomness
 and no clock-critical logic — the clock only drives the score-blink
 cosmetic, so direct time.monotonic is fine here (unlike gopher).
+
+THE OVERWRITE RULE: a full board with nothing mid-vanish is a
+deadlock — no placements possible, nothing able to score. Then the
+current player may OVERWRITE any pad with their color (stealing
+opponent marks is the endgame kill move). Overwrite mode is derived
+per turn, never latched: scoring frees cells, so the next player is
+automatically back to empty-pads-only. In overwrite mode the board
+signals it — opponent pads gently pulse, yours burn steady.
 """
 
 import math
@@ -77,16 +85,17 @@ class TicTacToeGame:
     name = "4X4 TIC-TAC-TOE"
     ICON = ICON
     rules = (
-        "place your marks:",
         "3 in a row = 1pt",
         "line vanishes!",
         "fork = 2pts at once",
         "block your rivals",
+        "full board? STEAL!",
     )
     SOUNDS = {
         "start":  [("blip", 1.8, 0.6, 0.0)],
         "place":  [("blip", 1.2, 0.45, 0.0)],
         "reject": [("blip", 0.6, 0.2, 0.0)],
+        "steal":  [("rimshot", 0.8, 0.55, 0.0)],
         "score":  [("cowbell", 1.2, 0.7, 0.0), ("cowbell", 1.5, 0.7, 0.07)],
         "fork":   [("cowbell", 1.2, 0.8, 0.0), ("cowbell", 1.5, 0.8, 0.06),
                    ("cowbell", 1.9, 0.8, 0.12)],
@@ -114,6 +123,15 @@ class TicTacToeGame:
 
     # -- input -----------------------------------------------------------------
 
+    def overwrite_mode(self) -> bool:
+        # derived per turn, NEVER latched: a full board with nothing
+        # mid-vanish is a deadlock. Scoring always frees cells, so a
+        # scoring overwrite hands the next player normal rules back —
+        # exactly the user's law
+        return (not self.over
+                and not self._scoring
+                and all(p is not None for p in self.board))
+
     def on_pad(self, idx: int):
         if self.over or idx < 0 or idx > 15:
             return None
@@ -121,7 +139,8 @@ class TicTacToeGame:
             # a scored cell mid-blink — not free yet, not occupied either
             self.events.append("reject")
             return "reject"
-        if self.board[idx] is not None:
+        stealing = self.overwrite_mode()
+        if self.board[idx] is not None and not stealing:
             # occupied — the rejection must NEVER burn your turn
             self.events.append("reject")
             return "reject"
@@ -138,6 +157,8 @@ class TicTacToeGame:
             self.scores[self.current] += len(hits)
             ev = "fork" if len(hits) > 1 else "score"
             self.events.append(ev)
+        elif stealing:
+            self.events.append("steal")
         else:
             self.events.append("place")
         if self.scores[self.current] >= self.target:
@@ -145,7 +166,9 @@ class TicTacToeGame:
             self.events.append("win")
             return "win"
         self.current = (self.current + 1) % self.players
-        return "score" if hits else "place"
+        if hits:
+            return "score"
+        return "steal" if stealing else "place"
 
     # -- frame -----------------------------------------------------------------
 
@@ -167,7 +190,13 @@ class TicTacToeGame:
             return (0, 0, 0)
         owner = self.board[idx]
         if owner is not None:
-            return PLAYER_COLORS[owner]
+            c = PLAYER_COLORS[owner]
+            if owner != self.current and self.overwrite_mode():
+                # stealable things shimmer: everything that is not
+                # yours gently pulses, yours burn steady
+                dim = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(mono * 3.0))
+                return tuple(int(x * dim) for x in c)
+            return c
         if not self.over:
             # the board tells you whose turn it is: empty pads breathe
             # faintly in the current player's color — dim enough never
@@ -186,8 +215,10 @@ class TicTacToeGame:
             chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
             return head, [" ".join(chunks), "", "PLAY = new game"]
         chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
-        return (f"PLAYER {self.current + 1}",
-                [" ".join(chunks), f"first to {self.target}"])
+        lines = [" ".join(chunks), f"first to {self.target}"]
+        if self.overwrite_mode():
+            lines.insert(1, "STEAL ANY PAD!")
+        return (f"PLAYER {self.current + 1}", lines)
 
     def winner(self):
         if not self.over:

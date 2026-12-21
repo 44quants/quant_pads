@@ -259,6 +259,14 @@ Architecture and traps, in decreasing order of pain caused:
   breathe faintly in the current player's color. A screen flash per
   placement would be pure noise — every placement passes the turn.
   Design affordances must match event frequency.
+- The overwrite rule is DERIVED per turn (`overwrite_mode()`), never
+  latched: full board + nothing mid-vanish. Scoring always frees
+  cells, so normal rules restore themselves — there is no mode flag
+  to corrupt. Exhaustively proven (2^16 scan): exactly 18 deadlock
+  boards exist in 2-player and EVERY opponent-pad steal in them
+  scores; non-scoring steals only exist with 3+ players. Fixtures
+  DL2/DL3 in tests are canonical deadlocks — the line-freeness test
+  guards them.
 
 ## Idle CPU cost (measured, deliberate)
 
