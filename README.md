@@ -293,10 +293,18 @@ game only earns its slot by making great use of the hardware.
   and passes the turn. Slot **B is GOPHER**: whack-a-mole with a cast —
   lazy greens (1pt), fast blues (2pt), a rare flashing gold (5pt) and
   red bombs (−2) that punish indiscriminate mashing. 45 escalating
-  seconds per player; hit any pad to take the hot seat.
-- **PLAY starts — and resets.** Mid-game it's the hot restart: same
-  player count, fresh deal. ENTER and the jog click duplicate it,
-  because confirming the player count IS starting the game.
+  seconds per player; hit any pad to take the hot seat. Slot **C is
+  4X4 TIC-TAC-TOE**: continuous territory skirmish for 2–4 — marks in
+  your color, three in a row scores and VANISHES, so blocking is
+  never permanent and the skill is fork-building; one placement
+  completing two lines scores both. First to the target wins — knob 1
+  tunes it in setup (5–25, default 10). Empty pads breathe faintly in
+  the current player's color: the board itself tells you whose turn
+  it is.
+- **PLAY has one meaning everywhere**: in setup it starts the game;
+  mid-game or at the score sheet it returns to player selection.
+  A rematch is PLAY, PLAY — the count is re-confirmed every round,
+  which matches party reality. ENTER and the jog click duplicate it.
 - **The jog wheel enters the player count** (1–4) whenever no game is
   in motion; the number breathes on the right screen.
 - **Left screen is the rules card, right screen is the moment** — the
@@ -310,7 +318,8 @@ game only earns its slot by making great use of the hardware.
   never dead ones.
 
 Every game carries its own coat of arms: an icon standing right-
-center of the rules card (the memory brain, the big-eyed gopher).
+center of the rules card (the memory circuit-head, the big-eyed
+gopher, the tic-tac-toe grid with its winning trio).
 
 A game is a small state machine behind a narrow interface
 (`start/on_pad/tick/pad_color/phase` + `ICON/SOUNDS/events`) in

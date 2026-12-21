@@ -252,6 +252,13 @@ Architecture and traps, in decreasing order of pain caused:
   IS the game, tests drive the clock rather than sleep. New games
   with time-critical logic should follow this pattern, not memory's
   direct time.monotonic() calls.
+- Games can carry `WANTS_TARGET` (knob-1 setup tuning, shell passes
+  `target=` at start) and `PLAYERS_MIN/MAX` (jog clamps to what the
+  game can host — tic-tac-toe is 2-4, solo is meaningless).
+- Tic-tac-toe's turn indication lives ON THE BOARD: empty pads
+  breathe faintly in the current player's color. A screen flash per
+  placement would be pure noise — every placement passes the turn.
+  Design affordances must match event frequency.
 
 ## Idle CPU cost (measured, deliberate)
 
