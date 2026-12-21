@@ -463,7 +463,7 @@ class GopherLogicTest(unittest.TestCase):
         g, clk = make_gopher(players=2)
         head, lines = g.phase()
         self.assertEqual(head, "PLAYER 1")
-        self.assertIn("hit any pad", lines[0])
+        self.assertIn("Hit any pad", lines[0])
         g.on_pad(0)
         drive(g, clk, 3.2)
         g.scores[0] = 9
@@ -875,3 +875,33 @@ class OverwriteRuleTest(unittest.TestCase):
             for w in WINDOWS:
                 vals = {pat[p] for p in w}
                 self.assertGreater(len(vals), 1, w)
+
+
+class PlayerClampOnSwitchTest(unittest.TestCase):
+    """Switching games re-clamps the player count to the new game's
+    range — memory's solo round must not haunt tic-tac-toe."""
+
+    def test_solo_count_clamps_up_on_switch(self):
+        m = make_mode()
+        # memory allows solo: jog down to 1
+        for _ in range(3):
+            m.on_encoder(0, -1)
+        self.assertEqual(m._players, 1)
+        m.on_button("group_c", True)      # tic-tac-toe: minimum 2
+        self.assertEqual(m._players, 2)
+
+    def test_count_within_range_untouched(self):
+        m = make_mode()
+        m.on_encoder(0, 1)                # 3 players
+        self.assertEqual(m._players, 3)
+        m.on_button("group_c", True)
+        self.assertEqual(m._players, 3)   # valid for both — unchanged
+
+    def test_clamp_also_applies_switching_back(self):
+        m = make_mode()
+        m.on_button("group_c", True)
+        for _ in range(5):
+            m.on_encoder(0, 1)
+        self.assertEqual(m._players, 4)
+        m.on_button("group_a", True)      # memory max is 4 too
+        self.assertEqual(m._players, 4)

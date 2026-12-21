@@ -94,10 +94,10 @@ class MemoryGame:
     # 64px is six font_s lines under the title bar — every one counts
     rules = (
         "16 pads, 8 color pairs",
-        "pick two pads:",
-        "match = 1pt, go again",
-        "miss = next player",
-        "most pairs wins",
+        "Pick two pads:",
+        "Match = 1pt, go again",
+        "Miss = next player",
+        "Most pairs wins",
     )
 
     def __init__(self, rng=None):
@@ -198,11 +198,11 @@ class MemoryGame:
             return head, self._score_lines() + ["", "PLAY = new game"]
         whose = f"PLAYER {self.current + 1}"
         if self.first is None and self.second is None:
-            act = "pick two pads"
+            act = "Pick two pads"
         elif self.second is None:
-            act = "pick the pair!"
+            act = "Pick the pair!"
         else:
-            act = "remember..."
+            act = "Remember..."
         return whose, [act, ""] + self._score_lines()
 
     def _score_lines(self) -> list:

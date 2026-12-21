@@ -1030,7 +1030,19 @@ class App:
             self._jam.on_encoder(idx, delta)
             return
         if self._mode == "games":
-            self._games.on_encoder(idx, delta)
+            if idx == 0:
+                # the jog is a detented wheel — raw steps are honest
+                self._games.on_encoder(idx, delta)
+            else:
+                # the knobs are detent-free high-resolution encoders:
+                # raw deltas make target tuning jump like crazy (user
+                # report). Time-normalized stepping — same treatment
+                # the control-mode knobs get. NOTE: _enc_step state is
+                # per-index and shared across modes; control mode uses
+                # 2/6/7, games currently only 1 — no collision today.
+                step = self._enc_step(idx, delta, engage=32, cadence=0.3)
+                if step:
+                    self._games.on_encoder(idx, step)
             return
         if idx == 1:
             # leftmost knob: system volume, ~0.15% per tick. Deltas pile

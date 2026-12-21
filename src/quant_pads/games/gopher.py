@@ -68,10 +68,10 @@ class GopherGame:
     ICON = GOPHER_ICON
     # every line must fit left of the icon — short and punchy
     rules = (
-        "whack the gophers!",
-        "green=1 blue=2",
-        "gold=5 red=-2!",
-        "dive blink = hurry",
+        "Whack the gophers!",
+        "Green=1 blue=2",
+        "Gold=5 red=-2!",
+        "Dive blink = hurry",
         "45s per player",
     )
     SOUNDS = {
@@ -218,12 +218,12 @@ class GopherGame:
             return head, [" ".join(lines), "", "PLAY = new game"]
         if self.stage == "ready":
             return (f"PLAYER {self.current + 1}",
-                    ["hit any pad", "when ready!", "",
-                     f"score: {self.scores[self.current]}"])
+                    ["Hit any pad", "When ready!", "",
+                     f"Score: {self.scores[self.current]}"])
         if self.stage == "countdown":
             left = COUNTDOWN_S - (self._clock() - self._stage_at)
             return (f"PLAYER {self.current + 1}",
-                    ["", "ready...", str(max(1, int(left) + 1))])
+                    ["", "Ready...", str(max(1, int(left) + 1))])
         # round in flight: score plus a text time-bar draining —
         # pressure you can read across the room
         remain = max(0.0, ROUND_S - (self._clock() - self._stage_at))

@@ -138,6 +138,12 @@ class GamesMode:
                 # would be worse; setup state shows the new rules
                 self._state = "setup"
                 self._game = None
+                # the count belongs to the NEW game's range now:
+                # memory's solo round must not haunt tic-tac-toe
+                cls = GAMES[gi][0]
+                lo = getattr(cls, "PLAYERS_MIN", 1)
+                hi = getattr(cls, "PLAYERS_MAX", 4)
+                self._players = min(hi, max(lo, self._players))
             return
         if name in ("play", "enter", "main"):
             # one uniform meaning everywhere: in setup, start the game;
@@ -283,7 +289,7 @@ class GamesMode:
         """The live phase: setup editor while idle, the game's own
         phase lines in motion, the score sheet when it's over."""
         if self._game_cls() is None:
-            c.text(6, 28, "no game in this slot", self.font_s)
+            c.text(6, 28, "No game in this slot", self.font_s)
             return
         if self._state == "setup":
             c.text(6, 4, "PLAYERS:", self.font_s)
@@ -293,11 +299,11 @@ class GamesMode:
             # the number breathes — it's the thing the jog is holding
             if int(t * 1.6) % 2:
                 c.frame_rect(lcd.WIDTH - w - 14, 0, w + 8, 17)
-            c.text(6, 24, "jog = players", self.font_s)
+            c.text(6, 24, "Jog = players", self.font_s)
             y = 33
             cls = self._game_cls()
             if cls is not None and getattr(cls, "WANTS_TARGET", False):
-                c.text(6, y, f"knob1 = target {self._target}", self.font_s)
+                c.text(6, y, f"Winning points: {self._target}", self.font_s)
                 y += 9
             c.text(6, y + 2, "PLAY / ENTER = start", self.font_s)
             c.text(6, 53, "A-H = pick a game", self.font_s)
@@ -320,9 +326,9 @@ class GamesMode:
         """SHIFT peek — controls, never the board: showing pad colors
         in the peek would be cheating at memory. Docs only."""
         if half == 0:
-            rows = ("pads   = play the game",
-                    "jog    = player count",
-                    "click  = enter/start",
+            rows = ("Pads   = play the game",
+                    "Jog    = player count",
+                    "Click  = enter/start",
                     "ENTER  = same as click")
         else:
             rows = ("PLAY   = start / reset",

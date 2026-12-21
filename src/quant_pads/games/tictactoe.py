@@ -86,10 +86,10 @@ class TicTacToeGame:
     ICON = ICON
     rules = (
         "3 in a row = 1pt",
-        "line vanishes!",
-        "fork = 2pts at once",
-        "block your rivals",
-        "full board? STEAL!",
+        "Line vanishes!",
+        "Fork = 2pts at once",
+        "Block your rivals",
+        "Full board? STEAL!",
     )
     SOUNDS = {
         "start":  [("blip", 1.8, 0.6, 0.0)],
@@ -215,7 +215,7 @@ class TicTacToeGame:
             chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
             return head, [" ".join(chunks), "", "PLAY = new game"]
         chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
-        lines = [" ".join(chunks), f"first to {self.target}"]
+        lines = [" ".join(chunks), f"First to {self.target}"]
         if self.overwrite_mode():
             lines.insert(1, "STEAL ANY PAD!")
         return (f"PLAYER {self.current + 1}", lines)
