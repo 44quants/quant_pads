@@ -30,6 +30,10 @@ import time
 
 TARGET_DEFAULT = 5
 TARGET_MIN, TARGET_MAX = 1, 99
+CHORD_LOCK_S = 0.15   # two pads landing within this window are ONE
+                      # hand's accident, not two moves — a smacked
+                      # chord is 0-50ms, deliberate alternating play
+                      # is 300ms+ (you must see and decide first)
 SCORE_BLINK_S = 0.7      # scored lines blink, then free their cells
 
 # player colors — party-conventional, maximally distinct on the pads
@@ -120,6 +124,7 @@ class TicTacToeGame:
         self.over = False
         self.events = []
         self._scoring = {}           # pad idx -> clear-at time
+        self._placed_at = 0.0        # last accepted placement (chords)
         self.turn_at = time.monotonic()
 
     # -- input -----------------------------------------------------------------
@@ -145,11 +150,17 @@ class TicTacToeGame:
             # occupied — the rejection must NEVER burn your turn
             self.events.append("reject")
             return "reject"
+        mono = time.monotonic()
+        if mono - self._placed_at < CHORD_LOCK_S:
+            # the second half of a chorded smack — one hand's accident
+            # must not become two moves (it does happen)
+            self.events.append("reject")
+            return "reject"
+        self._placed_at = mono
         self.board[idx] = self.current
         # scan: every window now monochromatic in the current color
         hits = [w for w in WINDOWS
                 if idx in w and all(self.board[p] == self.current for p in w)]
-        mono = time.monotonic()
         if hits:
             clear_at = mono + SCORE_BLINK_S
             for w in hits:

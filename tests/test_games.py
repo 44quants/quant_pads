@@ -1003,3 +1003,80 @@ class SoundRoutingTest(unittest.TestCase):
         g.events.clear()
         g.on_pad(0)
         self.assertNotIn("locked", g.events)
+
+
+class ChordLockoutTest(unittest.TestCase):
+    """A chorded smack is ONE hand's accident, not two moves. The
+    lockout sits at 150ms: measured chord intervals are 0-50ms,
+    deliberate alternating play is 300ms+ — the window kills chords
+    and never touches real play. (Gopher exempt: two-handed whacking
+    is legitimate skill there.)"""
+
+    def test_chord_second_pad_rejected_ttt(self):
+        from unittest import mock
+        g = make_ttt()
+        with mock.patch("time.monotonic", return_value=100.0):
+            self.assertEqual(g.on_pad(0), "place")     # P1
+        with mock.patch("time.monotonic", return_value=100.03):
+            # 30ms later — the other half of the smack
+            self.assertEqual(g.on_pad(5), "reject")
+        self.assertIsNone(g.board[5])                  # NO mark
+        self.assertEqual(g.current, 1)                 # still P2's turn
+
+    def test_beyond_lockout_is_honest_play(self):
+        from unittest import mock
+        g = make_ttt()
+        with mock.patch("time.monotonic", return_value=100.0):
+            g.on_pad(0)
+        with mock.patch("time.monotonic", return_value=100.2):
+            # 200ms on — a fast but deliberate block
+            self.assertEqual(g.on_pad(5), "place")
+        self.assertEqual(g.board[5], 1)
+
+    def test_lockout_remeasures_per_acceptance(self):
+        from unittest import mock
+        g = make_ttt()
+        # three presses each 100ms apart: every other one dies
+        with mock.patch("time.monotonic", return_value=100.0):
+            self.assertEqual(g.on_pad(0), "place")
+        with mock.patch("time.monotonic", return_value=100.1):
+            self.assertEqual(g.on_pad(5), "reject")   # chord of first
+        with mock.patch("time.monotonic", return_value=100.2):
+            # 200ms after the ACCEPT — the reject did not re-arm it
+            self.assertEqual(g.on_pad(5), "place")
+
+    def test_chord_reject_is_heard_ttt(self):
+        from unittest import mock
+        g = make_ttt()
+        with mock.patch("time.monotonic", return_value=100.0):
+            g.on_pad(0)
+        g.events.clear()
+        with mock.patch("time.monotonic", return_value=100.03):
+            g.on_pad(5)
+        # the reject blip is the feedback that teaches: one counted,
+        # one didn't — silence would look like a dead pad
+        self.assertIn("reject", g.events)
+
+    def test_chord_no_instant_pair_judge_memory(self):
+        from unittest import mock
+        from quant_pads.games.memory import MemoryGame
+        g = MemoryGame()
+        g.start(2)
+        with mock.patch("time.monotonic", return_value=100.0):
+            self.assertEqual(g.on_pad(0), "pick")
+        with mock.patch("time.monotonic", return_value=100.03):
+            # the chorded second pad must NOT become an instant pair
+            self.assertIsNone(g.on_pad(7))
+        self.assertIsNone(g.second)                    # no judgment
+        self.assertEqual(g.first, 0)                   # still one pick
+
+    def test_memory_honest_second_pick_survives(self):
+        from unittest import mock
+        from quant_pads.games.memory import MemoryGame
+        g = MemoryGame()
+        g.start(2)
+        with mock.patch("time.monotonic", return_value=100.0):
+            g.on_pad(0)
+        with mock.patch("time.monotonic", return_value=100.3):
+            r = g.on_pad(7)
+        self.assertIn(r, ("match", "miss"))            # judged, honest

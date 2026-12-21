@@ -38,6 +38,8 @@ PAIR_COLORS = (
 )
 REVEAL_S = 1.0      # mismatch memorization window — classic memory pace
 BLINK_S = 0.7       # match celebration blink
+CHORD_LOCK_S = 0.15  # two pads within this window are one hand's
+                     # accident, not two picks (it does happen)
 
 
 # the mind: profile head with a circuit fan carved into the cranium —
@@ -116,6 +118,7 @@ class MemoryGame:
         self.current = 0
         self.over = False
         self._lock_until = 0.0                # input locked during reveal
+        self._picked_at = 0.0                 # last accepted pick (chords)
         self._blink_until = 0.0               # celebration animation
         self._blink_pads = ()
         self.turn_at = time.monotonic()       # last turn change (flash)
@@ -132,6 +135,11 @@ class MemoryGame:
             return None
         if self.matched[idx] or idx == self.first:
             return None
+        if mono - self._picked_at < CHORD_LOCK_S:
+            # a chorded smack must not become an instant pair-judge —
+            # the second pad of one hand's accident is not a pick
+            return None
+        self._picked_at = mono
         if self.first is None:
             self.first = idx
             self.events.append("pick")
