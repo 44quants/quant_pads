@@ -256,13 +256,13 @@ class GamesShellTest(unittest.TestCase):
         self.assertEqual(m._state, "setup")   # nothing happened
         self.assertEqual(m._slot, 0)
 
-    def test_setup_pads_parade_the_palette_dimmed(self):
-        from quant_pads.games.memory import PAIR_COLORS
+    def test_setup_board_is_clean_dark(self):
+        # the palette parade was rejected on hardware — a game board
+        # looks like one only once the game is running
         m = make_mode()
         m.update_pads()
-        for i, rgb in m.dev.pads.items():
-            expect = tuple(x // 2 for x in PAIR_COLORS[i % 8])
-            self.assertEqual(rgb, expect, f"pad {i}")
+        self.assertTrue(all(rgb == (0, 0, 0)
+                            for rgb in m.dev.pads.values()))
 
     def test_pads_only_count_down_events(self):
         m = make_mode()

@@ -223,9 +223,16 @@ Architecture and traps, in decreasing order of pain caused:
 - Games carry `ICON` (pixel rows) standing right-center of the
   rules card; rules text must fit LEFT of it (~20 chars at font_s).
   Icons are solid silhouettes with carved features — at 1bpp small
-  scale, thin-line detail reads as noise (the brain failed twice
-  before bilateral symmetry; the gopher reads through huge carved
-  eyes).
+  scale, thin-line detail reads as noise, and even carve detail has
+  a hard budget: the memory head holds exactly 3 spokes + 3 nodes +
+  1 hub before noise. Facial contours need 2-3px steps (1px whispers
+  vanish — the first head read as a lightbulb). Symmetric squiggles
+  never read as brain despite two attempts; the user picked a
+  profile-head-with-circuit-mind reference instead.
+- The setup pad board stays DARK always — the palette parade
+  (dimmed pair colors on the pads in setup) was rejected on
+  hardware as too bright. Don't resurrect it; a board looks like
+  a game board only once the game runs.
 - Time domains: memory internals are `time.monotonic()`; the shell's
   tick ignores the epoch param it receives and passes monotonic —
   same lesson as jam.

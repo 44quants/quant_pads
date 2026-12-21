@@ -25,7 +25,7 @@ import time
 # level). Cool side: cyan leaves the blue neighborhood entirely for
 # turquoise while blue goes deep pure saturated. White stays dim
 # neutral so no bright color drifts into it. The final judge is the
-# setup-screen palette parade, not this table.
+# eye in front of the hardware, never this table.
 PAIR_COLORS = (
     (230, 0, 0),       # red — pure anchor
     (230, 55, 0),      # orange — deep dark amber
@@ -40,33 +40,46 @@ REVEAL_S = 1.0      # mismatch memorization window — classic memory pace
 BLINK_S = 0.7       # match celebration blink
 
 
-# the brain: top-down, two hemispheres. The bilateral symmetry and
-# center fissure are the brain signature at 1bpp — realistic walnut
-# wrinkles read as noise, mirrored carved curves read as brain
+# the mind: profile head with a circuit fan carved into the cranium —
+# the user's reference pick. At this scale the head silhouette does
+# the reading work; the interior is discipline: three spokes, three
+# node rings, one hub, nothing more or it turns to noise
 BRAIN_ICON = (
-    ".....####........####.....",
-    "...########....########...",
-    "..########.#..##########..",
-    "..#####...##..#...#####...",
-    ".#.....#####..####.....##.",
-    ".###########.############.",
-    ".#########.#..###########.",
-    "..#####...##..#...#####...",
-    ".#.....#####.#####.....##.",
-    ".###########..###########.",
-    ".#########.#..###########.",
-    "..#####...##.##...#####...",
-    ".......#####..####.....#..",
-    "..##########..##########..",
-    "...########....########...",
-    ".....####........####.....",
+    "...........########...........",
+    "........##############........",
+    "......##################......",
+    ".....#############...####.....",
+    "....##############.#.#####....",
+    "....#############....######...",
+    "....###########...#########...",
+    "....########....####...#####..",
+    "....########.........#.#####..",
+    "...#########....####...#####..",
+    "...############...##########..",
+    "..###############....#######..",
+    ".#################.#.######...",
+    "##################...######...",
+    "##########################....",
+    "..########################....",
+    "....#####################.....",
+    "...#####################......",
+    "...####################.......",
+    "....##################........",
+    "....#################.........",
+    ".....################.........",
+    "......##############..........",
+    "........############..........",
+    ".........############.........",
+    ".........############.........",
+    ".........#############........",
+    ".........#############........",
+    ".........##############.......",
+    ".........##############.......",
 )
-
 
 class MemoryGame:
     name = "MEMORY"
     ICON = BRAIN_ICON
-    PALETTE = PAIR_COLORS    # the setup screen parades these on the pads
     # event -> (voice, pitch, velocity, delay) notes. The shell drains
     # game.events and looks them up here — sound is the game's design,
     # not the shell's hardcoding

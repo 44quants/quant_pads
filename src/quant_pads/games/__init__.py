@@ -180,17 +180,13 @@ class GamesMode:
 
     def update_pads(self) -> None:
         mono = time.monotonic()
-        palette = getattr(self._game_cls(), "PALETTE", None)
         for i in range(16):
             if self._state in ("running", "over") and self._game:
                 self.dev.set_pad_rgb(i, *self._game.pad_color(i, mono))
-            elif palette is not None:
-                # setup attract mode: the palette on parade, dimmed to
-                # half — the judge of color distinctness is the eye in
-                # front of the hardware, not the hex values
-                c = palette[i % len(palette)]
-                self.dev.set_pad_rgb(i, *(x // 2 for x in c))
             else:
+                # clean dark board in setup — the palette parade was
+                # tried and rejected on hardware: too bright, and a
+                # game board should look like one only once it is
                 self.dev.set_pad_rgb(i, 0, 0, 0)
 
     def update_groups(self) -> None:
