@@ -206,6 +206,32 @@ Architecture and traps, in decreasing order of pain caused:
   per-glyph lookup. Never index glyphs by bare ord() — legacy direct
   indexing exists only for table-less fonts.
 
+## Games mode — shell contract and traps
+
+- The shell (`games/__init__.py`) owns the frame; a game
+  (`games/memory.py` …) is a state machine behind
+  `start(players)/on_pad/tick/pad_color/phase/over` — hardware-free
+  and fully unit-testable. New games: one module + one GAMES line.
+- **`on_pad` returns the event** ("pick"/"match"/"miss"/None) and
+  the shell maps events to sound — it CANNOT re-derive them from
+  state because judging consumes first/second in-place. Don't make
+  the shell inspect game internals.
+- Time domains: memory internals are `time.monotonic()`; the shell's
+  tick ignores the epoch param it receives and passes monotonic —
+  same lesson as jam.
+- The SHIFT peek must NEVER reveal game state — controls only, or
+  the peek is a cheat sheet.
+- Sound rides the jam engine (engine.start/stop in enter/exit);
+  numpy missing → engine None → silent games, never dead ones. Game
+  sounds are scheduled via trigger's `when` — arpeggios cost one
+  input-thread call, never block.
+- Rejected presses are silent BY DESIGN: a locked pad (reveal
+  window, already-matched) must not reward button-mashing with
+  sound — feedback would train exactly the wrong behavior.
+- Empty group slots are dark AND inert — the registry has no entry,
+  so the button can't even select them. Curation over quantity is
+  the product decision; don't fill slots with filler.
+
 ## Idle CPU cost (measured, deliberate)
 
 The daemon idles at ~10% of one core in control mode. Breakdown

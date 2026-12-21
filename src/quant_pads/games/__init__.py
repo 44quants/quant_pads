@@ -1,0 +1,327 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Games — the party mode: hardware games on the pads, as independent
+of the Hyprland machinery as Jam is.
+
+The shell owns the frame: group buttons pick the game (one per slot,
+quality over quantity — empty slots stay dark and inert rather than
+filler), PLAY starts and resets, jog enters the player count with
+jog-click/ENTER as confirm, left screen rules and right screen the
+live phase. The games themselves are small state machines behind a
+narrow interface (start/on_pad/tick/pad_color/phase) — adding one is
+a new module plus one registry line, no shell surgery.
+"""
+
+import time
+
+from .. import lcd
+from . import memory
+
+try:                                # sound is a bonus, not a requirement:
+    from .. import engine, synth    # no numpy -> silent games, not dead ones
+except Exception:                   # pragma: no cover
+    engine = synth = None
+
+# slot A..H -> (game class, signature group color). Empty slots don't
+# exist here at all — the shell treats them as unpopulated.
+GAMES = {
+    0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
+}
+
+# invader sprite, two leg frames — the arcade coat of arms
+_INVADER_A = (
+    "..#.....#..",
+    "...#...#...",
+    "..#######..",
+    ".##.###.##.",
+    "###########",
+    "#.#######.#",
+    "#.#.....#.#",
+    "...##.##...",
+)
+_INVADER_B = (
+    "..#.....#..",
+    "#..#...#..#",
+    "#.#######.#",
+    "###.###.###",
+    "###########",
+    ".#########.",
+    "..#.....#..",
+    ".#.......#.",
+)
+
+
+class GamesMode:
+    def __init__(self, dev, font_s, font):
+        self.dev = dev
+        self.font_s = font_s
+        self.font = font
+        self._slot = 0                    # selected group slot
+        self._players = 2                 # jog-entered, remembered per session
+        self._state = "setup"             # setup | running | over
+        self._game = None                 # live instance while running/over
+        self._press_flash = 0.0           # PLAY press feedback
+        self._entered_at = 0.0
+        self._engine = engine.Engine() if engine is not None else None
+
+    # -- lifecycle ---------------------------------------------------------------
+
+    def enter(self) -> None:
+        self._entered_at = time.time()
+        if self._engine is not None:
+            self._engine.start()
+
+    def exit(self) -> None:
+        if self._engine is not None:
+            self._engine.stop()
+
+    # -- helpers -------------------------------------------------------------------
+
+    def _game_cls(self):
+        entry = GAMES.get(self._slot)
+        return entry[0] if entry else None
+
+    def _new_game(self):
+        cls = self._game_cls()
+        if cls is None:
+            return None
+        g = cls()
+        g.start(self._players)
+        return g
+
+    def _start(self) -> None:
+        g = self._new_game()
+        if g is None:
+            return
+        self._game = g
+        self._state = "running"
+        self._sound([("blip", 1.8, 0.6, 0.0)])
+
+    def _sound(self, notes) -> None:
+        """notes: (voice, pitch, velocity, delay_s). Scheduled through
+        the engine's frame-accurate `when`, so an arpeggio is one
+        call and never blocks the input thread."""
+        eng = self._engine
+        if eng is None or synth is None:
+            return
+        now = time.monotonic()
+        for voice, pitch, vel, delay in notes:
+            fn = getattr(synth, voice)
+            eng.trigger(lambda v, fn=fn, p=pitch: fn(v, pitch=p),
+                        vel, 0, 0, 0.0, when=now + delay)
+
+    # -- input -------------------------------------------------------------------
+
+    def on_pad(self, idx: int, down: bool, pressure: float) -> None:
+        if not down or self._state != "running" or self._game is None:
+            return
+        event = self._game.on_pad(idx)
+        if event == "pick":
+            self._sound([("blip", 1.0, 0.5, 0.0)])
+        elif event == "match":
+            if self._game.over:
+                # the final match IS the win — arpeggio, not chirp
+                self._sound([("blip", p, 0.7, i * 0.1) for i, p in
+                             enumerate((1.0, 1.26, 1.5, 2.0))])
+            else:
+                self._sound([("blip", p, 0.6, i * 0.08) for i, p in
+                             enumerate((1.3, 1.7))])
+        elif event == "miss":
+            self._sound([("zap", 0.8, 0.45, 0.0)])
+
+    def on_button(self, name: str, down: bool) -> None:
+        if not down:
+            return
+        if name.startswith("group_"):
+            gi = ord(name[-1].lower()) - ord("a")
+            if gi in GAMES:
+                self._slot = gi
+                # mid-game switch abandons without ceremony — the
+                # group buttons ARE the game picker, hesitation
+                # would be worse; setup state shows the new rules
+                self._state = "setup"
+                self._game = None
+            return
+        if name in ("play", "enter", "main"):
+            # PLAY starts/resets — and ENTER/jog-click duplicate it,
+            # because confirm-the-player-count IS starting the game.
+            # Mid-run it's the hot restart: same players, fresh deal.
+            if name == "play":
+                self._press_flash = time.monotonic()
+            self._start()
+
+    def on_encoder(self, idx: int, delta: int) -> None:
+        if idx != 0:
+            return
+        if self._state in ("setup", "over"):
+            # player count is jog-entered whenever no game is in
+            # motion — after game over it tunes the next round
+            self._players = min(4, max(1, self._players + delta))
+
+    # -- frame -------------------------------------------------------------------
+
+    def tick(self, now: float) -> None:
+        if self._game is not None:
+            self._game.tick(time.monotonic())
+            if self._state == "running" and self._game.over:
+                self._state = "over"
+
+    # -- LEDs -------------------------------------------------------------------
+
+    def update_pads(self) -> None:
+        mono = time.monotonic()
+        for i in range(16):
+            if self._state in ("running", "over") and self._game:
+                self.dev.set_pad_rgb(i, *self._game.pad_color(i, mono))
+            else:
+                self.dev.set_pad_rgb(i, 0, 0, 0)
+
+    def update_groups(self) -> None:
+        for gi in range(8):
+            if gi in GAMES:
+                c = GAMES[gi][1]
+                dim = 1.0 if gi == self._slot else 0.15
+                self.dev.set_group_rgb(gi, *(x * dim for x in c))
+            else:
+                self.dev.set_group_rgb(gi, 0, 0, 0)
+
+    def update_buttons(self) -> None:
+        # PLAY is THE action here: bright when it starts something,
+        # dim mid-game (where it only resets), flash on press
+        mono = time.monotonic()
+        if mono - self._press_flash < 0.25:
+            led = 127
+        elif self._state in ("setup", "over"):
+            led = 45
+        else:
+            led = 12
+        self.dev.set_button_led("play", led)
+        # transport/display LEDs belong to other modes — jam's lesson:
+        # whatever they last lit stays frozen unless we darken it
+        for name in ("rec", "erase", "restart", "grid"):
+            self.dev.set_button_led(name, 0)
+        for i in range(1, 9):
+            self.dev.set_button_led(f"display{i}", 0)
+
+    # -- screens ------------------------------------------------------------------
+
+    def draw_left(self, c: lcd.Canvas, t: float) -> None:
+        """The rules card — static per game, so the right screen never
+        has to carry both law and moment. Inverted title bar: the
+        arcade cabinet marquee."""
+        cls = self._game_cls()
+        if cls is None:
+            return
+        c.fill_rect(0, 0, lcd.WIDTH, 10)
+        w = len(cls.name) * (self.font_s.width + 1)
+        c.text((lcd.WIDTH - w) // 2, 1, cls.name, self.font_s, on=False)
+        for li, line in enumerate(cls.rules[:6]):
+            c.text(6, 14 + li * 8, line, self.font_s)
+
+    def draw_right(self, c: lcd.Canvas, t: float) -> None:
+        """The live phase: setup editor while idle, the game's own
+        phase lines in motion, the score sheet when it's over."""
+        if self._game_cls() is None:
+            c.text(6, 28, "no game in this slot", self.font_s)
+            return
+        if self._state == "setup":
+            c.text(6, 4, "PLAYERS:", self.font_s)
+            num = str(self._players)
+            w = len(num) * (self.font.width + 1)
+            c.text(lcd.WIDTH - w - 10, 0, num, self.font)
+            # the number breathes — it's the thing the jog is holding
+            if int(t * 1.6) % 2:
+                c.frame_rect(lcd.WIDTH - w - 14, 0, w + 8, 17)
+            c.text(6, 24, "jog = players", self.font_s)
+            c.text(6, 34, "PLAY / ENTER = start", self.font_s)
+            c.text(6, 50, "A-H = pick a game", self.font_s)
+            return
+        head, lines = self._game.phase()
+        hw = len(head) * (self.font.width + 1)
+        flash = (self._state == "running"
+                 and time.monotonic() - self._game.turn_at < 0.8)
+        if flash and int(t * 6) % 2:
+            # turn-change announcement: inverted, blinking — a pass of
+            # the turn must be visible across the table
+            c.fill_rect(0, 0, lcd.WIDTH, 18)
+            c.text((lcd.WIDTH - hw) // 2, 1, head, self.font, on=False)
+        else:
+            c.text((lcd.WIDTH - hw) // 2, 1, head, self.font)
+        for li, line in enumerate(lines[:5]):
+            c.text(6, 24 + li * 8, line, self.font_s)
+
+    def draw_info(self, c: lcd.Canvas, half: int) -> None:
+        """SHIFT peek — controls, never the board: showing pad colors
+        in the peek would be cheating at memory. Docs only."""
+        if half == 0:
+            rows = ("pads   = play the game",
+                    "jog    = player count",
+                    "click  = enter/start",
+                    "ENTER  = same as click")
+        else:
+            rows = ("PLAY   = start / reset",
+                    "A-H    = pick a game",
+                    "knob 8 = dimmer/lock",
+                    "CONTROL = next mode")
+        for li, row in enumerate(rows):
+            c.text(6, 8 + li * 12, row, self.font_s)
+
+    # -- splash ------------------------------------------------------------------
+
+    def draw_splash_left(self, c: lcd.Canvas) -> None:
+        """Arcade pixel GAMES — flat chunky letters, no lean: after
+        graffiti JAM the arcade gets its own typographic identity.
+        Two invaders stand guard like arcade cabinet side art."""
+        word = "GAMES"
+        sx, sy = 8, 7
+        pitch = 5 * sx + 7
+        total = len(word) * pitch - 8
+        x = (lcd.WIDTH - total) // 2
+        y0 = (lcd.HEIGHT - 7 * sy) // 2
+        for i, ch in enumerate(word):
+            g = lcd.LOGO_FONT.get(ch)
+            if g is None:
+                x += pitch
+                continue
+            for row, bits in enumerate(g):
+                for col, b in enumerate(bits):
+                    if b == "1":
+                        c.fill_rect(x + col * sx, y0 + row * sy, sx, sy)
+            x += pitch
+        # the guards — mirrored invader sprites, tight in the corners
+        for sprite, ix in ((_INVADER_A, 6), (_INVADER_B, lcd.WIDTH - 17)):
+            for row, bits in enumerate(sprite):
+                for col, b in enumerate(bits):
+                    if b == "#":
+                        xx = ix + (10 - col if ix > 128 else col)
+                        c.set(xx, 28 + row, True)
+
+    def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
+        """The invader squad on the march — two rows, sideways steps,
+        legs cycling, dipping a row at each wall. Deterministic in t:
+        no state, the animation is a pure function of time."""
+        sp_w, sp_h, hgap, vgap = 11, 8, 6, 5
+        cols, rows = 4, 2
+        squad_w = cols * (sp_w + hgap) - hgap
+        span = lcd.WIDTH - squad_w - 8
+        # march: triangle wave across the span, one row-dip per wall hit
+        period = 6.0
+        ph = (t % (2 * period)) / period
+        tri = ph if ph < 1 else 2 - ph
+        xoff = 4 + int(tri * span)
+        yoff = 8 + int((t // period) % 3) * 4      # dips deepen, wrap
+        legs = int(t * 5) % 2
+        for r in range(rows):
+            for ci in range(cols):
+                sprite = (_INVADER_A if legs == 0 else _INVADER_B) \
+                    if (r + ci) % 2 == 0 else \
+                    (_INVADER_B if legs == 0 else _INVADER_A)
+                x0 = xoff + ci * (sp_w + hgap)
+                y0 = yoff + r * (sp_h + vgap)
+                for row, bits in enumerate(sprite):
+                    for col, b in enumerate(bits):
+                        if b == "#":
+                            c.set(x0 + col, y0 + row, True)
+        # ground line the squad marches over
+        c.fill_rect(0, 56, lcd.WIDTH, 1)

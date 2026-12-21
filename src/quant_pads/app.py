@@ -58,7 +58,7 @@ import threading
 import time
 import tomllib
 
-from . import audio, eq, hypr, lcd, maschine, mpris, stats, usage
+from . import audio, eq, games, hypr, lcd, maschine, mpris, stats, usage
 
 try:
     from . import jam
@@ -125,7 +125,7 @@ DEFAULTS = {
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
 BUTTONS_PATH = os.path.expanduser("~/.config/quant_pads/buttons.toml")
 MODES_PATH = os.path.expanduser("~/.config/quant_pads/modes.toml")
-MODE_ORDER = ("control", "audio", "jam")   # CONTROL-button cycle order
+MODE_ORDER = ("control", "audio", "jam", "games")  # CONTROL cycle
 STATE_PATH = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "quant_pads", "brightness")
@@ -354,6 +354,7 @@ class App:
         self._audio = audio.AudioMode(dev, self.font_s, self.font)
         self._jam = (jam.JamMode(dev, self.font_s, self.font)
                      if jam else None)
+        self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
         self._mode_q: queue.Queue = queue.Queue()
         threading.Thread(target=self._mode_worker,
@@ -441,6 +442,9 @@ class App:
             return
         if self._mode == "jam":
             self._jam.on_pad(idx, down, pressure)
+            return
+        if self._mode == "games":
+            self._games.on_pad(idx, down, pressure)
             return
         if down:
             # pad cols 1-2 sit under the screens; cols 3-4 to the right
@@ -623,7 +627,8 @@ class App:
 
     def _mode_objs(self, name: str):
         """(mode object or None) — control has no lifecycle object."""
-        return {"audio": self._audio, "jam": self._jam}.get(name)
+        return {"audio": self._audio, "jam": self._jam,
+                "games": self._games}.get(name)
 
     def _mode_worker(self) -> None:
         """Runs mode enter/exit off the HID reader thread; the queue
@@ -688,6 +693,11 @@ class App:
             # jam owns every other button in its mode — including PLAY,
             # which is sequencer transport there, not MPRIS
             self._jam.on_button(name, down)
+            return
+        if self._mode == "games":
+            # games owns every other button too — PLAY is start/reset
+            # there, groups are the game picker, ENTER is confirm
+            self._games.on_button(name, down)
             return
         if name == "play":
             # dedicated transport button — play/pause in both modes
@@ -1018,6 +1028,9 @@ class App:
             return
         if self._mode == "jam":
             self._jam.on_encoder(idx, delta)
+            return
+        if self._mode == "games":
+            self._games.on_encoder(idx, delta)
             return
         if idx == 1:
             # leftmost knob: system volume, ~0.15% per tick. Deltas pile
@@ -1548,6 +1561,9 @@ class App:
         if self._mode == "jam":
             self._jam.update_pads()
             return
+        if self._mode == "games":
+            self._games.update_pads()
+            return
         if time.time() < self._erase_flash_at:
             # one orange all-pads blink confirms the VRAM sweep — the
             # erase button's own led is single-color white hardware
@@ -1584,6 +1600,9 @@ class App:
         if self._mode == "jam":
             self._jam.update_groups()
             return
+        if self._mode == "games":
+            self._games.update_groups()
+            return
         for gi, mon in enumerate(self.state.monitors[:8]):
             best = "empty"
             for slot in range(1, 11):
@@ -1607,6 +1626,9 @@ class App:
             return
         if self._mode == "jam":
             self._jam.update_buttons()
+            return
+        if self._mode == "games":
+            self._games.update_buttons()
             return
         now = time.time()
         if now - self._ports_at > 0.75:        # port probes, ~1Hz
@@ -1931,6 +1953,8 @@ class App:
         Jam is not HYPR branding — it sprays its own graffiti wall."""
         if self._mode == "jam" and self._jam is not None:
             self._jam.draw_splash_left(left)
+        elif self._mode == "games":
+            self._games.draw_splash_left(left)
         else:
             word = {"audio": "AUDIO", "jam": "JAM"}.get(self._mode,
                                                         "CONTROL")
@@ -1941,6 +1965,8 @@ class App:
                           (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
         if self._mode == "audio":
             self._audio.draw_splash_anim(right, t)
+        elif self._mode == "games":
+            self._games.draw_splash_anim(right, t)
         elif self._mode == "jam" and self._jam is not None:
             self._jam.draw_splash_anim(right, t)
         else:
@@ -2005,6 +2031,9 @@ class App:
             elif self._mode == "jam" and self._jam is not None:
                 self._jam.draw_info(left, 0)
                 self._jam.draw_info(right, 1)
+            elif self._mode == "games":
+                self._games.draw_info(left, 0)
+                self._games.draw_info(right, 1)
             else:
                 self.draw_info(left, 0)
                 self.draw_info(right, 1)
@@ -2014,6 +2043,9 @@ class App:
         elif self._mode == "jam" and self._jam is not None:
             self._jam.draw_left(left, t)
             self._jam.draw_right(right, t)
+        elif self._mode == "games":
+            self._games.draw_left(left, t)
+            self._games.draw_right(right, t)
         else:
             self.draw_stats(left)
             self.draw_right(right, t)
@@ -2136,6 +2168,8 @@ class App:
                 self._audio.tick(now)
             elif self._mode == "jam":
                 self._jam.tick(now)
+            elif self._mode == "games":
+                self._games.tick(now)
             self._pad_long_press()
             self._watch_dictation(now)
             # queued encoder work — the reader thread only accumulates;
@@ -2168,7 +2202,7 @@ class App:
             # spectrum, live hit flashes for the pads; display uploads
             # stay capped below (MK2 input-side stalls under a 50Hz
             # two-screen report flood)
-            time.sleep(0.025 if self._mode in ("audio", "jam") else
+            time.sleep(0.025 if self._mode in ("audio", "jam", "games") else
                        self.cfg["tick"])
 
     def _save_brightness(self) -> None:

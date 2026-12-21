@@ -278,6 +278,38 @@ The mode lives in `jam.py` + `engine.py` + `synth.py` + `kits.py` and
 needs numpy — the project's single dependency, justified by mixing
 headroom. If numpy is missing the mode simply drops out of the cycle.
 
+## Games mode
+
+The fourth mode turns the controller into a **party-console**: the
+pads are the board, the group buttons are the game shelf, the screens
+are the manual. Curated over crowded — eight slots maximum, and a
+game only earns its slot by making great use of the hardware.
+
+- **Group buttons A–H — the game shelf.** One game per slot, its
+  signature color burning in the LED; empty slots stay dark and inert
+  rather than filler. Slot **A is MEMORY**: the classic concentration
+  game — 16 face-down pads hide 8 color pairs, pick two, a match
+  scores and you go again, a miss shows both for a memorization beat
+  and passes the turn.
+- **PLAY starts — and resets.** Mid-game it's the hot restart: same
+  player count, fresh deal. ENTER and the jog click duplicate it,
+  because confirming the player count IS starting the game.
+- **The jog wheel enters the player count** (1–4) whenever no game is
+  in motion; the number breathes on the right screen.
+- **Left screen is the rules card, right screen is the moment** — the
+  current player flashes her turn across the table, the action prompt,
+  the live scores, and the winner when it's over.
+- **SHIFT peeks the controls** — never the board. Showing pad colors
+  in the peek would be cheating at memory; the peek is docs only.
+- **Sound feedback** comes from the jam engine's toybox: a blip per
+  pick, an ascending chirp per match, a descending zap per miss, and
+  a little arpeggio for the winner. No numpy means silent games —
+  never dead ones.
+
+A game is a small state machine behind a narrow interface
+(`start/on_pad/tick/pad_color/phase`) in `games/` — adding one is a
+new module plus one registry line, no shell surgery.
+
 ## How it works
 
 ```

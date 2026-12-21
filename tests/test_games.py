@@ -1,0 +1,271 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Memory game logic: the whole state machine is deterministic given
+a seeded rng — pairs form, turns pass, the reveal window locks input,
+the board completes exactly when all 8 pairs are matched."""
+
+import random
+import time
+import unittest
+from unittest import mock
+
+from quant_pads.games import memory
+
+
+def fresh_game(players=2, seed=42):
+    g = memory.MemoryGame(rng=random.Random(seed))
+    g.start(players)
+    return g
+
+
+def pairs_of(g):
+    """pad indices grouped by their hidden color"""
+    out = {}
+    for idx, color in enumerate(g.board):
+        out.setdefault(color, []).append(idx)
+    return out
+
+
+def play_pair(g, pair):
+    """pick both pads of a matched pair, ticking the clock between"""
+    g.on_pad(pair[0])
+    g.on_pad(pair[1])
+
+
+class MemoryBoardTest(unittest.TestCase):
+    def test_board_is_eight_pairs(self):
+        g = fresh_game()
+        counts = {}
+        for color in g.board:
+            counts[color] = counts.get(color, 0) + 1
+        self.assertEqual(sorted(counts.values()), [2] * 8)
+        self.assertEqual(len(g.board), 16)
+
+    def test_pair_colors_are_distinct(self):
+        self.assertEqual(len(set(memory.PAIR_COLORS)), 8)
+
+    def test_starts_face_down(self):
+        g = fresh_game()
+        mono = time.monotonic()
+        for i in range(16):
+            self.assertEqual(g.pad_color(i, mono), (0, 0, 0))
+
+
+class MemoryRulesTest(unittest.TestCase):
+    def test_match_scores_and_keeps_turn(self):
+        g = fresh_game()
+        pair = pairs_of(g)[g.board[0]][:1] + [0]
+        pair = sorted(pairs_of(g)[g.board[0]])
+        play_pair(g, pair)
+        self.assertEqual(g.scores[0], 1)
+        self.assertEqual(g.current, 0)          # match = go again
+        self.assertTrue(all(g.matched[p] for p in pair))
+
+    def test_miss_passes_turn_after_reveal(self):
+        g = fresh_game()
+        po = pairs_of(g)
+        # pick two pads of DIFFERENT colors
+        c0, c1 = sorted(po)[:2]
+        a, b = po[c0][0], po[c1][0]
+        g.on_pad(a)
+        g.on_pad(b)
+        # during the window both stay revealed and input is locked
+        self.assertEqual(g.first, a)
+        self.assertEqual(g.second, b)
+        self.assertEqual(g.current, 0)
+        # locked: further picks are ignored — first/second unchanged
+        g.on_pad(po[c0][1])
+        self.assertEqual(g.first, a)
+        self.assertEqual(g.second, b)
+        # close the window — the miss hides and the turn passes
+        g.tick(time.monotonic() + memory.REVEAL_S + 0.01)
+        self.assertIsNone(g.first)
+        self.assertIsNone(g.second)
+        self.assertEqual(g.current, 1)
+
+    def test_reveal_window_hides_nothing_early(self):
+        g = fresh_game()
+        po = pairs_of(g)
+        c0, c1 = sorted(po)[:2]
+        a, b = po[c0][0], po[c1][0]
+        mono = time.monotonic()
+        with mock.patch.object(time, "monotonic", return_value=mono):
+            g.on_pad(a)
+            g.on_pad(b)
+            # inside the window: both face-up, visible in full color
+            self.assertNotEqual(g.pad_color(a, mono), (0, 0, 0))
+            self.assertNotEqual(g.pad_color(b, mono), (0, 0, 0))
+
+    def test_cannot_pick_same_pad_twice(self):
+        g = fresh_game()
+        g.on_pad(5)
+        first_color_shown = g.first
+        g.on_pad(5)                       # same pad again — ignored
+        self.assertEqual(g.first, first_color_shown)
+        self.assertIsNone(g.second)
+
+    def test_matched_pads_are_inert(self):
+        g = fresh_game()
+        pair = sorted(pairs_of(g)[g.board[0]])
+        play_pair(g, pair)
+        g.on_pad(pair[0])                 # matched — cannot re-pick
+        self.assertIsNone(g.first)
+
+    def test_full_game_completes_and_scores(self):
+        g = fresh_game()
+        po = pairs_of(g)
+        for color, pair in po.items():
+            play_pair(g, pair)
+        self.assertTrue(g.over)
+        self.assertEqual(sum(g.scores), 8)
+        self.assertEqual(g.scores[0], 8)  # perfect memory, one player
+        self.assertIsNotNone(g.winner())
+
+    def test_tie_detection(self):
+        g = fresh_game(players=2)
+        po = sorted(pairs_of(g).values(), key=sorted)
+        # alternate wins: P1 pair, then force a miss to pass, P2 pair...
+        # simpler: rig scores directly through alternating play
+        g2 = fresh_game(players=2)
+        g2.scores = [4, 4]
+        g2.matched = [True] * 16
+        g2.over = True
+        w = g2.winner()
+        self.assertEqual(w, [0, 1])       # tie -> both
+
+    def test_input_dead_after_over(self):
+        g = fresh_game()
+        for pair in pairs_of(g).values():
+            play_pair(g, pair)
+        n_first = g.first
+        g.on_pad(3)
+        self.assertEqual(g.first, n_first)
+
+
+class MemoryPresentationTest(unittest.TestCase):
+    def test_matched_stays_shown_dim(self):
+        g = fresh_game()
+        pair = sorted(pairs_of(g)[g.board[0]])
+        play_pair(g, pair)
+        mono = time.monotonic() + memory.BLINK_S + 1.0
+        col = g.pad_color(pair[0], mono)
+        self.assertNotEqual(col, (0, 0, 0))
+        full = memory.PAIR_COLORS[g.board[pair[0]]]
+        self.assertTrue(all(c < f for c, f in zip(col, full))
+                        or col != tuple(full))
+
+    def test_phase_reports_player_and_scores(self):
+        g = fresh_game()
+        head, lines = g.phase()
+        self.assertEqual(head, "PLAYER 1")
+        self.assertTrue(any("P1:0" in line for line in lines))
+
+    def test_phase_over_reports_winner(self):
+        g = fresh_game()
+        for pair in pairs_of(g).values():
+            play_pair(g, pair)
+        head, lines = g.phase()
+        self.assertEqual(head, "P1 WINS!")
+
+
+class FakeDev:
+    def __init__(self):
+        self.pads = {}
+        self.groups = {}
+        self.buttons = {}
+
+    def set_pad_rgb(self, i, r, g, b):
+        self.pads[i] = (r, g, b)
+
+    def set_group_rgb(self, i, r, g, b):
+        self.groups[i] = (r, g, b)
+
+    def set_button_led(self, name, v):
+        self.buttons[name] = v
+
+
+def make_mode():
+    from quant_pads import lcd
+    from quant_pads.games import GamesMode
+    return GamesMode(FakeDev(), lcd.load_font(9), lcd.load_font())
+
+
+class GamesShellTest(unittest.TestCase):
+    def test_starts_in_setup_no_game(self):
+        m = make_mode()
+        self.assertEqual(m._state, "setup")
+        self.assertIsNone(m._game)
+
+    def test_play_starts_then_resets(self):
+        m = make_mode()
+        m.on_button("play", True)
+        self.assertEqual(m._state, "running")
+        self.assertIsNotNone(m._game)
+        board1 = list(m._game.board)
+        m.on_button("play", True)          # reset mid-game
+        self.assertEqual(m._state, "running")
+        self.assertEqual(sum(m._game.scores), 0)
+        self.assertFalse(any(m._game.matched))
+        self.assertEqual(len(board1), 16)
+
+    def test_enter_and_jogclick_duplicate_play(self):
+        for btn in ("enter", "main"):
+            m = make_mode()
+            m.on_button(btn, True)
+            self.assertEqual(m._state, "running", btn)
+
+    def test_jog_sets_players_only_outside_run(self):
+        m = make_mode()
+        for _ in range(3):
+            m.on_encoder(0, 1)
+        self.assertEqual(m._players, 4)       # clamped at 4
+        for _ in range(5):
+            m.on_encoder(0, -1)
+        self.assertEqual(m._players, 1)       # clamped at 1
+        m.on_encoder(0, 1)
+        m.on_button("play", True)
+        self.assertEqual(m._game.players, 2)
+        m.on_encoder(0, 1)                    # running: no effect
+        self.assertEqual(m._players, 2)
+
+    def test_group_switches_game_and_drops_to_setup(self):
+        m = make_mode()
+        m.on_button("play", True)
+        m.on_button("group_a", True)
+        self.assertEqual(m._state, "setup")
+        self.assertIsNone(m._game)
+
+    def test_unpopulated_group_is_inert(self):
+        m = make_mode()
+        m.on_button("group_h", True)          # no game in H yet
+        self.assertEqual(m._state, "setup")   # nothing happened
+        self.assertEqual(m._slot, 0)
+
+    def test_pads_dead_until_running(self):
+        m = make_mode()
+        m.update_pads()
+        self.assertTrue(all(rgb == (0, 0, 0)
+                            for rgb in m.dev.pads.values()))
+
+    def test_pads_only_count_down_events(self):
+        m = make_mode()
+        m.on_button("play", True)
+        m.on_pad(3, False, 0.5)               # release — ignored
+        self.assertIsNone(m._game.first)
+        m.on_pad(3, True, 0.5)
+        self.assertEqual(m._game.first, 3)
+
+    def test_running_to_over_flows_through_tick(self):
+        import random as _r
+        m = make_mode()
+        m.on_button("play", True)
+        for pair in pairs_of(m._game).values():
+            m._game.on_pad(pair[0])
+            m._game.on_pad(pair[1])
+        m.tick(0.0)
+        self.assertEqual(m._state, "over")
+
+
+if __name__ == "__main__":
+    unittest.main()
