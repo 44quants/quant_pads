@@ -285,3 +285,206 @@ class GamesShellTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, dt):
+        self.t += dt
+
+
+def make_gopher(seed=7, players=1):
+    import random
+    from quant_pads.games.gopher import GopherGame
+    clk = Clock()
+    g = GopherGame(rng=random.Random(seed), clock=clk)
+    g.start(players)
+    return g, clk
+
+
+def drive(g, clk, seconds, step=0.05):
+    """advance the world in small ticks, like the real main loop"""
+    end = clk.t + seconds
+    while clk.t < end:
+        clk.advance(step)
+        g.tick(clk.t)
+
+
+class GopherLogicTest(unittest.TestCase):
+    def test_starts_ready_not_over(self):
+        g, clk = make_gopher()
+        self.assertEqual(g.stage, "ready")
+        self.assertFalse(g.over)
+        self.assertEqual(g.scores, [0])
+
+    def test_any_pad_begins_countdown(self):
+        g, clk = make_gopher()
+        g.on_pad(9)
+        self.assertEqual(g.stage, "countdown")
+
+    def test_countdown_beeps_then_go(self):
+        g, clk = make_gopher()
+        g.on_pad(9)
+        drive(g, clk, 3.2)
+        self.assertEqual(g.stage, "round")
+        evs = list(g.events)
+        self.assertEqual(evs.count("countdown"), 3)
+        self.assertIn("go", evs)
+
+    def test_gophers_spawn_in_round(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)               # countdown -> round
+        g.events.clear()
+        drive(g, clk, 3.0)               # spawning time
+        self.assertTrue(len(g._gophers) > 0 or clk.t > 0)  # spawned at least once
+        # statistically: over 3s at ~1s interval something spawned;
+        # verify via pad presence OR re-check after more time
+        if not g._gophers:
+            drive(g, clk, 2.0)
+        self.assertTrue(len(g._gophers) > 0)
+
+    def test_hit_scores_and_kills(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        # force a known gopher: green on pad 5
+        from quant_pads.games.gopher import CAST
+        g._gophers[5] = (0, clk.t + 1.0)     # green, 1pt
+        ev = g.on_pad(5)
+        self.assertEqual(ev, "hit")
+        self.assertEqual(g.scores[0], 1)
+        self.assertNotIn(5, g._gophers)
+        self.assertIn(5, g._hit_flash)       # kill-pop feedback
+
+    def test_blue_scores_two_and_gold_five(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        g._gophers[3] = (1, clk.t + 1.0)     # blue
+        g._gophers[4] = (2, clk.t + 1.0)     # gold
+        g.on_pad(3)
+        ev = g.on_pad(4)
+        self.assertEqual(g.scores[0], 7)
+        self.assertEqual(ev, "gold")
+        self.assertIn("gold", g.events)
+
+    def test_bomb_costs_and_convulses(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        g._gophers[7] = (3, clk.t + 1.0)     # bomb
+        g.scores[0] = 5
+        ev = g.on_pad(7)
+        self.assertEqual(ev, "bomb")
+        self.assertEqual(g.scores[0], 3)     # -2
+        self.assertGreater(g._bomb_until, clk.t)
+        # the board convulses red — even empty pads flicker bright
+        samples = [g.pad_color(12, clk.t + i * 0.025) for i in range(8)]
+        self.assertTrue(any(r[0] >= 200 and r[1] == 0 for r in samples),
+                        samples)
+
+    def test_whiff_is_free(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        ev = g.on_pad(15)                    # empty hole
+        self.assertEqual(ev, "whiff")
+        self.assertEqual(g.scores[0], 0)
+        self.assertIn("whiff", g.events)
+
+    def test_expired_gophers_dive_without_penalty(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        g._gophers[2] = (0, clk.t + 0.1)     # about to dive
+        drive(g, clk, 0.3)
+        self.assertNotIn(2, g._gophers)
+        self.assertEqual(g.scores[0], 0)     # no penalty
+
+    def test_round_ends_after_45s_solo_over(self):
+        g, clk = make_gopher(players=1)
+        g.on_pad(0)
+        drive(g, clk, 3.2 + 45.5)
+        self.assertTrue(g.over)
+        self.assertEqual(g.stage, "over")
+        self.assertIn("win", g.events)
+
+    def test_multiplayer_passes_the_hot_seat(self):
+        g, clk = make_gopher(players=2)
+        g.on_pad(0)                          # P1 takes it
+        drive(g, clk, 3.2 + 45.5)
+        self.assertFalse(g.over)
+        self.assertEqual(g.stage, "ready")
+        self.assertEqual(g.current, 1)       # P2's turn
+        # P2 plays out
+        g.on_pad(3)
+        drive(g, clk, 3.2 + 45.5)
+        self.assertTrue(g.over)
+
+    def test_escalation_contracts_spawn_interval(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        drive(g, clk, 0.5)
+        early = g._next_spawn - clk.t
+        drive(g, clk, 40.0)                  # deep into the round
+        if not g.over and g.stage == "round":
+            late = g._next_spawn - clk.t
+            self.assertLess(late, early)
+
+    def test_dive_warning_blinks(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        # a green with 10% of its lifetime left — inside the warning
+        g._gophers[4] = (0, clk.t + 0.16)    # 1.6s base, 0.16 left
+        # sampling two adjacent phases of the 8Hz blink must differ
+        # at some point — simply verify it CAN go dark
+        seen = set()
+        for i in range(20):
+            c = g.pad_color(4, clk.t + i * 0.062)
+            seen.add(c == (0, 0, 0))
+        self.assertIn(True, seen)            # it blinks off sometimes
+        self.assertIn(False, seen)           # and on others
+
+    def test_dark_board_outside_round(self):
+        g, clk = make_gopher()
+        g._gophers[4] = (0, clk.t + 1.0)
+        # still in ready stage — gopher must NOT show: no warmup cheating
+        self.assertEqual(g.pad_color(4, clk.t), (0, 0, 0))
+
+    def test_phase_strings_track_stages(self):
+        g, clk = make_gopher(players=2)
+        head, lines = g.phase()
+        self.assertEqual(head, "PLAYER 1")
+        self.assertIn("hit any pad", lines[0])
+        g.on_pad(0)
+        drive(g, clk, 3.2)
+        g.scores[0] = 9
+        head, lines = g.phase()
+        self.assertIn("P1", head)
+        self.assertIn("9pts", head)
+        self.assertTrue(lines[0].startswith("#"))   # the time bar
+
+    def test_winner_logic(self):
+        g, clk = make_gopher(players=2)
+        g.scores = [8, 3]
+        g.on_pad(0)
+        drive(g, clk, 3.2 + 45.5)
+        g.on_pad(0)
+        drive(g, clk, 3.2 + 45.5)
+        self.assertTrue(g.over)
+        self.assertEqual(g.winner(), 0)         # P1
+
+    def test_inert_when_over(self):
+        g, clk = make_gopher(players=1)
+        g.on_pad(0)
+        drive(g, clk, 3.2 + 45.5)
+        self.assertTrue(g.over)
+        self.assertIsNone(g.on_pad(5))

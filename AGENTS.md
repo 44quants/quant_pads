@@ -212,10 +212,20 @@ Architecture and traps, in decreasing order of pain caused:
   (`games/memory.py` …) is a state machine behind
   `start(players)/on_pad/tick/pad_color/phase/over` — hardware-free
   and fully unit-testable. New games: one module + one GAMES line.
-- **`on_pad` returns the event** ("pick"/"match"/"miss"/None) and
-  the shell maps events to sound — it CANNOT re-derive them from
-  state because judging consumes first/second in-place. Don't make
-  the shell inspect game internals.
+- **Sound is event-queue driven**: games append names to
+  `self.events` and own a `SOUNDS` table (event -> notes); the shell
+  swap-drains the queue in on_pad AND tick (input-thread latency for
+  hit feedback) and plays what it finds — never hardcode per-game
+  sound logic in the shell. `on_pad` also returns the event name as
+  a convenience for tests, but the queue is the sound path.
+  Tick-driven events (countdown beeps, round whistles) only exist
+  because of the queue — don't bypass it.
+- Games carry `ICON` (pixel rows) standing right-center of the
+  rules card; rules text must fit LEFT of it (~20 chars at font_s).
+  Icons are solid silhouettes with carved features — at 1bpp small
+  scale, thin-line detail reads as noise (the brain failed twice
+  before bilateral symmetry; the gopher reads through huge carved
+  eyes).
 - Time domains: memory internals are `time.monotonic()`; the shell's
   tick ignores the epoch param it receives and passes monotonic —
   same lesson as jam.
@@ -231,6 +241,10 @@ Architecture and traps, in decreasing order of pain caused:
 - Empty group slots are dark AND inert — the registry has no entry,
   so the button can't even select them. Curation over quantity is
   the product decision; don't fill slots with filler.
+- Gopher timing is injectable (`clock=` constructor param) — timing
+  IS the game, tests drive the clock rather than sleep. New games
+  with time-critical logic should follow this pattern, not memory's
+  direct time.monotonic() calls.
 
 ## Idle CPU cost (measured, deliberate)
 

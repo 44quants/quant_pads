@@ -290,7 +290,10 @@ game only earns its slot by making great use of the hardware.
   rather than filler. Slot **A is MEMORY**: the classic concentration
   game — 16 face-down pads hide 8 color pairs, pick two, a match
   scores and you go again, a miss shows both for a memorization beat
-  and passes the turn.
+  and passes the turn. Slot **B is GOPHER**: whack-a-mole with a cast —
+  lazy greens (1pt), fast blues (2pt), a rare flashing gold (5pt) and
+  red bombs (−2) that punish indiscriminate mashing. 45 escalating
+  seconds per player; hit any pad to take the hot seat.
 - **PLAY starts — and resets.** Mid-game it's the hot restart: same
   player count, fresh deal. ENTER and the jog click duplicate it,
   because confirming the player count IS starting the game.
@@ -306,9 +309,13 @@ game only earns its slot by making great use of the hardware.
   a little arpeggio for the winner. No numpy means silent games —
   never dead ones.
 
+Every game carries its own coat of arms: an icon standing right-
+center of the rules card (the memory brain, the big-eyed gopher).
+
 A game is a small state machine behind a narrow interface
-(`start/on_pad/tick/pad_color/phase`) in `games/` — adding one is a
-new module plus one registry line, no shell surgery.
+(`start/on_pad/tick/pad_color/phase` + `ICON/SOUNDS/events`) in
+`games/` — adding one is a new module plus one registry line, no
+shell surgery.
 
 ## How it works
 

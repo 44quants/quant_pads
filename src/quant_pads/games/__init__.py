@@ -17,7 +17,7 @@ import math
 import time
 
 from .. import lcd
-from . import memory
+from . import gopher, memory
 
 try:                                # sound is a bonus, not a requirement:
     from .. import engine, synth    # no numpy -> silent games, not dead ones
@@ -28,6 +28,7 @@ except Exception:                   # pragma: no cover
 # exist here at all — the shell treats them as unpopulated.
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
+    1: (gopher.GopherGame, (0, 200, 0)),       # B: gopher — green
 }
 
 # invader sprite, two leg frames — the arcade coat of arms
@@ -97,7 +98,7 @@ class GamesMode:
             return
         self._game = g
         self._state = "running"
-        self._sound([("blip", 1.8, 0.6, 0.0)])
+        self._sound(g.SOUNDS.get("start", []))
 
     def _sound(self, notes) -> None:
         """notes: (voice, pitch, velocity, delay_s). Scheduled through
@@ -117,19 +118,8 @@ class GamesMode:
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
         if not down or self._state != "running" or self._game is None:
             return
-        event = self._game.on_pad(idx)
-        if event == "pick":
-            self._sound([("blip", 1.0, 0.5, 0.0)])
-        elif event == "match":
-            if self._game.over:
-                # the final match IS the win — arpeggio, not chirp
-                self._sound([("blip", p, 0.7, i * 0.1) for i, p in
-                             enumerate((1.0, 1.26, 1.5, 2.0))])
-            else:
-                self._sound([("blip", p, 0.6, i * 0.08) for i, p in
-                             enumerate((1.3, 1.7))])
-        elif event == "miss":
-            self._sound([("zap", 0.8, 0.45, 0.0)])
+        self._game.on_pad(idx)
+        self._drain_events()
 
     def on_button(self, name: str, down: bool) -> None:
         if not down:
@@ -170,8 +160,21 @@ class GamesMode:
     def tick(self, now: float) -> None:
         if self._game is not None:
             self._game.tick(time.monotonic())
+            self._drain_events()
             if self._state == "running" and self._game.over:
                 self._state = "over"
+
+    def _drain_events(self) -> None:
+        """Games append event names; the shell swaps the list out
+        atomically (input thread vs main loop) and maps through the
+        game's own SOUNDS table — sound is the game's design, the
+        shell is just the amplifier."""
+        game = self._game
+        if game is None or not getattr(game, "events", None):
+            return
+        events, game.events = game.events, []
+        for ev in events:
+            self._sound(game.SOUNDS.get(ev, []))
 
     # -- LEDs -------------------------------------------------------------------
 
@@ -221,16 +224,30 @@ class GamesMode:
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
         """The rules card — static per game, so the right screen never
-        has to carry both law and moment. Inverted title bar: the
-        arcade cabinet marquee."""
+        has to carry both law and moment. Inverted title bar marquee,
+        rules flush left, the game's icon standing right-center like
+        cabinet side art."""
         cls = self._game_cls()
         if cls is None:
             return
         c.fill_rect(0, 0, lcd.WIDTH, 10)
         w = len(cls.name) * (self.font_s.width + 1)
         c.text((lcd.WIDTH - w) // 2, 1, cls.name, self.font_s, on=False)
+        icon = getattr(cls, "ICON", None)
+        text_right = lcd.WIDTH - 6
+        if icon:
+            iw = max(len(r) for r in icon)
+            ix = lcd.WIDTH - 8 - iw
+            iy = 10 + (lcd.HEIGHT - 10 - len(icon)) // 2
+            for row, bits in enumerate(icon):
+                for col, b in enumerate(bits):
+                    if b == "#":
+                        c.set(ix + col, iy + row, True)
+            text_right = ix - 8
+        advance = self.font_s.width + 1
+        max_chars = max(8, (text_right - 6) // advance)
         for li, line in enumerate(cls.rules[:6]):
-            c.text(6, 14 + li * 8, line, self.font_s)
+            c.text(6, 14 + li * 8, line[:max_chars], self.font_s)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         """The live phase: setup editor while idle, the game's own

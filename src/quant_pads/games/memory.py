@@ -40,9 +40,44 @@ REVEAL_S = 1.0      # mismatch memorization window — classic memory pace
 BLINK_S = 0.7       # match celebration blink
 
 
+# the brain: top-down, two hemispheres. The bilateral symmetry and
+# center fissure are the brain signature at 1bpp — realistic walnut
+# wrinkles read as noise, mirrored carved curves read as brain
+BRAIN_ICON = (
+    ".....####........####.....",
+    "...########....########...",
+    "..########.#..##########..",
+    "..#####...##..#...#####...",
+    ".#.....#####..####.....##.",
+    ".###########.############.",
+    ".#########.#..###########.",
+    "..#####...##..#...#####...",
+    ".#.....#####.#####.....##.",
+    ".###########..###########.",
+    ".#########.#..###########.",
+    "..#####...##.##...#####...",
+    ".......#####..####.....#..",
+    "..##########..##########..",
+    "...########....########...",
+    ".....####........####.....",
+)
+
+
 class MemoryGame:
     name = "MEMORY"
+    ICON = BRAIN_ICON
     PALETTE = PAIR_COLORS    # the setup screen parades these on the pads
+    # event -> (voice, pitch, velocity, delay) notes. The shell drains
+    # game.events and looks them up here — sound is the game's design,
+    # not the shell's hardcoding
+    SOUNDS = {
+        "start": [("blip", 1.8, 0.6, 0.0)],
+        "pick":  [("blip", 1.0, 0.5, 0.0)],
+        "match": [("blip", 1.3, 0.6, 0.0), ("blip", 1.7, 0.6, 0.08)],
+        "miss":  [("zap", 0.8, 0.45, 0.0)],
+        "win":   [("blip", 1.0, 0.7, 0.0), ("blip", 1.26, 0.7, 0.1),
+                  ("blip", 1.5, 0.7, 0.2), ("blip", 2.0, 0.7, 0.3)],
+    }
     # 64px is six font_s lines under the title bar — every one counts
     rules = (
         "16 pads, 8 color pairs",
@@ -71,6 +106,7 @@ class MemoryGame:
         self._blink_until = 0.0               # celebration animation
         self._blink_pads = ()
         self.turn_at = time.monotonic()       # last turn change (flash)
+        self.events = []                      # drained by the shell
 
     # -- input (reader thread — mutations are single assignments) ---------------
 
@@ -85,6 +121,7 @@ class MemoryGame:
             return None
         if self.first is None:
             self.first = idx
+            self.events.append("pick")
             return "pick"
         # second pick is on the table — judge the pair
         self.second = idx
@@ -96,9 +133,14 @@ class MemoryGame:
             self.first = self.second = None
             if all(self.matched):
                 self.over = True
+                # the final match IS the win — arpeggio, not chirp
+                self.events.append("win")
+            else:
+                self.events.append("match")
             # a match keeps the turn — that IS the game
             return "match"
         self._lock_until = mono + REVEAL_S
+        self.events.append("miss")
         return "miss"
 
     # -- animation (main-loop tick) ----------------------------------------------
