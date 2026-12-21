@@ -335,8 +335,14 @@ class GamesMode:
             c.text((lcd.WIDTH - hw) // 2, 1, head, self.font, on=False)
         else:
             c.text((lcd.WIDTH - hw) // 2, 1, head, self.font)
-        for li, line in enumerate(lines[:5]):
-            c.text(6, 24 + li * 8, line, self.font_s)
+        # air scales with line count: few lines get generous gaps,
+        # a full house falls back to dense. The budget: first line at
+        # 24, last line's 8px must end by 64 — pitch <= 32/(n-1)
+        shown = lines[:5]
+        n = len(shown)
+        pitch = min(13, 32 // (n - 1)) if n > 1 else 0
+        for li, line in enumerate(shown):
+            c.text(6, 24 + li * pitch, line, self.font_s)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         """SHIFT peek — controls, never the board: showing pad colors
