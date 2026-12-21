@@ -162,13 +162,15 @@ class GopherGame:
         if elapsed >= ROUND_S:
             self.stage = "ready"
             self._gophers.clear()
-            self.events.append("round_end")
             self.current += 1
             if self.current >= self.players:
                 self.over = True
                 self.stage = "over"
+                # the arpeggio IS the final whistle — stacking the
+                # round-end whistle under it is mud, not climax
                 self.events.append("win")
             else:
+                self.events.append("round_end")
                 self.turn_at = mono
             return
         # expire divers, spawn newcomers on the escalating pace

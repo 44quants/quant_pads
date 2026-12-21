@@ -1095,3 +1095,100 @@ class ChordLockoutTest(unittest.TestCase):
         with mock.patch("time.monotonic", return_value=100.3):
             r = g.on_pad(7)
         self.assertIn(r, ("match", "miss"))            # judged, honest
+
+
+class EndStateTest(unittest.TestCase):
+    """End-state law: the moment of victory must CELEBRATE on the
+    board, not erase itself. Regression: the winning line blinked
+    and vanished like any other score, leaving a frozen anonymous
+    board — no end signal at all at the exact climax."""
+
+    def test_winning_line_never_vanishes(self):
+        g = make_ttt(target=5)
+        g.scores[0] = 4
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5)
+        g.on_pad(2)                          # the winning line
+        import time as t
+        mono = t.monotonic()
+        g.tick(mono + 10.0)                  # long past the blink
+        self.assertEqual(g.board[0], 0)      # STILL there
+        self.assertEqual(g.board[1], 0)
+        self.assertEqual(g.board[2], 0)
+        self.assertIn(0, g._scoring)         # still celebrating
+
+    def test_winning_line_pulses_forever(self):
+        g = make_ttt(target=5)
+        g.scores[0] = 4
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5)
+        g.on_pad(2)
+        import time as t
+        base = t.monotonic() + 2.0
+        seen = set()
+        for i in range(20):
+            c = g.pad_color(0, base + i * 0.05)
+            seen.add(c == (0, 0, 0))
+        self.assertIn(True, seen)            # blinks off
+        self.assertIn(False, seen)           # and on — forever
+
+    def test_nonwinning_lines_still_vanish(self):
+        # the core mechanic is untouched — only the FINAL line persists
+        g = make_ttt()
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5); g.on_pad(2)
+        import time as t
+        g.tick(t.monotonic() + 1.0)
+        self.assertIsNone(g.board[0])
+        self.assertFalse(g.over)             # just a normal score
+
+    def test_fork_win_keeps_both_lines(self):
+        g = make_ttt(target=5)
+        g.scores[0] = 3                      # fork (2pts) crosses it
+        for pad in (0, 12, 1, 13, 5, 14, 8, 15):
+            g.on_pad(pad)
+        g.on_pad(2)                          # the fork, and the win
+        self.assertTrue(g.over)
+        import time as t
+        g.tick(t.monotonic() + 10.0)
+        for w in ((0, 1, 2), (2, 5, 8)):
+            for p in w:
+                self.assertEqual(g.board[p], 0, f"pad {p} of {w}")
+
+    def test_gopher_final_round_arpeggio_not_whistle(self):
+        clk = [1000.0]
+        import random as r
+        from quant_pads.games.gopher import GopherGame
+        g = GopherGame(rng=r.Random(1), clock=lambda: clk[0])
+        g.start(2)
+        # run player 1's round out
+        g.on_pad(3)
+        for _ in range(200):
+            clk[0] += 0.5
+            g.tick(clk[0])
+            if g.current == 1:
+                break
+        g.events.clear()
+        # player 2 — the final round
+        g.on_pad(3)
+        for _ in range(200):
+            clk[0] += 0.5
+            g.tick(clk[0])
+            if g.over:
+                break
+        self.assertIn("win", g.events)
+        self.assertNotIn("round_end", g.events)   # no mud
+
+    def test_gopher_midgame_round_end_whistles(self):
+        clk = [1000.0]
+        import random as r
+        from quant_pads.games.gopher import GopherGame
+        g = GopherGame(rng=r.Random(1), clock=lambda: clk[0])
+        g.start(2)
+        g.on_pad(3)
+        events = []
+        for _ in range(200):
+            clk[0] += 0.5
+            g.tick(clk[0])
+            events.extend(g.events)
+            g.events = []
+            if g.current == 1:
+                break
+        self.assertIn("round_end", events)   # handoff still whistles

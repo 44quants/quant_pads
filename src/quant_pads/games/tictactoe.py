@@ -196,6 +196,13 @@ class TicTacToeGame:
     # -- frame -----------------------------------------------------------------
 
     def tick(self, mono: float) -> None:
+        if self.over:
+            # the winning line NEVER vanishes: it is the proof of
+            # victory and the board's only end-of-game signal. It
+            # stays in _scoring forever, pulsing in the winner's
+            # color — a game that erases its own climax reads as
+            # broken at the exact moment it should celebrate
+            return
         # scored cells finish their blink and free themselves
         for p in [p for p, at in self._scoring.items() if mono >= at]:
             self.board[p] = None
