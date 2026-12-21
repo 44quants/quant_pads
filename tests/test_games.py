@@ -905,3 +905,101 @@ class PlayerClampOnSwitchTest(unittest.TestCase):
         self.assertEqual(m._players, 4)
         m.on_button("group_a", True)      # memory max is 4 too
         self.assertEqual(m._players, 4)
+
+
+class SoundRoutingTest(unittest.TestCase):
+    """The sound-design contract: actions have voices, players don't;
+    and the pitch actually REACHES the oscillator. Regression: the
+    shell passed pitch= to every voice, but rimshot/cowbell speak
+    tune — the fork peal collapsed to one pitch (user's ear caught
+    it, spectral measurement proved it: ratio 1.00 vs intended 1.58)."""
+
+    def _capture(self, m):
+        calls = []
+        import quant_pads.games as gmod
+        real = gmod.synth
+        class FakeSynth:
+            def __getattr__(self, name):
+                def voice(v, **kw):
+                    calls.append((name, kw))
+                    import numpy as np
+                    return np.zeros(16, dtype=np.float32)
+                return voice
+        class FakeEngine:
+            def trigger(self, factory, vel, pad, grp, pan, gain=1.0,
+                        when=None):
+                factory(vel)      # run the lambda — it calls the voice
+        gmod.synth = FakeSynth()
+        m._engine = FakeEngine()
+        return calls, gmod, real
+
+    def test_pitch_routes_to_the_kwarg_the_voice_speaks(self):
+        import quant_pads.games as gmod
+        m = make_mode()
+        m.on_button("group_c", True)
+        m.on_button("play", True)
+        calls, gmod, real = self._capture(m)
+        try:
+            m._game.events.append("fork")
+            m._drain_events()
+        finally:
+            gmod.synth = real
+            m._engine = None
+        self.assertTrue(calls)
+        for name, kw in calls:
+            self.assertEqual(len(kw), 1, kw)
+            if name in ("cowbell", "rimshot"):
+                self.assertIn("tune", kw, f"{name} must speak tune: {kw}")
+            elif name in ("blip", "zap"):
+                self.assertIn("pitch", kw, f"{name} must speak pitch: {kw}")
+
+    def test_fork_peal_actually_ascends(self):
+        # the three fork notes must carry DIFFERENT pitch values —
+        # before the fix they rendered as one repeated pitch
+        from quant_pads.games.tictactoe import TicTacToeGame as T
+        pitches = [n[1] for n in T.SOUNDS["fork"]]
+        self.assertEqual(len(set(pitches)), len(pitches))
+        self.assertEqual(pitches, sorted(pitches))      # rising peal
+
+    def test_win_supersedes_the_action_sound(self):
+        g = make_ttt(target=5)
+        g.scores[0] = 4
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5)
+        g.events.clear()
+        g.on_pad(2)                          # the winning line
+        self.assertIn("win", g.events)
+        self.assertNotIn("score", g.events)  # arpeggio, not mud
+        self.assertNotIn("fork", g.events)
+
+    def test_actions_have_distinct_voices(self):
+        # the user's law: sounds belong to ACTIONS, not players —
+        # and every action's sound differs from the others
+        from quant_pads.games.tictactoe import TicTacToeGame as T
+        sigs = {}
+        for ev in ("place", "reject", "steal", "score", "fork", "win"):
+            notes = T.SOUNDS[ev]
+            sigs[ev] = tuple((n[0], round(n[1], 2)) for n in notes)
+        # place/reject/steal must be distinguishable from each other
+        self.assertNotEqual(sigs["place"], sigs["reject"])
+        self.assertNotEqual(sigs["place"], sigs["steal"])
+        self.assertNotEqual(sigs["score"], sigs["fork"])
+
+    def test_lock_is_heard(self):
+        # filling the last free cell without scoring must voice the
+        # deadlock — the rules change under the next player's fingers
+        g = make_ttt()
+        g.board = [0, 1, 0, 1,
+                   1, 1, 0, 0,
+                   0, 0, 1, 1,
+                   1, 1, 0, None]      # one cell from deadlock
+        g.current = 0
+        g.events.clear()
+        g.on_pad(15)                  # fills it — no line (B there)
+        self.assertIn("locked", g.events)
+        self.assertTrue(g.overwrite_mode())
+
+    def test_no_lock_voice_when_cells_free(self):
+        g = make_ttt()
+        g.events.clear()
+        g.on_pad(0)
+        self.assertNotIn("locked", g.events)

@@ -115,8 +115,24 @@ class GamesMode:
         now = time.monotonic()
         for voice, pitch, vel, delay in notes:
             fn = getattr(synth, voice)
-            eng.trigger(lambda v, fn=fn, p=pitch: fn(v, pitch=p),
+            # the toybox voices speak `pitch`, the drum voices speak
+            # `tune` — passing pitch to a tune-only voice lands in its
+            # **_ swallow and is SILENTLY IGNORED: the ascending score
+            # chirp and the fork peal collapsed to one pitch (measured
+            # spectrally: ratio 1.00 vs the intended 1.58)
+            kw = self._pitch_kw(voice, fn)
+            eng.trigger(lambda v, fn=fn, p=pitch, kw=kw: fn(v, **{kw: p}),
                         vel, 0, 0, 0.0, when=now + delay)
+
+    _KW_CACHE: dict = {}
+
+    @classmethod
+    def _pitch_kw(cls, voice: str, fn) -> str:
+        if voice not in cls._KW_CACHE:
+            import inspect
+            params = inspect.signature(fn).parameters
+            cls._KW_CACHE[voice] = "pitch" if "pitch" in params else "tune"
+        return cls._KW_CACHE[voice]
 
     # -- input -------------------------------------------------------------------
 

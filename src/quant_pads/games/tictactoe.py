@@ -96,6 +96,7 @@ class TicTacToeGame:
         "place":  [("blip", 1.2, 0.45, 0.0)],
         "reject": [("blip", 0.6, 0.2, 0.0)],
         "steal":  [("rimshot", 0.8, 0.55, 0.0)],
+        "locked": [("zap", 0.5, 0.6, 0.0)],
         "score":  [("cowbell", 1.2, 0.7, 0.0), ("cowbell", 1.5, 0.7, 0.07)],
         "fork":   [("cowbell", 1.2, 0.8, 0.0), ("cowbell", 1.5, 0.8, 0.06),
                    ("cowbell", 1.9, 0.8, 0.12)],
@@ -155,17 +156,26 @@ class TicTacToeGame:
                 for p in w:
                     self._scoring[p] = clear_at
             self.scores[self.current] += len(hits)
-            ev = "fork" if len(hits) > 1 else "score"
-            self.events.append(ev)
+        winning = self.scores[self.current] >= self.target
+        if winning:
+            # the arpeggio IS the final score's voice — stacking the
+            # cowbells under it was mud, not climax
+            self.over = True
+            self.events.append("win")
+            return "win"
+        if hits:
+            self.events.append("fork" if len(hits) > 1 else "score")
         elif stealing:
             self.events.append("steal")
         else:
             self.events.append("place")
-        if self.scores[self.current] >= self.target:
-            self.over = True
-            self.events.append("win")
-            return "win"
         self.current = (self.current + 1) % self.players
+        if not hits and self.overwrite_mode():
+            # the last free cell just filled without scoring — the
+            # board is deadlocked NOW and the rules change under the
+            # next player's fingers. A state transition this big must
+            # be heard, not just inferred from a shimmer
+            self.events.append("locked")
         if hits:
             return "score"
         return "steal" if stealing else "place"

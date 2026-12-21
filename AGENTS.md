@@ -259,6 +259,13 @@ Architecture and traps, in decreasing order of pain caused:
   breathe faintly in the current player's color. A screen flash per
   placement would be pure noise — every placement passes the turn.
   Design affordances must match event frequency.
+- **Synth voices speak two dialects**: the toybox (blip/zap) takes
+  `pitch=`, the 808 drums (cowbell/rimshot/...) take `tune=`. Passing
+  pitch to a drum voice lands in its `**_` swallow and is SILENTLY
+  ignored — the fork peal collapsed to one pitch and only the user's
+  ear caught it. The shell routes via inspect (games/_pitch_kw).
+  Spectral proof pattern: zero-crossing rate ratio over ~20 averaged
+  renders (random per-render phases defeat array comparison).
 - The overwrite rule is DERIVED per turn (`overwrite_mode()`), never
   latched: full board + nothing mid-vanish. Scoring always frees
   cells, so normal rules restore themselves — there is no mode flag
