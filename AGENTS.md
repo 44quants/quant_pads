@@ -186,6 +186,26 @@ Architecture and traps, in decreasing order of pain caused:
   filter the CONTROL cycle (restart to apply). At least one mode
   always survives. numpy missing → jam drops out by itself.
 
+## LCD text rendering (lcd.py)
+
+- The font is whatever console font load_font() finds (here:
+  lat4-16, PSF2, 256 glyphs, 8x16). Titles arrive in full Unicode —
+  the resolution chain in Font.glyph() is: exact unicode-table match,
+  ASCII translation of typographic punctuation (_PUNCT) and
+  undecomposable letters (_LETTERS — ł is the one Polish letter with
+  no canonical decomposition), NFKD base stripping, then '?'. Every
+  stage is load-bearing: curly apostrophes/dashes have NO glyph in
+  latin console fonts (the "I?m 22 years old" regression), while
+  é/ą/curly-dquotes DO and must render exactly.
+- PSF2 unicode tables concatenate alternative codepoints per glyph
+  without separators (space+nbsp+em-spaces share one entry); base+
+  combining fragments map ONLY their NFC-composed char — reverse-
+  mapping the bare base letter would accent every plain 'e'.
+  tests/test_lcd.py has both traps.
+- text() NFC-normalizes and expands (… ß æ) string-wise before
+  per-glyph lookup. Never index glyphs by bare ord() — legacy direct
+  indexing exists only for table-less fonts.
+
 ## Idle CPU cost (measured, deliberate)
 
 The daemon idles at ~10% of one core in control mode. Breakdown

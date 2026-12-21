@@ -12,6 +12,7 @@ from __future__ import annotations
 import glob
 import gzip
 import struct
+import unicodedata
 
 WIDTH = 256
 HEIGHT = 64
@@ -33,18 +34,141 @@ FONT_CANDIDATES = (
 )
 
 
+# Typographic punctuation -> ASCII. Single characters only here —
+# multi-char expansions (…, ß, æ) can't go through a one-glyph lookup,
+# they are translated string-wise in text(). Titles in the wild are
+# full of these: curly quotes, dashes, bullets (YouTube especially).
+_PUNCT = {
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u2032": "'", "\u2035": "'", "\u2039": "'", "\u203a": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+    "\u2033": '"', "\u00ab": '"', "\u00bb": '"',
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
+    "\u2014": "-", "\u2015": "-", "\u2212": "-",
+    "\u00b7": "*", "\u2022": "*", "\u2027": "-",
+    "\u00a0": " ", "\u2007": " ", "\u202f": " ",
+}
+# letters without a canonical decomposition — NFKD can't strip these
+# to ASCII, so they need explicit singles. ł is the big one: the only
+# Polish letter NFKD doesn't decompose, in the language most titles
+# here arrive in.
+_LETTERS = {
+    "\u0142": "l", "\u0141": "L",       # ł Ł
+    "\u00f8": "o", "\u00d8": "O",       # ø Ø
+    "\u0111": "d", "\u0110": "D",       # đ Đ
+    "\u0127": "h", "\u0126": "H",       # ħ Ħ
+    "\u0131": "i",                       # dotless i
+    "\u014b": "n", "\u014a": "N",       # eng
+    "\u00f0": "d", "\u00d0": "D",       # eth
+}
+# string-level expansions, applied before per-glyph lookup — one
+# source char becomes several ASCII chars
+_EXPAND = str.maketrans({
+    "\u2026": "...",                     # ellipsis
+    "\u00df": "ss", "\u1e9e": "SS",     # ß
+    "\u00e6": "ae", "\u00c6": "AE",     # æ
+    "\u0153": "oe", "\u0152": "OE",     # œ
+    "\u00fe": "th", "\u00de": "TH",     # thorn
+})
+
+
+def _uc_table(raw: bytes, off: int, length: int, wide: bool) -> dict:
+    """Reverse unicode map: codepoint -> glyph index. PSF2 entries are
+    UTF-8 fragments per glyph terminated by 0xFF (0xFE joins combining
+    sequences); PSF1 entries are uint16-LE values, 0xFFFF terminating,
+    0xFFFE joining. A fragment decoding to several independent chars
+    (space variants) maps each; a base+combining sequence maps only its
+    NFC-composed single char — mapping the bare base letter would put
+    accents on every unaccented rendering of it."""
+    uc = {}
+    idx = 0
+    pos = off
+    while idx < length and pos < len(raw):
+        if wide:  # PSF2: utf-8 bytes, 0xff terminates
+            end = raw.index(0xff, pos) if 0xff in raw[pos:] else len(raw)
+            frags = raw[pos:end].split(b"\xfe")
+            pos = end + 1
+            seqs = []
+            for f in frags:
+                try:
+                    s = f.decode("utf-8")
+                    if s:
+                        seqs.append(s)
+                except UnicodeDecodeError:
+                    pass
+        else:      # PSF1: uint16-le, 0xffff terminates
+            seqs, cur = [], []
+            while pos + 1 < len(raw):
+                val = struct.unpack_from("<H", raw, pos)[0]
+                pos += 2
+                if val == 0xFFFF:
+                    break
+                if val == 0xFFFE:
+                    seqs.append(cur)
+                    cur = []
+                else:
+                    cur.append(val)
+            seqs.append(cur)
+            seqs = ["".join(chr(c) for c in s) for s in seqs if s]
+        for s in seqs:
+            if len(s) == 1:
+                uc.setdefault(ord(s), idx)
+            elif any(unicodedata.combining(c) for c in s):
+                comp = unicodedata.normalize("NFC", s)
+                if len(comp) == 1:
+                    uc.setdefault(ord(comp), idx)
+            else:
+                for c in s:
+                    uc.setdefault(ord(c), idx)
+        idx += 1
+    return uc
+
+
 class Font:
-    def __init__(self, glyphs: list[bytes], width: int, height: int):
+    def __init__(self, glyphs: list[bytes], width: int, height: int,
+                 ucmap: dict | None = None):
         self.glyphs = glyphs
         self.width = width
         self.height = height
         self.bpr = (width + 7) // 8  # bytes per glyph row
+        self.ucmap = ucmap
+        self._cache = {}
+
+    def _index(self, cp: int) -> int | None:
+        """Glyph index for a codepoint: the font's unicode table when
+        it has one, else the legacy direct index (ASCII-correct for
+        table-less fonts, as before)."""
+        if self.ucmap is not None:
+            return self.ucmap.get(cp)
+        return cp if cp < len(self.glyphs) else None
 
     def glyph(self, ch: str) -> bytes:
-        i = ord(ch)
-        if i >= len(self.glyphs):
-            i = ord("?")
-        return self.glyphs[i]
+        """The glyph for one character, degrading gracefully: exact
+        table match, then ASCII translation for typographic punctuation
+        and undecomposable letters, then NFKD base-letter stripping
+        (é->e, ś->s — all Polish letters but ł decompose), then '?'.
+        A console font covers a few hundred codepoints at best; titles
+        arrive in full Unicode. '?' is the failure, not the plan."""
+        i = self._cache.get(ch)
+        if i is not None:
+            return self.glyphs[i]
+        cp = ord(ch)
+        idx = self._index(cp)
+        if idx is None and ch in _PUNCT:
+            idx = self._index(ord(_PUNCT[ch]))
+        if idx is None and ch in _LETTERS:
+            idx = self._index(ord(_LETTERS[ch]))
+        if idx is None and cp > 127:
+            base = unicodedata.normalize("NFKD", ch)
+            base = "".join(c for c in base if not unicodedata.combining(c))
+            if len(base) == 1 and base != ch:
+                idx = self._index(ord(base))
+        if idx is None:
+            idx = self._index(ord("?"))
+        if idx is None:
+            idx = 0
+        self._cache[ch] = idx
+        return self.glyphs[idx]
 
 
 def _load_psf(path: str) -> Font | None:
@@ -65,9 +189,9 @@ def _load_psf(path: str) -> Font | None:
             raw[hdrsize + i * charsize:hdrsize + (i + 1) * charsize]
             for i in range(length)
         ]
-        if flags & 1 and width > 8:
-            pass  # unicode table follows; glyphs already indexed correctly
-        return Font(glyphs, width, height)
+        ucmap = _uc_table(raw, hdrsize + length * charsize, length,
+                          wide=True) if flags & 1 else None
+        return Font(glyphs, width, height, ucmap)
 
     if magic & 0xFFFF == PSF1_MAGIC:
         mode, charsize = raw[2], raw[3]
@@ -76,7 +200,10 @@ def _load_psf(path: str) -> Font | None:
         glyphs = [
             raw[4 + i * charsize:4 + (i + 1) * charsize] for i in range(length)
         ]
-        return Font(glyphs, 8, height)
+        has_uc = mode & 4 or mode & 2
+        ucmap = _uc_table(raw, 4 + length * charsize, length,
+                          wide=False) if has_uc else None
+        return Font(glyphs, 8, height, ucmap)
 
     return None
 
@@ -114,6 +241,10 @@ class Canvas:
 
     def text(self, x: int, y: int, s: str, font: Font,
              on: bool = True) -> None:
+        # NFC composes e+combining-accent sequences back into single
+        # codepoints so the font's exact glyphs can claim them; the
+        # expansions turn what one glyph never could (… ß æ) into ASCII
+        s = unicodedata.normalize("NFC", s).translate(_EXPAND)
         for ch in s:
             g = font.glyph(ch)
             for row in range(font.height):
