@@ -189,22 +189,39 @@ class GamesMode:
                 # game board should look like one only once it is
                 self.dev.set_pad_rgb(i, 0, 0, 0)
 
+    def _breath(self) -> float:
+        """0..1 sine, shared by PLAY and the selected group so the two
+        breathe as one — the hardware truth is that PLAY is a fixed-
+        green single-color LED (only pads and groups are RGB), so the
+        game's color can never come FROM the button; it comes from
+        synchrony instead."""
+        return 0.5 + 0.5 * math.sin(time.monotonic() * 3.0)
+
     def update_groups(self) -> None:
+        breathing = self._state == "setup"
+        breath = self._breath() if breathing else 0.0
         for gi in range(8):
             if gi in GAMES:
                 c = GAMES[gi][1]
-                dim = 1.0 if gi == self._slot else 0.15
+                if gi == self._slot:
+                    dim = (0.35 + 0.65 * breath) if breathing else 1.0
+                else:
+                    dim = 0.15
                 self.dev.set_group_rgb(gi, *(x * dim for x in c))
             else:
                 self.dev.set_group_rgb(gi, 0, 0, 0)
 
     def update_buttons(self) -> None:
-        # PLAY is THE action here: bright when it starts something,
-        # dim mid-game (where it only resets), flash on press
+        # PLAY is THE action here: in setup it breathes in phase with
+        # the selected group's color (synchrony IS the color coding —
+        # the LED itself is fixed green hardware), dim mid-game where
+        # it only abandons back to setup, flash on press
         mono = time.monotonic()
         if mono - self._press_flash < 0.25:
             led = 127
-        elif self._state in ("setup", "over"):
+        elif self._state == "setup":
+            led = 30 + int(60 * self._breath())
+        elif self._state == "over":
             led = 45
         else:
             led = 12

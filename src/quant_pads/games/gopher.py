@@ -31,10 +31,13 @@ BOMB = ((230, 0, 0), 1.3, -2, 10)
 CAST = (GREEN, BLUE, GOLD, BOMB)
 
 # the gopher icon: Go-mascot inspired — giant wide-set eyes dominate
-# the face, blob body, feet peeking. Solid blob with carved features:
-# at 1bpp small scale the silhouette carries, details carved dark
+# the face, blob body, feet peeking, ear bumps peeking over the crown
+# (side-placed ears read as horns; ears must overlap the crown itself).
+# Solid blob with carved features: at 1bpp the silhouette carries
 GOPHER_ICON = (
-    ".......##########.......",
+    ".....###........###.....",
+    "....#####......#####....",
+    "....################....",
     ".....##############.....",
     "....################....",
     "...###...######...###...",

@@ -95,8 +95,8 @@ class MemoryGame:
     rules = (
         "16 pads, 8 color pairs",
         "pick two pads:",
-        " match = 1pt, go again",
-        " miss = next player",
+        "match = 1pt, go again",
+        "miss = next player",
         "most pairs wins",
     )
 
