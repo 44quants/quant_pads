@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Hypr Jam's audio engine: voice mixing into a low-latency PipeWire
+"""Jam's audio engine: voice mixing into a low-latency PipeWire
 playback stream.
 
 Output is pw-cat reading a streamable WAV on stdin — `--latency 128`

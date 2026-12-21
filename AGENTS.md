@@ -122,7 +122,7 @@ bites.
 - `_mpv_sock()` / `test_*` helpers in tests must stay hermetic — mock
   `_mpv_sock` to a fake socket or None when touching `stream_state`.
 
-## Hypr Jam (the drum machine)
+## Jam (the drum machine)
 
 Architecture and traps, in decreasing order of pain caused:
 

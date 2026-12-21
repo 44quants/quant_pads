@@ -139,7 +139,7 @@ everything else is dimmed.
 
 `CONTROL` cycles the modes forward: **Hypr Control** (the workspace
 controller above — the default) → **Hypr Audio** (media center) →
-**Hypr Jam** (the drum machine) → back; `SHIFT`+`CONTROL` walks the
+**Jam** (the drum machine) → back; `SHIFT`+`CONTROL` walks the
 same cycle backward — one press back out of a mode you overshot.
 Any mode can be unplugged from the cycle —
 see `modes.toml` below. On each switch the screens clear, the left LCD
@@ -210,7 +210,7 @@ through a small pure-Python FFT — no dependencies. The mode lives in
 `audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
 the workspace controller.
 
-## Hypr Jam mode
+## Jam mode
 
 The third mode revives what the MK2 was built for: a **drum machine**,
 fully synthesized — no samples, no copyrighted material, every voice
@@ -291,10 +291,10 @@ src/quant_pads/
   spectrum.py  parec monitor capture + pure-Python FFT -> pad bands
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
-  synth.py     Hypr Jam voices: circuit-measured synthesis (numpy)
+  synth.py     Jam voices: circuit-measured synthesis (numpy)
   engine.py    Jam mixer: choke groups, voice stealing, pw-cat stream
   kits.py      the eight kit definitions as data
-  jam.py       Hypr Jam mode: velocity capture, grab-choke, screens
+  jam.py       Jam mode: velocity capture, grab-choke, screens
   app.py       state machine: polls Hyprland, classifies workspaces,
                renders LEDs/screens, handles all input gestures
 ```
@@ -363,7 +363,7 @@ threshold and pinned the state "active" even while waiting for input.
 
 - a **Maschine MK2** (USB id `17cc:1140`), **Python ≥ 3.11**, **Hyprland**
   with Omarchy's Lua API (`hyprctl repl`). Python dependencies: **numpy**,
-  for Hypr Jam's synthesis — everything else is standard-library only
+  for Jam's synthesis — everything else is standard-library only
   (and without numpy the drum machine simply drops out of the mode
   cycle).
 - External tools, used per feature (a missing one only disables its
@@ -377,7 +377,7 @@ threshold and pinned the state "active" even while waiting for input.
   | `wtype` | dictation Enter, YouTube seek keys |
   | `gdbus`, `busctl` | media play/pause (MPRIS), suspend watch |
   | `parec`, `pactl` | spectrum capture, sink resolution (audio mode) |
-  | `pw-cat` | Hypr Jam audio output |
+  | `pw-cat` | Jam audio output |
   | `pipewire`, `pw-cli`, `pw-dump` | audio-mode EQ daemon + band gains |
   | `omarchy-launch-terminal` / `-browser` / `-files` | pad gestures, example button |
   | `omarchy-dictation` | pad 16 push-to-talk |

@@ -184,44 +184,6 @@ ERASE_FLASH = (160, 50, 0)   # orange — erase's own led is white-only,
                              # so the confirmation blinks the pads
 
 # chunky 5x7 pixel font for the mode-splash logo (big, graffiti-ish)
-LOGO_FONT = {
-    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-}
-
-
-def logo_text(c: lcd.Canvas, s: str, x: int, y: int,
-              sx: int = 6, sy: int = 4) -> None:
-    """Chunky scaled-up pixel letters with a slight italic lean and a
-    per-letter bounce — reads 'graffiti' at 1bpp."""
-    for i, ch in enumerate(s):
-        g = LOGO_FONT.get(ch)
-        if g is None:
-            x += 3 * sx
-            continue
-        bounce = (i % 2) * 2
-        for row, bits in enumerate(g):
-            lean = (6 - row) // 2
-            for col, b in enumerate(bits):
-                if b == "1":
-                    c.fill_rect(x + col * sx + lean, y + row * sy + bounce,
-                                sx, sy)
-        x += 6 * sx + 2
-
-
 def mini_robot(c: lcd.Canvas, cx: int, cy: int,
                seed: float, t: float) -> None:
     """Tiny animated robot head (~22x24px), same family as the big one."""
@@ -1965,14 +1927,18 @@ class App:
 
     def _draw_splash(self, left: lcd.Canvas, right: lcd.Canvas,
                      t: float) -> None:
-        """Mode-switch splash: chunky logo left, mode vignette right."""
-        word = {"audio": "AUDIO", "jam": "JAM"}.get(self._mode,
-                                                    "CONTROL")
-        pitch = 6 * 6 + 2
-        logo_text(left, "HYPR",
-                  (lcd.WIDTH - (4 * pitch - 2)) // 2, 4)
-        logo_text(left, word,
-                  (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
+        """Mode-switch splash: chunky logo left, mode vignette right.
+        Jam is not HYPR branding — it sprays its own graffiti wall."""
+        if self._mode == "jam" and self._jam is not None:
+            self._jam.draw_splash_left(left)
+        else:
+            word = {"audio": "AUDIO", "jam": "JAM"}.get(self._mode,
+                                                        "CONTROL")
+            pitch = 6 * 6 + 2
+            lcd.logo_text(left, "HYPR",
+                          (lcd.WIDTH - (4 * pitch - 2)) // 2, 4)
+            lcd.logo_text(left, word,
+                          (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
         if self._mode == "audio":
             self._audio.draw_splash_anim(right, t)
         elif self._mode == "jam" and self._jam is not None:

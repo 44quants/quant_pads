@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Drum voice synthesis for Hypr Jam — everything generated, no samples.
+"""Drum voice synthesis for Jam — everything generated, no samples.
 
 The classic analog voices are one object in disguise: a bridged-T
 network ringing as a decaying pseudo-sinusoid when struck (Werner et

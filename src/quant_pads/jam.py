@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Hypr Jam — the drum machine mode.
+"""Jam — the drum machine mode.
 
 Groups A-H select kits, the 16 pads are the canonical finger-drumming
 layout (see kits.py), strikes are velocity-sensitive. Velocity comes
@@ -13,6 +13,7 @@ fires at threshold crossing instead of a capture window later.
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -23,6 +24,34 @@ import numpy as np
 from . import engine, hypr, kits, lcd
 
 JAM_CONFIG = os.path.expanduser("~/.config/quant_pads/jam.toml")
+
+# note sprites for the splash fountain — bold solid-head silhouettes;
+# at 5px wide the head must be fat or it reads as noise
+_NOTE8 = (
+    "...##",
+    "...##",
+    "...#.",
+    "...#.",
+    "...#.",
+    "...#.",
+    "...#.",
+    ".###.",
+    "####.",
+    "####.",
+    ".##..",
+)
+_NOTE4 = (
+    "..#..",
+    "..#..",
+    "..#..",
+    "..#..",
+    "..#..",
+    "..#..",
+    ".###.",
+    "####.",
+    "####.",
+    ".##..",
+)
 
 # velocity capture
 STRIKE_P = 0.055        # pressure (0-1) where a strike is declared
@@ -712,17 +741,68 @@ class JamMode:
             c.text(4, 40, "jog = vol, knob7 = drive", self.font_s)
             c.text(4, 52, "knobs 1-6 edit last hit", self.font_s)
 
+    def draw_splash_left(self, c: lcd.Canvas) -> None:
+        """Graffiti JAM filling the whole screen: chunky italic block
+        letters with a hard 3D extrusion — at 1bpp depth reads only
+        through a separating dark gap, so the word is composed as a
+        pixel SET: extrusion = shape shifted minus the dilated shape
+        (the 1px ring stays dark), face painted over it. Baseline
+        bounce, aerosol mist around the letters. Jam is not part of
+        the HYPR branding — it gets its own wall."""
+        letters, lean_k, gap = "JAM", 6, 13
+        sx, sy = 12, 8
+        bounces = (-3, 3, -1)
+        pitch = 5 * sx + gap
+        total = 3 * pitch - gap
+        x0 = (lcd.WIDTH - total) // 2 - 2
+        y0 = (lcd.HEIGHT - 7 * sy) // 2 - 1
+        shape = set()
+        x = x0
+        for i, ch in enumerate(letters):
+            g = lcd.LOGO_FONT[ch]
+            bounce = bounces[i]
+            for row, bits in enumerate(g):
+                lean = int((6 - row) * lean_k / 6)
+                for col, b in enumerate(bits):
+                    if b == "1":
+                        for ddx in range(sx):
+                            for ddy in range(sy):
+                                shape.add((x + col * sx + lean + ddx,
+                                           y0 + row * sy + bounce + ddy))
+            x += pitch
+        dil = shape | {(x + dx, y + dy) for x, y in shape
+                       for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        for x, y in {(x + 4, y + 4) for x, y in shape} - dil:
+            c.set(x, y, True)                       # extrusion fringe
+        for x, y in shape:
+            c.set(x, y, True)                       # the face
+        # spray mist: sparse deterministic aerosol around the word
+        xs = [p[0] for p in shape]
+        ys = [p[1] for p in shape]
+        for yy in range(lcd.HEIGHT):
+            for xx in range(lcd.WIDTH):
+                if (xx * 31 + yy * 17 + xx * yy) % 211 < 2 \
+                        and (xx, yy) not in dil \
+                        and min(xs) - 30 < xx < max(xs) + 30 \
+                        and min(ys) - 16 < yy < max(ys) + 22:
+                    c.set(xx, yy, True)
+
     def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
-        """The 4x4 pad grid with a hit ripple sweeping through it —
-        the machine introducing itself."""
-        s, gap = 13, 3
+        """The 4x4 pad grid rippling in the middle, notes flying off
+        the pads in every direction — the machine making music. The
+        physics is dictated by the 4:1 screen: vertical flight exits
+        in milliseconds, so the fan is elliptical — directions read
+        as all-around but speeds sideways outlive speeds up. Notes
+        are a stateless deterministic cadence (no per-frame state):
+        even pad coverage by construction — tying spawns to the
+        ripple wavefront clusters them on single pads, measured."""
+        s, gap = 11, 3
         gw = 4 * (s + gap) - gap
         gx = (lcd.WIDTH - gw) // 2
         gy = (lcd.HEIGHT - gw) // 2
         for i in range(16):
             col, row = i % 4, i // 4
             x, y = gx + col * (s + gap), gy + row * (s + gap)
-            # ripple: a wavefront rolling across the grid diagonally
             phase = (t * 2.2 - (col + row) * 0.18) % 1.6
             if phase < 0.28:
                 c.fill_rect(x, y, s, s)
@@ -731,3 +811,36 @@ class JamMode:
                 c.fill_rect(x + 4, y + 4, s - 8, s - 8)
             else:
                 c.frame_rect(x, y, s, s)
+        cxg, cyg = gx + gw // 2, gy + gw // 2
+        cadence = 0.15
+        n0 = int(t / cadence)
+        for n in range(n0 - 24, n0 + 1):
+            born = n * cadence
+            age = t - born
+            if age < 0.02 or age > 3.0:
+                continue
+            pad = (n * 5 + 3) % 16
+            col, row = pad % 4, pad // 4
+            px = gx + col * (s + gap) + s // 2
+            py = gy + row * (s + gap) + s // 2
+            h = (n * 73 + 17) % 100 / 100.0
+            h2 = (n * 37 + 5) % 100 / 100.0
+            h3 = (n * 53 + 29) % 100 / 100.0
+            px += int((h3 - 0.5) * 9)
+            py += int((h2 - 0.5) * 9)
+            dx, dy = px - cxg, py - cyg
+            base = math.atan2(dy, dx) if (dx or dy) else -math.pi / 2
+            ang = base + (h - 0.5) * 2.0
+            spd = 30 + h2 * 26
+            vx = math.cos(ang) * spd
+            vy = math.sin(ang) * spd * 0.28 - 3
+            x = px + vx * age + math.sin(age * 5 + n) * 2.4
+            y = py + vy * age - 5
+            if not (-8 < x < lcd.WIDTH + 4
+                    and -12 < y < lcd.HEIGHT + 4):
+                continue                    # flown off — never pop
+            for nrow, bits in enumerate(
+                    _NOTE8 if n % 3 else _NOTE4):
+                for ncol, b in enumerate(bits):
+                    if b == "#":
+                        c.set(int(x) + ncol, int(y) + nrow, True)

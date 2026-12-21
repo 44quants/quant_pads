@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Kit definitions for Hypr Jam — data, not code.
+"""Kit definitions for Jam — data, not code.
 
 Pad positions are FIXED across kits (muscle memory is the point),
 in Maschine report-index order — idx 0 = pad 13 (top-left) ...
