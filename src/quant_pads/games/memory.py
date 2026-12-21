@@ -143,7 +143,7 @@ class MemoryGame:
 
     def _score_lines(self) -> list:
         chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
-        # two score chunks per line keeps 4 players on a 64px screen
+        # three score chunks per line keeps 4 players on 2 lines
         lines = []
         for i in range(0, len(chunks), 3):
             lines.append(" ".join(chunks[i:i + 3]))
