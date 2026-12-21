@@ -28,8 +28,8 @@ signals it — opponent pads gently pulse, yours burn steady.
 import math
 import time
 
-TARGET_DEFAULT = 10
-TARGET_MIN, TARGET_MAX = 5, 25
+TARGET_DEFAULT = 5
+TARGET_MIN, TARGET_MAX = 1, 99
 SCORE_BLINK_S = 0.7      # scored lines blink, then free their cells
 
 # player colors — party-conventional, maximally distinct on the pads

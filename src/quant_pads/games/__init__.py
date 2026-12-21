@@ -315,11 +315,11 @@ class GamesMode:
             # the number breathes — it's the thing the jog is holding
             if int(t * 1.6) % 2:
                 c.frame_rect(lcd.WIDTH - w - 14, 0, w + 8, 17)
-            c.text(6, 24, "Jog = players", self.font_s)
+            c.text(6, 24, "Jog Wheel = players", self.font_s)
             y = 33
             cls = self._game_cls()
             if cls is not None and getattr(cls, "WANTS_TARGET", False):
-                c.text(6, y, f"Winning points: {self._target}", self.font_s)
+                c.text(6, y, f"Winning points (knob1): {self._target}", self.font_s)
                 y += 9
             c.text(6, y + 2, "PLAY / ENTER = start", self.font_s)
             c.text(6, 53, "A-H = pick a game", self.font_s)
@@ -342,10 +342,10 @@ class GamesMode:
         """SHIFT peek — controls, never the board: showing pad colors
         in the peek would be cheating at memory. Docs only."""
         if half == 0:
-            rows = ("Pads   = play the game",
-                    "Jog    = player count",
-                    "Click  = enter/start",
-                    "ENTER  = same as click")
+            rows = ("Pads      = play the game",
+                    "Jog Wheel = player count",
+                    "Click     = enter/start",
+                    "ENTER     = same as click")
         else:
             rows = ("PLAY   = start / reset",
                     "A-H    = pick a game",

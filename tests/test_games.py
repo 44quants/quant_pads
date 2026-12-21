@@ -596,10 +596,10 @@ class TicTacToeTest(unittest.TestCase):
         self.assertEqual(g.current, 0)
 
     def test_target_clamped(self):
-        g = make_ttt(target=99)
-        self.assertEqual(g.target, 25)
-        g = make_ttt(target=1)
-        self.assertEqual(g.target, 5)
+        g = make_ttt(target=200)
+        self.assertEqual(g.target, 99)
+        g = make_ttt(target=0)
+        self.assertEqual(g.target, 1)
 
     def test_empty_pads_breathe_current_color(self):
         from quant_pads.games.tictactoe import PLAYER_COLORS
@@ -644,19 +644,19 @@ class TicTacToeTest(unittest.TestCase):
         m = make_mode()
         m.on_button("group_c", True)
         m.on_encoder(1, 5)
-        self.assertEqual(m._target, 15)
+        self.assertEqual(m._target, 10)       # default 5 + 5 steps
         m.on_button("play", True)
-        self.assertEqual(m._game.target, 15)
+        self.assertEqual(m._game.target, 10)
         m.on_encoder(1, 5)                    # running: no effect
-        self.assertEqual(m._target, 15)
+        self.assertEqual(m._target, 10)
 
     def test_target_clamped_at_bounds(self):
         m = make_mode()
         m.on_button("group_c", True)
-        m.on_encoder(1, 99)
-        self.assertEqual(m._target, 25)
-        m.on_encoder(1, -99)
-        self.assertEqual(m._target, 5)
+        m.on_encoder(1, 199)
+        self.assertEqual(m._target, 99)
+        m.on_encoder(1, -199)
+        self.assertEqual(m._target, 1)
 
 
 class BreathingPairTest(unittest.TestCase):

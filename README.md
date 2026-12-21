@@ -298,7 +298,7 @@ game only earns its slot by making great use of the hardware.
   your color, three in a row scores and VANISHES, so blocking is
   never permanent and the skill is fork-building; one placement
   completing two lines scores both. First to the target wins — knob 1
-  tunes it in setup (5–25, default 10). Empty pads breathe faintly in
+  tunes it in setup (1–99, default 5). Empty pads breathe faintly in
   the current player's color: the board itself tells you whose turn
   it is. **The deadlock law**: a full board with nothing mid-vanish
   unlocks OVERWRITE — steal any pad with your color; opponent pads
