@@ -657,3 +657,89 @@ class TicTacToeTest(unittest.TestCase):
         self.assertEqual(m._target, 25)
         m.on_encoder(1, -99)
         self.assertEqual(m._target, 5)
+
+
+class BreathingPairTest(unittest.TestCase):
+    """The breathing pair (PLAY + selected group, in synchrony) is the
+    affordance for "PLAY moves the party forward" — it must hold in
+    setup AND at the score sheet, and must NOT hold mid-game."""
+
+    def _play_leds(self, m, moments):
+        from unittest import mock
+        vals = []
+        for mono in moments:
+            with mock.patch("time.monotonic", return_value=mono):
+                m.update_buttons()
+                vals.append(m.dev.buttons["play"])
+        return vals
+
+    def _group_vals(self, m, moments):
+        from unittest import mock
+        vals = []
+        for mono in moments:
+            with mock.patch("time.monotonic", return_value=mono):
+                m.update_groups()
+                vals.append(m.dev.groups[2])     # slot C orange
+        return vals
+
+    def test_breathes_in_setup_and_over_not_running(self):
+        import time as t
+        m = make_mode()
+        m.on_button("group_c", True)
+        # moments must sit at least one press-flash window (0.25s)
+        # past any real button press — the flash check compares
+        # against real time.monotonic() even when we mock the clock
+        base = t.monotonic() + 0.5
+        moments = [base + i * 0.26 for i in range(8)]   # ~half period
+
+        setup_leds = self._play_leds(m, moments)
+        self.assertGreater(max(setup_leds) - min(setup_leds), 20)
+
+        m.on_button("play", True)                        # running
+        base = t.monotonic() + 0.5
+        moments = [base + i * 0.26 for i in range(8)]
+        run_leds = self._play_leds(m, moments)
+        self.assertEqual(max(run_leds) - min(run_leds), 0)
+
+        m._game.scores[0] = m._game.target - 1           # force the win
+        m._game.on_pad(0); m._game.on_pad(4)
+        m._game.on_pad(1); m._game.on_pad(5)
+        m._game.on_pad(2)
+        m.tick(t.time())
+        self.assertEqual(m._state, "over")
+        over_leds = self._play_leds(m, moments)
+        self.assertGreater(max(over_leds) - min(over_leds), 20)
+
+    def test_group_breathes_in_over(self):
+        import time as t
+        m = make_mode()
+        m.on_button("group_c", True)
+        m.on_button("play", True)
+        base = t.monotonic() + 0.5
+        moments = [base + i * 0.26 for i in range(8)]
+        m._game.scores[0] = m._game.target - 1
+        m._game.on_pad(0); m._game.on_pad(4)
+        m._game.on_pad(1); m._game.on_pad(5)
+        m._game.on_pad(2)
+        import time as t
+        m.tick(t.time())
+        self.assertEqual(m._state, "over")
+        vals = self._group_vals(m, moments)
+        spread = max(sum(v) for v in vals) - min(sum(v) for v in vals)
+        self.assertGreater(spread, 30)
+
+    def test_pair_breathes_in_synchrony(self):
+        # the whole point: PLAY's phase matches the group's phase
+        m = make_mode()
+        m.on_button("group_c", True)
+        import time as t
+        base = t.monotonic() + 0.5
+        moments = [base + i * 0.2 for i in range(12)]
+        leds = self._play_leds(m, moments)
+        groups = self._group_vals(m, moments)
+        # both rise and fall together: sign of successive deltas agrees
+        ld = [leds[i + 1] - leds[i] for i in range(len(leds) - 1)]
+        gd = [sum(groups[i + 1]) - sum(groups[i])
+              for i in range(len(groups) - 1)]
+        same = sum(1 for a, b in zip(ld, gd) if (a >= 0) == (b >= 0))
+        self.assertGreaterEqual(same, len(ld) - 1)   # allow one edge tie
