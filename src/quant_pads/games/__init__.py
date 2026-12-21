@@ -13,6 +13,7 @@ narrow interface (start/on_pad/tick/pad_color/phase) — adding one is
 a new module plus one registry line, no shell surgery.
 """
 
+import math
 import time
 
 from .. import lcd
@@ -282,47 +283,48 @@ class GamesMode:
     # -- splash ------------------------------------------------------------------
 
     def draw_splash_left(self, c: lcd.Canvas) -> None:
-        """Arcade pixel GAMES — flat chunky letters, no lean: after
-        graffiti JAM the arcade gets its own typographic identity.
-        Two invaders stand guard like arcade cabinet side art."""
+        """GAMES doing the cable-wave — every letter rides a phase-
+        shifted sine, so the word dances a continuous arcade bounce.
+        A static bounce reads as a typesetting error (measured in
+        renders); only MOTION sells playfulness. Redrawn every frame
+        like the right side — the splash is a pure function of time."""
         word = "GAMES"
         sx, sy = 8, 7
-        pitch = 5 * sx + 7
+        pitch = 5 * sx + 8
         total = len(word) * pitch - 8
         x = (lcd.WIDTH - total) // 2
-        y0 = (lcd.HEIGHT - 7 * sy) // 2
+        t = time.time()
         for i, ch in enumerate(word):
             g = lcd.LOGO_FONT.get(ch)
             if g is None:
                 x += pitch
                 continue
+            dy = int(math.sin(t * 5.0 - i * 1.1) * 6.0)
+            y0 = (lcd.HEIGHT - 7 * sy) // 2 + dy
             for row, bits in enumerate(g):
                 for col, b in enumerate(bits):
                     if b == "1":
                         c.fill_rect(x + col * sx, y0 + row * sy, sx, sy)
             x += pitch
-        # the guards — mirrored invader sprites, tight in the corners
-        for sprite, ix in ((_INVADER_A, 6), (_INVADER_B, lcd.WIDTH - 17)):
-            for row, bits in enumerate(sprite):
-                for col, b in enumerate(bits):
-                    if b == "#":
-                        xx = ix + (10 - col if ix > 128 else col)
-                        c.set(xx, 28 + row, True)
 
     def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
-        """The invader squad on the march — two rows, sideways steps,
-        legs cycling, dipping a row at each wall. Deterministic in t:
+        """The invader squad on the march, triple scale — chunky pixels
+        ARE the arcade soul, and at 64px tall the big sprites are the
+        whole point. Sideways march, legs cycling, vertically centered:
+        there is no room for the classic row-dip at this size, and no
+        ground line — the squad owns the open dark. Deterministic in t:
         no state, the animation is a pure function of time."""
-        sp_w, sp_h, hgap, vgap = 11, 8, 6, 5
+        sc = 3
+        sp_w, sp_h, hgap, vgap = 11 * sc, 8 * sc, 8, 4
         cols, rows = 4, 2
         squad_w = cols * (sp_w + hgap) - hgap
+        squad_h = rows * (sp_h + vgap) - vgap
         span = lcd.WIDTH - squad_w - 8
-        # march: triangle wave across the span, one row-dip per wall hit
         period = 6.0
         ph = (t % (2 * period)) / period
         tri = ph if ph < 1 else 2 - ph
         xoff = 4 + int(tri * span)
-        yoff = 8 + int((t // period) % 3) * 4      # dips deepen, wrap
+        yoff = (lcd.HEIGHT - squad_h) // 2
         legs = int(t * 5) % 2
         for r in range(rows):
             for ci in range(cols):
@@ -334,6 +336,5 @@ class GamesMode:
                 for row, bits in enumerate(sprite):
                     for col, b in enumerate(bits):
                         if b == "#":
-                            c.set(x0 + col, y0 + row, True)
-        # ground line the squad marches over
-        c.fill_rect(0, 56, lcd.WIDTH, 1)
+                            c.fill_rect(x0 + col * sc, y0 + row * sc,
+                                        sc, sc)
