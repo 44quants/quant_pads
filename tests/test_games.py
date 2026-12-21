@@ -197,17 +197,31 @@ class GamesShellTest(unittest.TestCase):
         self.assertEqual(m._state, "setup")
         self.assertIsNone(m._game)
 
-    def test_play_starts_then_resets(self):
+    def test_play_flows_through_setup_every_time(self):
         m = make_mode()
-        m.on_button("play", True)
+        m.on_button("play", True)              # setup -> running
         self.assertEqual(m._state, "running")
         self.assertIsNotNone(m._game)
-        board1 = list(m._game.board)
-        m.on_button("play", True)          # reset mid-game
+        m.on_button("play", True)              # mid-game -> back to setup
+        self.assertEqual(m._state, "setup")
+        self.assertIsNone(m._game)
+        m.on_button("play", True)              # setup -> the rematch
         self.assertEqual(m._state, "running")
+        self.assertIsNotNone(m._game)
         self.assertEqual(sum(m._game.scores), 0)
         self.assertFalse(any(m._game.matched))
-        self.assertEqual(len(board1), 16)
+
+    def test_over_state_play_returns_to_setup(self):
+        m = make_mode()
+        m.on_button("play", True)
+        for pair in pairs_of(m._game).values():
+            m._game.on_pad(pair[0])
+            m._game.on_pad(pair[1])
+        m.tick(0.0)
+        self.assertEqual(m._state, "over")
+        m.on_button("play", True)
+        self.assertEqual(m._state, "setup")
+        self.assertIsNone(m._game)
 
     def test_enter_and_jogclick_duplicate_play(self):
         for btn in ("enter", "main"):
@@ -242,11 +256,13 @@ class GamesShellTest(unittest.TestCase):
         self.assertEqual(m._state, "setup")   # nothing happened
         self.assertEqual(m._slot, 0)
 
-    def test_pads_dead_until_running(self):
+    def test_setup_pads_parade_the_palette_dimmed(self):
+        from quant_pads.games.memory import PAIR_COLORS
         m = make_mode()
         m.update_pads()
-        self.assertTrue(all(rgb == (0, 0, 0)
-                            for rgb in m.dev.pads.values()))
+        for i, rgb in m.dev.pads.items():
+            expect = tuple(x // 2 for x in PAIR_COLORS[i % 8])
+            self.assertEqual(rgb, expect, f"pad {i}")
 
     def test_pads_only_count_down_events(self):
         m = make_mode()

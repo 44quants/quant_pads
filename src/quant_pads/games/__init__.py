@@ -144,12 +144,17 @@ class GamesMode:
                 self._game = None
             return
         if name in ("play", "enter", "main"):
-            # PLAY starts/resets — and ENTER/jog-click duplicate it,
-            # because confirm-the-player-count IS starting the game.
-            # Mid-run it's the hot restart: same players, fresh deal.
+            # one uniform meaning everywhere: in setup, start the game;
+            # mid-game or at the score sheet, go BACK to player
+            # selection — parties change size between rounds, so the
+            # count is re-confirmed every time. Rematch is PLAY, PLAY.
             if name == "play":
                 self._press_flash = time.monotonic()
-            self._start()
+            if self._state == "setup":
+                self._start()
+            else:
+                self._state = "setup"
+                self._game = None
 
     def on_encoder(self, idx: int, delta: int) -> None:
         if idx != 0:
@@ -171,9 +176,16 @@ class GamesMode:
 
     def update_pads(self) -> None:
         mono = time.monotonic()
+        palette = getattr(self._game_cls(), "PALETTE", None)
         for i in range(16):
             if self._state in ("running", "over") and self._game:
                 self.dev.set_pad_rgb(i, *self._game.pad_color(i, mono))
+            elif palette is not None:
+                # setup attract mode: the palette on parade, dimmed to
+                # half — the judge of color distinctness is the eye in
+                # front of the hardware, not the hex values
+                c = palette[i % len(palette)]
+                self.dev.set_pad_rgb(i, *(x // 2 for x in c))
             else:
                 self.dev.set_pad_rgb(i, 0, 0, 0)
 

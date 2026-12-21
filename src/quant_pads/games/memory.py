@@ -17,23 +17,32 @@ import time
 # even hue spacing plus white as the odd-one-out. Neighbors must be
 # unmistakable mid-party — orange/yellow and cyan/white are the risky
 # pairs, kept far apart in hue or brightness.
+# v2 — the first palette failed on hardware: cyan-vs-blue and
+# yellow-vs-orange were indistinguishable through the pad diffusers.
+# The redesign separates suspect pairs in EVERY channel at once:
+# hue AND total brightness. Warm side: orange stays deep amber while
+# yellow goes bright light golden (4x the green, much higher overall
+# level). Cool side: cyan leaves the blue neighborhood entirely for
+# turquoise while blue goes deep pure saturated. White stays dim
+# neutral so no bright color drifts into it. The final judge is the
+# setup-screen palette parade, not this table.
 PAIR_COLORS = (
-    (200, 0, 0),       # red
-    (200, 60, 0),      # orange
-    (170, 160, 0),     # yellow
-    (0, 170, 0),       # green
-    (0, 150, 170),     # cyan
-    (0, 40, 200),      # blue
-    (150, 0, 180),     # purple
-    (110, 110, 120),   # white
+    (230, 0, 0),       # red — pure anchor
+    (230, 55, 0),      # orange — deep dark amber
+    (255, 215, 40),    # yellow — bright light golden
+    (0, 200, 0),       # green — pure
+    (0, 230, 190),     # turquoise — bright, green-leaning
+    (0, 0, 255),       # blue — deep saturated anchor
+    (150, 0, 200),     # purple — red-shifted off blue
+    (150, 150, 160),   # white — dim neutral
 )
-
 REVEAL_S = 1.0      # mismatch memorization window — classic memory pace
 BLINK_S = 0.7       # match celebration blink
 
 
 class MemoryGame:
     name = "MEMORY"
+    PALETTE = PAIR_COLORS    # the setup screen parades these on the pads
     # 64px is six font_s lines under the title bar — every one counts
     rules = (
         "16 pads, 8 color pairs",
@@ -131,7 +140,7 @@ class MemoryGame:
                        if s == best]
             head = ("TIE!" if len(winners) > 1
                     else f"P{winners[0]} WINS!")
-            return head, self._score_lines() + ["", "PLAY = again"]
+            return head, self._score_lines() + ["", "PLAY = new game"]
         whose = f"PLAYER {self.current + 1}"
         if self.first is None and self.second is None:
             act = "pick two pads"
