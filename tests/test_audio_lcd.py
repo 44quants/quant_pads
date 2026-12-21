@@ -117,8 +117,10 @@ def tickable(playing: bool, raw: list[float]) -> audio.AudioMode:
     m._meta_at = time.time() + 9999.0
     m._playing = playing
     m._flip_to = None
-    m._reel_a = 0.0
-    m._reel_v = 0.0
+    m._reel_al = 0.0
+    m._reel_ar = 0.0
+    m._reel_vl = 0.0
+    m._reel_vr = 0.0
     m._reel_at = 0.0
     m._tape = 0.15
     m._side = "A"
@@ -136,7 +138,7 @@ class TestTapeGate(unittest.TestCase):
         t = time.time()
         for i in range(20):
             m.tick(t + i * 0.05)
-        self.assertGreater(m._reel_v, 1.0)
+        self.assertGreater(m._reel_vl, 1.0)
 
     def test_stopped_when_paused_even_if_loud(self):
         # the inverse: noise on the monitor (another app, a loud
@@ -145,7 +147,7 @@ class TestTapeGate(unittest.TestCase):
         t = time.time()
         for i in range(20):
             m.tick(t + i * 0.05)
-        self.assertLess(m._reel_v, 0.01)
+        self.assertLess(m._reel_vl, 0.01)
 
     def test_tape_position_advances_only_while_playing(self):
         m = tickable(True, [0.0] * 4)
@@ -159,11 +161,11 @@ class TestTapeGate(unittest.TestCase):
         self.assertGreater(moved, 0.001)
         # now pause it: the drift must die out
         m._playing = False
-        v_before = m._reel_v
+        v_before = m._reel_vl
         for i in range(40):
             m.tick(t + 2.0 + i * 0.05)
-        self.assertLess(m._reel_v, v_before)
-        self.assertLess(m._reel_v, 0.2)
+        self.assertLess(m._reel_vl, v_before)
+        self.assertLess(m._reel_vl, 0.2)
 
     def test_flip_still_fast_spins_regardless(self):
         # a side flip is a rewind: fast spin even while paused
@@ -173,7 +175,59 @@ class TestTapeGate(unittest.TestCase):
         peak = 0.0
         for i in range(20):
             m.tick(t + i * 0.05)
-            peak = max(peak, m._reel_v)   # the flip ends mid-run and
+            peak = max(peak, m._reel_vl)  # the flip ends mid-run and
                                           # the reels decay back —
                                           # the peak is the evidence
         self.assertGreater(peak, 5.0)
+
+
+class TestReelPhysics(unittest.TestCase):
+    def test_real_cassette_speed_range(self):
+        # measured on real decks (Tunerva/tapeheads data): full pack
+        # ~19 rpm, bare hub ~41 rpm — 2.0 and 4.3 rad/s
+        wl_start, wr_start = audio.reel_omegas(0.0)
+        wl_end, wr_end = audio.reel_omegas(1.0)
+        self.assertAlmostEqual(wl_start, 2.0, delta=0.15)   # full supply
+        self.assertAlmostEqual(wr_end, 2.0, delta=0.15)     # full takeup
+        self.assertAlmostEqual(wr_start, 4.3, delta=0.15)   # bare takeup
+        self.assertAlmostEqual(wl_end, 4.3, delta=0.15)     # bare supply
+
+    def test_speed_ratio_inverts_over_the_side(self):
+        # the differential IS the cassette look: take-up starts
+        # clearly faster, the ratio inverts as the side plays
+        wl0, wr0 = audio.reel_omegas(0.15)
+        wl1, wr1 = audio.reel_omegas(0.9)
+        self.assertGreater(wr0 / wl0, 1.4)
+        self.assertGreater(wl1 / wr1, 1.4)
+        # and the crossover sits at the middle of the wind
+        wl5, wr5 = audio.reel_omegas(0.5)
+        self.assertAlmostEqual(wl5, wr5, delta=0.01)
+
+    def test_supply_reel_only_accelerates(self):
+        # a real supply reel never slows while its pack empties
+        speeds = [audio.reel_omegas(t / 20)[0] for t in range(21)]
+        for a, b in zip(speeds, speeds[1:]):
+            self.assertLessEqual(a, b + 1e-9)
+
+    def test_reels_integrate_independently_when_playing(self):
+        m = tickable(True, [0.0] * 4)
+        m._tape = 0.2      # early side: right reel clearly faster
+        t = time.time()
+        for i in range(60):
+            m.tick(t + i * 0.05)
+        # after 3s of play the right reel has visibly out-turned
+        # the left — one shared angle can never produce this
+        self.assertGreater(m._reel_ar - m._reel_al, 1.0)
+
+    def test_tape_drifts_only_while_playing(self):
+        m = tickable(True, [0.0] * 4)
+        t = time.time()
+        tape0 = m._tape
+        for i in range(20):
+            m.tick(t + i * 0.05)
+        self.assertGreater(m._tape, tape0)
+        m._playing = False
+        tape1 = m._tape
+        for i in range(20):
+            m.tick(t + 2.0 + i * 0.05)
+        self.assertAlmostEqual(m._tape, tape1, places=5)

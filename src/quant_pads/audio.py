@@ -63,6 +63,33 @@ def _pad_idx(col: int, row: int) -> int:
     return 12 + col - 4 * row
 
 
+# -- cassette physics ------------------------------------------------------
+# Real Compact Cassette mechanics: the capstan pulls tape at a
+# CONSTANT LINEAR 47.625 mm/s (1 7/8 ips) and the reels are slaves to
+# it — omega = v/r over each pack's own radius, so the two reels never
+# share a speed: the supply reel accelerates 19->41 rpm as it empties
+# while the take-up lazes down 41->19. That differential drift IS the
+# natural cassette look — a single shared angle/velocity reads as
+# fakery to anyone who has watched a real deck. Geometry is true C90
+# millimetres (bare hub 11mm, full pack 24.7mm); the compressed pixel
+# packs in draw_right() are only cosmetics, the rotation is physics.
+TAPE_V = 47.625               # mm/s, the Compact Cassette standard
+REEL_HUB = 11.0               # mm, bare hub radius
+REEL_FULL = 24.7              # mm, fully wound pack radius
+SIDE_S = 150.0                # compressed side length for the pack
+                              # drift — real is 45min, nobody watches
+                              # that long; rotation speeds stay real
+
+
+def reel_omegas(t_pos: float) -> tuple[float, float]:
+    """(omega_l, omega_r) rad/s at wind position t_pos (0=full supply
+    on the left, 1=wound onto the right) — real cassette physics."""
+    area = REEL_FULL * REEL_FULL - REEL_HUB * REEL_HUB
+    r_l = math.sqrt(REEL_FULL * REEL_FULL - area * t_pos)
+    r_r = math.sqrt(REEL_HUB * REEL_HUB + area * t_pos)
+    return TAPE_V / r_l, TAPE_V / r_r
+
+
 class AudioMode:
     def __init__(self, dev, font_s, font):
         self.dev = dev
@@ -79,8 +106,12 @@ class AudioMode:
         self._pos = 0.0                  # last polled position (s)
         self._pos_at = 0.0               # local time of that poll
         self._levels = [0.0] * 4         # latest spectrum bands
-        self._reel_a = 0.0               # cassette reel angle (rad)
-        self._reel_v = 0.0               # reel angular velocity (rad/s)
+        self._reel_al = 0.0              # left reel angle (rad)
+        self._reel_ar = 0.0              # right reel angle — the two
+                                         # never share one speed:
+                                         # omega = tape v / pack r
+        self._reel_vl = 0.0
+        self._reel_vr = 0.0
         self._reel_at = 0.0
         self._tape = 0.15                # tape position 0..1 (pack L->R)
         self._side = "A"                 # flips each time tape wraps
@@ -331,15 +362,26 @@ class AudioMode:
         # PLUS uncorked stream), so muted/backgrounded tabs stay
         # stopped without loudness ever entering the question.
         # A side flip spins them like a fast rewind.
-        target = 14.0 if self._flip_to is not None else (
-            2.4 if self._playing else 0.0)
         dt = min(0.5, now - self._reel_at) if self._reel_at else 0.0
         self._reel_at = now
-        self._reel_v += (target - self._reel_v) * min(1.0, dt * 4.0)
-        self._reel_a += self._reel_v * dt
-        # tape position drifts L->R as the take-up reel winds (~3min/side);
-        # a wrap flips the cassette to the other side
-        self._tape += self._reel_v * dt / (2 * math.pi * 25)
+        if self._flip_to is not None:
+            wl = wr = 14.0               # rewind whir: both race
+        elif self._playing:
+            wl, wr = reel_omegas(self._tape)
+        else:
+            wl = wr = 0.0
+        # belt inertia: spin up/down over a fraction of a second,
+        # per reel — real decks don't start or stop instantly
+        ease = min(1.0, dt * 4.0)
+        self._reel_vl += (wl - self._reel_vl) * ease
+        self._reel_vr += (wr - self._reel_vr) * ease
+        self._reel_al += self._reel_vl * dt
+        self._reel_ar += self._reel_vr * dt
+        # the wind position drifts L->R at constant linear rate while
+        # playing (constant tape speed IS the physics); a wrap flips
+        # the cassette to the other side
+        if self._playing:
+            self._tape += dt / SIDE_S
         if self._flip_to is not None:
             # animated flip: packs ease across ~0.7s while the reels
             # whir — a rewind between sides, not an instant swap
@@ -568,8 +610,9 @@ class AudioMode:
         area = r_max * r_max - r_min * r_min
         pack_l = math.sqrt(r_max * r_max - area * t_pos)
         pack_r = math.sqrt(r_min * r_min + area * t_pos)
-        for cx, pack, phase in ((cx_l, pack_l, 0.0),
-                                (cx_r, pack_r, 1.1)):
+        for cx, pack, phase, ang in (
+                (cx_l, pack_l, 0.0, self._reel_al),
+                (cx_r, pack_r, 1.1, self._reel_ar)):
             self._circle(c, cx, cy, pack)
             self._circle(c, cx, cy, pack - 2)
             self._circle(c, cx, cy, pack - 5)
@@ -577,13 +620,13 @@ class AudioMode:
             self._circle(c, cx, cy, 4)
             # toothed hub: 6 ticks inside the ring, rotating
             for k in range(6):
-                a = self._reel_a + phase + k * math.pi / 3
+                a = ang + phase + k * math.pi / 3
                 self._line(c, cx + 5 * math.cos(a), cy + 5 * math.sin(a),
                            cx + (hub - 1) * math.cos(a),
                            cy + (hub - 1) * math.sin(a))
             # 3 clutch splines, thicker
             for s in range(3):
-                a = self._reel_a + phase + s * 2 * math.pi / 3
+                a = ang + phase + s * 2 * math.pi / 3
                 nx, ny = -math.sin(a), math.cos(a)
                 for d in range(5, int(hub)):
                     c.set(round(cx + d * math.cos(a)),
