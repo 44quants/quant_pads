@@ -464,3 +464,32 @@ transform cost several-fold (this mistake was made twice).
   slope_ref 460 = measured from 5000+ real hits (p99≈500/s). With
   vel_gamma 0.6: soft~0.25, medium~0.5, hard~0.8 — 32% of hits pinned at
   max before calibration, which is why only two levels were feelable.
+
+## Spectrum capture — the WirePlumber mislink race (fixed 2025-12)
+
+- **`parec -d <monitor>` does not always get the monitor it asked
+  for.** WirePlumber's linking races and lands the capture on a
+  wrong source about 1 spawn in 5 (measured live: 1/5-6 spawns
+  attached to `effect_input.qp_eq.monitor` despite the explicit
+  Yamaha monitor request). A mislinked capture streams ZERO bytes
+  forever — `effect_input` monitors emit silence — so the spectrum
+  dies permanently for the whole mode session, and with it the
+  cassette tape (gated on spectrum energy). Check the real
+  attachment in `pactl -f json list source-outputs` (join `source`
+  index against `list sources`). For throughput use `wchar` in
+  /proc/<pid>/io (~64000 B/s healthy) — NEVER `write_bytes` (block
+  devices only, always 0 for pipes) and never `rchar` (PipeWire
+  audio rides shared memory, not read() syscalls, so even a healthy
+  parec barely grows it).
+- **The capture loop self-heals now**: `_attached_source()` verifies
+  the stream's real link by `application.process.id`; a wrong link
+  kills and respawns parec (~2-4s to heal). Detection rides the
+  select timeout during silence — flowing data needs no verification
+  (the Yamaha monitor is the only source that can produce it), and
+  "stream not found" is UNKNOWN, never proof of mislinking.
+- Reads are `select`+`os.read` on the raw fd — never the buffered
+  reader's `.read()`, which would block past any hope of timeout.
+- The failure looked source-dependent to the user (YT Music worked,
+  videos/flowtunes didn't) but was coincidental: the race outcome is
+  decided per-spawn at audio-mode entry, so whatever was playing in
+  the broken sessions took the blame.

@@ -10,7 +10,10 @@ small pure-Python FFT folds it into 4 bands every tick. No deps.
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import select
 import struct
 import subprocess
 import threading
@@ -215,6 +218,33 @@ class SpectrumAnalyzer:
                       flush=True)
             return None
 
+    def _attached_source(self, pid: int) -> str | None:
+        """The source name our parec's stream actually linked to —
+        which is NOT always what -d asked for: WirePlumber's linking
+        races and lands the capture on a wrong monitor about 1 spawn
+        in 5 (measured live), and effect_input.qp_eq.monitor emits
+        silence forever, so the misattach is a permanent dead spectrum
+        unless detected. None = unknown (stream not listed yet or the
+        query failed) — never proof of misattachment."""
+        try:
+            env = dict(os.environ, LC_ALL="C")
+            sos = subprocess.run(
+                ["pactl", "-f", "json", "list", "source-outputs"],
+                capture_output=True, text=True, timeout=3, env=env)
+            mine = [so for so in json.loads(sos.stdout)
+                    if so.get("properties", {}).get(
+                        "application.process.id") == str(pid)]
+            if not mine:
+                return None
+            srcs = subprocess.run(
+                ["pactl", "-f", "json", "list", "sources"],
+                capture_output=True, text=True, timeout=3, env=env)
+            names = {s["index"]: s.get("name", "")
+                     for s in json.loads(srcs.stdout)}
+            return names.get(mine[0].get("source"))
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+
     def _run(self) -> None:
         while not self._stop.is_set():
             p = self._proc = self._spawn()
@@ -224,15 +254,38 @@ class SpectrumAnalyzer:
                 continue
             self.available = True
             buf = b""
+            fd = p.stdout.fileno()
+            want = self._source
+            verify_at = time.time() + 1.5   # one-shot check once the
+                                            # stream has had time to link
+            last_verify = 0.0
+            mislinked = False
             while not self._stop.is_set() and p.poll() is None:
                 try:
-                    chunk = p.stdout.read(4096)
+                    r, _w, _x = select.select([fd], [], [], 1.0)
+                except (OSError, ValueError):
+                    break
+                now = time.time()
+                if not r:
+                    # silence: a paused player legitimately stalls the
+                    # monitor — but a mislinked capture looks exactly
+                    # the same and NEVER recovers, so re-verify every
+                    # few seconds while nothing flows
+                    if now - last_verify > 4.0:
+                        last_verify = now
+                        got = self._attached_source(p.pid)
+                        if got is not None and got != want:
+                            mislinked = True
+                            break
+                    continue
+                try:
+                    chunk = os.read(fd, 65536)
                 except OSError:
                     break
                 if not chunk:
                     break
                 buf += chunk
-                self._data_at = time.time()
+                self._data_at = now
                 whole = len(buf) - len(buf) % 2
                 if whole >= 2:
                     samples = struct.unpack(
@@ -241,7 +294,25 @@ class SpectrumAnalyzer:
                     with self._lock:
                         self._win = (self._win + [
                             s / 32768.0 for s in samples])[-N:]
+                if verify_at and now >= verify_at:
+                    verify_at = 0.0
+                    last_verify = now
+                    got = self._attached_source(p.pid)
+                    if got is not None and got != want:
+                        mislinked = True
+                        break
+            if mislinked:
+                print(f"spectrum: capture linked to a wrong monitor"
+                      f" (wanted {want}) — respawning",
+                      flush=True)
             self.available = False
+            # a mislinked parec is alive and silent — kill it or it
+            # leaks; a naturally dead one is already gone
+            if p.poll() is None:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
             time.sleep(1.0)
 
     # -- bands ----------------------------------------------------------------
