@@ -324,12 +324,15 @@ class AudioMode:
                 pass
             self.eq.recover_default()
             self.eq.enforce_volume()
-        # reels roll on real signal: a muted or backgrounded tab can
-        # keep MPRIS at 'Playing', so gate on spectrum energy instead
-        # (raw levels — the pads' dead zone would stall the tape).
+        # the tape is a cassette PLAYING A SONG, not a VU meter: it
+        # rolls steadily whenever music progresses and pauses with the
+        # player — quiet passages, tape hiss and silent intros are
+        # still playback. _playing is the cork-aware verdict (claim
+        # PLUS uncorked stream), so muted/backgrounded tabs stay
+        # stopped without loudness ever entering the question.
         # A side flip spins them like a fast rewind.
         target = 14.0 if self._flip_to is not None else (
-            2.4 if max(self.spectrum.raw, default=0.0) > 0.03 else 0.0)
+            2.4 if self._playing else 0.0)
         dt = min(0.5, now - self._reel_at) if self._reel_at else 0.0
         self._reel_at = now
         self._reel_v += (target - self._reel_v) * min(1.0, dt * 4.0)

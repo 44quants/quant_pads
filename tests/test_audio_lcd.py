@@ -9,6 +9,7 @@ corner, elapsed sits right of it, total hugs the right edge, and the
 bar flexes in between — for a 3-minute song or a 24-hour file alike.
 """
 
+import time
 import unittest
 
 from quant_pads import audio, lcd
@@ -102,3 +103,77 @@ class TestTransportRow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def tickable(playing: bool, raw: list[float]) -> audio.AudioMode:
+    """A mode wired just enough for tick()'s reel path: the metadata
+    poll must NOT fire (it would re-read the real mpris state), so
+    _meta_at is pinned to the present."""
+    m = audio.AudioMode.__new__(audio.AudioMode)
+    m._vol_acc = 0.0
+    m._watch_track_until = 0.0
+    # pinned in the future: the metadata poll never comes due, so
+    # tick() can neither re-read real mpris state nor touch the eq
+    m._meta_at = time.time() + 9999.0
+    m._playing = playing
+    m._flip_to = None
+    m._reel_a = 0.0
+    m._reel_v = 0.0
+    m._reel_at = 0.0
+    m._tape = 0.15
+    m._side = "A"
+    spec = type("S", (), {})()
+    spec.raw = raw
+    m.spectrum = spec
+    return m
+
+
+class TestTapeGate(unittest.TestCase):
+    def test_rolls_when_playing_even_in_silence(self):
+        # a quiet passage is still playback: spectrum energy must
+        # NOT enter the question
+        m = tickable(True, [0.0, 0.0, 0.0, 0.0])
+        t = time.time()
+        for i in range(20):
+            m.tick(t + i * 0.05)
+        self.assertGreater(m._reel_v, 1.0)
+
+    def test_stopped_when_paused_even_if_loud(self):
+        # the inverse: noise on the monitor (another app, a loud
+        # notification) must not roll a paused player's tape
+        m = tickable(False, [1.0, 1.0, 1.0, 1.0])
+        t = time.time()
+        for i in range(20):
+            m.tick(t + i * 0.05)
+        self.assertLess(m._reel_v, 0.01)
+
+    def test_tape_position_advances_only_while_playing(self):
+        m = tickable(True, [0.0] * 4)
+        t = time.time()
+        tape0 = None
+        for i in range(40):
+            m.tick(t + i * 0.05)
+            if tape0 is None and i == 10:
+                tape0 = m._tape
+        moved = m._tape - tape0
+        self.assertGreater(moved, 0.001)
+        # now pause it: the drift must die out
+        m._playing = False
+        v_before = m._reel_v
+        for i in range(40):
+            m.tick(t + 2.0 + i * 0.05)
+        self.assertLess(m._reel_v, v_before)
+        self.assertLess(m._reel_v, 0.2)
+
+    def test_flip_still_fast_spins_regardless(self):
+        # a side flip is a rewind: fast spin even while paused
+        m = tickable(False, [0.0] * 4)
+        m._flip_to = 0.85
+        t = time.time()
+        peak = 0.0
+        for i in range(20):
+            m.tick(t + i * 0.05)
+            peak = max(peak, m._reel_v)   # the flip ends mid-run and
+                                          # the reels decay back —
+                                          # the peak is the evidence
+        self.assertGreater(peak, 5.0)
