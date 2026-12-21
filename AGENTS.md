@@ -7,6 +7,15 @@ bites.
 ## Workflow
 
 - Tests: `uv run python -m unittest discover -s tests`
+- **NEVER pipe the test run into tail/grep inside an && chain** —
+  `cmd | tail -1 && next` takes the exit code of TAIL (always 0),
+  not the tests. Broken tests shipped once exactly this way (22
+  failures pushed). Run the suite unpiped, or check output text.
+- Chord lockout (150ms) guards ttt/memory against two-pads-one-hand
+  smacks. It is `self.chord_lock` — instance-tunable because test
+  choreography legitimately plays instant sequences; factories zero
+  it and chord tests restore it explicitly. Gopher is exempt by
+  design: two-handed whacking is skill there.
 - Deploy: `systemctl --user restart quant-pads` — the service runs
   straight from the repo venv (`.venv/bin/python`), a restart is all
   it takes. Logs: `journalctl --user -u quant-pads -f`.

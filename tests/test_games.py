@@ -16,6 +16,7 @@ from quant_pads.games import memory
 def fresh_game(players=2, seed=42):
     g = memory.MemoryGame(rng=random.Random(seed))
     g.start(players)
+    g.chord_lock = 0.0    # tests choreograph instant sequences
     return g
 
 
@@ -214,6 +215,7 @@ class GamesShellTest(unittest.TestCase):
     def test_over_state_play_returns_to_setup(self):
         m = make_mode()
         m.on_button("play", True)
+        m._game.chord_lock = 0.0
         for pair in pairs_of(m._game).values():
             m._game.on_pad(pair[0])
             m._game.on_pad(pair[1])
@@ -276,6 +278,7 @@ class GamesShellTest(unittest.TestCase):
         import random as _r
         m = make_mode()
         m.on_button("play", True)
+        m._game.chord_lock = 0.0
         for pair in pairs_of(m._game).values():
             m._game.on_pad(pair[0])
             m._game.on_pad(pair[1])
@@ -494,6 +497,7 @@ def make_ttt(players=2, target=10):
     from quant_pads.games.tictactoe import TicTacToeGame
     g = TicTacToeGame()
     g.start(players, target)
+    g.chord_lock = 0.0   # instant choreography
     return g
 
 
@@ -701,6 +705,7 @@ class BreathingPairTest(unittest.TestCase):
         run_leds = self._play_leds(m, moments)
         self.assertEqual(max(run_leds) - min(run_leds), 0)
 
+        m._game.chord_lock = 0.0
         m._game.scores[0] = m._game.target - 1           # force the win
         m._game.on_pad(0); m._game.on_pad(4)
         m._game.on_pad(1); m._game.on_pad(5)
@@ -717,6 +722,7 @@ class BreathingPairTest(unittest.TestCase):
         m.on_button("play", True)
         base = t.monotonic() + 0.5
         moments = [base + i * 0.26 for i in range(8)]
+        m._game.chord_lock = 0.0
         m._game.scores[0] = m._game.target - 1
         m._game.on_pad(0); m._game.on_pad(4)
         m._game.on_pad(1); m._game.on_pad(5)
@@ -1014,7 +1020,10 @@ class ChordLockoutTest(unittest.TestCase):
 
     def test_chord_second_pad_rejected_ttt(self):
         from unittest import mock
+        from quant_pads.games.tictactoe import CHORD_LOCK_S
         g = make_ttt()
+        g.chord_lock = CHORD_LOCK_S         # the REAL lock — this test
+                                            # is exactly about it
         with mock.patch("time.monotonic", return_value=100.0):
             self.assertEqual(g.on_pad(0), "place")     # P1
         with mock.patch("time.monotonic", return_value=100.03):
@@ -1025,7 +1034,9 @@ class ChordLockoutTest(unittest.TestCase):
 
     def test_beyond_lockout_is_honest_play(self):
         from unittest import mock
+        from quant_pads.games.tictactoe import CHORD_LOCK_S
         g = make_ttt()
+        g.chord_lock = CHORD_LOCK_S
         with mock.patch("time.monotonic", return_value=100.0):
             g.on_pad(0)
         with mock.patch("time.monotonic", return_value=100.2):
@@ -1035,7 +1046,9 @@ class ChordLockoutTest(unittest.TestCase):
 
     def test_lockout_remeasures_per_acceptance(self):
         from unittest import mock
+        from quant_pads.games.tictactoe import CHORD_LOCK_S
         g = make_ttt()
+        g.chord_lock = CHORD_LOCK_S
         # three presses each 100ms apart: every other one dies
         with mock.patch("time.monotonic", return_value=100.0):
             self.assertEqual(g.on_pad(0), "place")
@@ -1047,7 +1060,9 @@ class ChordLockoutTest(unittest.TestCase):
 
     def test_chord_reject_is_heard_ttt(self):
         from unittest import mock
+        from quant_pads.games.tictactoe import CHORD_LOCK_S
         g = make_ttt()
+        g.chord_lock = CHORD_LOCK_S
         with mock.patch("time.monotonic", return_value=100.0):
             g.on_pad(0)
         g.events.clear()

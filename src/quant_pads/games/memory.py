@@ -119,6 +119,7 @@ class MemoryGame:
         self.over = False
         self._lock_until = 0.0                # input locked during reveal
         self._picked_at = 0.0                 # last accepted pick (chords)
+        self.chord_lock = CHORD_LOCK_S        # tunable for tests
         self._blink_until = 0.0               # celebration animation
         self._blink_pads = ()
         self.turn_at = time.monotonic()       # last turn change (flash)
@@ -135,7 +136,7 @@ class MemoryGame:
             return None
         if self.matched[idx] or idx == self.first:
             return None
-        if mono - self._picked_at < CHORD_LOCK_S:
+        if mono - self._picked_at < self.chord_lock:
             # a chorded smack must not become an instant pair-judge —
             # the second pad of one hand's accident is not a pick
             return None

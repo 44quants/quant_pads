@@ -125,6 +125,8 @@ class TicTacToeGame:
         self.events = []
         self._scoring = {}           # pad idx -> clear-at time
         self._placed_at = 0.0        # last accepted placement (chords)
+        self.chord_lock = CHORD_LOCK_S   # tunable: tests choreograph
+                                         # instant sequences legitimately
         self.turn_at = time.monotonic()
 
     # -- input -----------------------------------------------------------------
@@ -151,7 +153,7 @@ class TicTacToeGame:
             self.events.append("reject")
             return "reject"
         mono = time.monotonic()
-        if mono - self._placed_at < CHORD_LOCK_S:
+        if mono - self._placed_at < self.chord_lock:
             # the second half of a chorded smack — one hand's accident
             # must not become two moves (it does happen)
             self.events.append("reject")
