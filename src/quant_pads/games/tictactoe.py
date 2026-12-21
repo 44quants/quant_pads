@@ -1,0 +1,197 @@
+# Copyright (C) 2025 Krzysztof Suchcicki
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""4x4 Tic-Tac-Toe — continuous territory skirmish, the strategy game.
+
+Players alternate placing marks of their color on the 4x4 board. Any
+three of your marks in a row — horizontal, vertical, diagonal — score
+a point and DISAPPEAR: blocking is never permanent, the board never
+grinds into a draw, and the skill is fork-building — two threats at
+once, because a defender can only spoil one placement per turn. One
+placement completing two lines scores both. First to the target wins.
+
+Turn indication lives ON THE BOARD, not the screen: empty pads breathe
+faintly in the current player's color — every placement passes the
+turn, so a screen flash per turn would be pure noise. No randomness
+and no clock-critical logic — the clock only drives the score-blink
+cosmetic, so direct time.monotonic is fine here (unlike gopher).
+"""
+
+import math
+import time
+
+TARGET_DEFAULT = 10
+TARGET_MIN, TARGET_MAX = 5, 25
+SCORE_BLINK_S = 0.7      # scored lines blink, then free their cells
+
+# player colors — party-conventional, maximally distinct on the pads
+PLAYER_COLORS = (
+    (230, 0, 0),         # P1 red
+    (0, 80, 255),        # P2 blue
+    (255, 200, 0),       # P3 yellow
+    (0, 200, 0),         # P4 green
+)
+
+def _build_icon():
+    """the real icon: hollow 5x5 cells, diagonal trio filled"""
+    CELL, GAP = 5, 2
+    W = 4 * CELL + 3 * GAP
+    grid = [[False] * W for _ in range(W)]
+    trio = {(0, 0), (1, 1), (2, 2)}
+    for r in range(4):
+        for c in range(4):
+            x0, y0 = c * (CELL + GAP), r * (CELL + GAP)
+            filled = (r, c) in trio
+            for yy in range(CELL):
+                for xx in range(CELL):
+                    if filled or yy in (0, CELL - 1) or xx in (0, CELL - 1):
+                        grid[y0 + yy][x0 + xx] = True
+    return tuple("".join("#" if v else "." for v in row) for row in grid)
+
+
+ICON = _build_icon()
+
+
+# all 24 three-cell windows on a 4x4: 8 horizontal + 8 vertical + 8 diagonal
+def _windows():
+    wins = []
+    for r in range(4):
+        for c in range(2):
+            wins.append(tuple(r * 4 + c + k for k in range(3)))
+    for c in range(4):
+        for r in range(2):
+            wins.append(tuple((r + k) * 4 + c for k in range(3)))
+    for r in range(2):
+        for c in range(2):
+            wins.append(tuple((r + k) * 4 + c + k for k in range(3)))
+            wins.append(tuple((r + k) * 4 + (c + 2) - k for k in range(3)))
+    return tuple(wins)
+
+
+WINDOWS = _windows()
+assert len(WINDOWS) == 24
+assert len(set(WINDOWS)) == 24
+
+
+class TicTacToeGame:
+    name = "4X4 TIC-TAC-TOE"
+    ICON = ICON
+    rules = (
+        "place your marks:",
+        "3 in a row = 1pt",
+        "line vanishes!",
+        "fork = 2pts at once",
+        "block your rivals",
+    )
+    SOUNDS = {
+        "start":  [("blip", 1.8, 0.6, 0.0)],
+        "place":  [("blip", 1.2, 0.45, 0.0)],
+        "reject": [("blip", 0.6, 0.2, 0.0)],
+        "score":  [("cowbell", 1.2, 0.7, 0.0), ("cowbell", 1.5, 0.7, 0.07)],
+        "fork":   [("cowbell", 1.2, 0.8, 0.0), ("cowbell", 1.5, 0.8, 0.06),
+                   ("cowbell", 1.9, 0.8, 0.12)],
+        "win":    [("blip", 1.0, 0.7, 0.0), ("blip", 1.26, 0.7, 0.1),
+                   ("blip", 1.5, 0.7, 0.2), ("blip", 2.0, 0.7, 0.3)],
+    }
+    WANTS_TARGET = True      # the shell offers knob-1 target tuning
+    PLAYERS_MIN = 2          # solo tic-tac-toe is playing against
+    PLAYERS_MAX = 4          # yourself — meaningless
+
+    def __init__(self):
+        self.start(2)
+
+    def start(self, players: int, target: int = TARGET_DEFAULT) -> None:
+        self.players = max(self.PLAYERS_MIN,
+                           min(self.PLAYERS_MAX, players))
+        self.target = max(TARGET_MIN, min(TARGET_MAX, target))
+        self.board = [None] * 16     # pad idx -> player num or None
+        self.scores = [0] * self.players
+        self.current = 0
+        self.over = False
+        self.events = []
+        self._scoring = {}           # pad idx -> clear-at time
+        self.turn_at = time.monotonic()
+
+    # -- input -----------------------------------------------------------------
+
+    def on_pad(self, idx: int):
+        if self.over or idx < 0 or idx > 15:
+            return None
+        if idx in self._scoring:
+            # a scored cell mid-blink — not free yet, not occupied either
+            self.events.append("reject")
+            return "reject"
+        if self.board[idx] is not None:
+            # occupied — the rejection must NEVER burn your turn
+            self.events.append("reject")
+            return "reject"
+        self.board[idx] = self.current
+        # scan: every window now monochromatic in the current color
+        hits = [w for w in WINDOWS
+                if idx in w and all(self.board[p] == self.current for p in w)]
+        mono = time.monotonic()
+        if hits:
+            clear_at = mono + SCORE_BLINK_S
+            for w in hits:
+                for p in w:
+                    self._scoring[p] = clear_at
+            self.scores[self.current] += len(hits)
+            ev = "fork" if len(hits) > 1 else "score"
+            self.events.append(ev)
+        else:
+            self.events.append("place")
+        if self.scores[self.current] >= self.target:
+            self.over = True
+            self.events.append("win")
+            return "win"
+        self.current = (self.current + 1) % self.players
+        return "score" if hits else "place"
+
+    # -- frame -----------------------------------------------------------------
+
+    def tick(self, mono: float) -> None:
+        # scored cells finish their blink and free themselves
+        for p in [p for p, at in self._scoring.items() if mono >= at]:
+            self.board[p] = None
+            del self._scoring[p]
+
+    # -- presentation ----------------------------------------------------------
+
+    def pad_color(self, idx: int, mono: float):
+        if idx in self._scoring and self.board[idx] is not None:
+            # a scored line blinks in the scorer's color until tick
+            # frees the cells — the disappearance is the point of the
+            # game, so it must be SEEN
+            if int(mono * 7) % 2:
+                return PLAYER_COLORS[self.board[idx]]
+            return (0, 0, 0)
+        owner = self.board[idx]
+        if owner is not None:
+            return PLAYER_COLORS[owner]
+        if not self.over:
+            # the board tells you whose turn it is: empty pads breathe
+            # faintly in the current player's color — dim enough never
+            # to be mistaken for a placed mark
+            breath = 0.04 + 0.05 * (0.5 + 0.5 * math.sin(mono * 3.0))
+            c = PLAYER_COLORS[self.current]
+            return tuple(int(x * breath) for x in c)
+        return (0, 0, 0)
+
+    def phase(self) -> tuple:
+        if self.over:
+            best = max(self.scores)
+            winners = [i + 1 for i, s in enumerate(self.scores)
+                       if s == best]
+            head = ("TIE!" if len(winners) > 1 else f"P{winners[0]} WINS!")
+            chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
+            return head, [" ".join(chunks), "", "PLAY = new game"]
+        chunks = [f"P{i + 1}:{s}" for i, s in enumerate(self.scores)]
+        return (f"PLAYER {self.current + 1}",
+                [" ".join(chunks), f"first to {self.target}"])
+
+    def winner(self):
+        if not self.over:
+            return None
+        best = max(self.scores)
+        winners = [i for i, s in enumerate(self.scores) if s == best]
+        return winners if len(winners) > 1 else winners[0]

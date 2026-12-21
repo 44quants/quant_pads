@@ -17,7 +17,7 @@ import math
 import time
 
 from .. import lcd
-from . import gopher, memory
+from . import gopher, memory, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
     from .. import engine, synth    # no numpy -> silent games, not dead ones
@@ -29,6 +29,7 @@ except Exception:                   # pragma: no cover
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
+    2: (tictactoe.TicTacToeGame, (230, 90, 0)),  # C: tic-tac-toe — orange
 }
 
 # invader sprite, two leg frames — the arcade coat of arms
@@ -61,6 +62,7 @@ class GamesMode:
         self.font = font
         self._slot = 0                    # selected group slot
         self._players = 2                 # jog-entered, remembered per session
+        self._target = tictactoe.TARGET_DEFAULT  # knob-1, games that want it
         self._state = "setup"             # setup | running | over
         self._game = None                 # live instance while running/over
         self._press_flash = 0.0           # PLAY press feedback
@@ -89,7 +91,10 @@ class GamesMode:
         if cls is None:
             return None
         g = cls()
-        g.start(self._players)
+        if getattr(cls, "WANTS_TARGET", False):
+            g.start(self._players, target=self._target)
+        else:
+            g.start(self._players)
         return g
 
     def _start(self) -> None:
@@ -148,12 +153,21 @@ class GamesMode:
                 self._game = None
 
     def on_encoder(self, idx: int, delta: int) -> None:
-        if idx != 0:
+        if self._state not in ("setup", "over"):
             return
-        if self._state in ("setup", "over"):
+        if idx == 0:
             # player count is jog-entered whenever no game is in
-            # motion — after game over it tunes the next round
-            self._players = min(4, max(1, self._players + delta))
+            # motion — clamped to what the selected game can host
+            cls = self._game_cls()
+            lo = getattr(cls, "PLAYERS_MIN", 1) if cls else 1
+            hi = getattr(cls, "PLAYERS_MAX", 4) if cls else 4
+            self._players = min(hi, max(lo, self._players + delta))
+        elif idx == 1:
+            cls = self._game_cls()
+            if cls is not None and getattr(cls, "WANTS_TARGET", False):
+                self._target = max(tictactoe.TARGET_MIN,
+                                   min(tictactoe.TARGET_MAX,
+                                       self._target + delta))
 
     # -- frame -------------------------------------------------------------------
 
@@ -277,8 +291,13 @@ class GamesMode:
             if int(t * 1.6) % 2:
                 c.frame_rect(lcd.WIDTH - w - 14, 0, w + 8, 17)
             c.text(6, 24, "jog = players", self.font_s)
-            c.text(6, 34, "PLAY / ENTER = start", self.font_s)
-            c.text(6, 50, "A-H = pick a game", self.font_s)
+            y = 33
+            cls = self._game_cls()
+            if cls is not None and getattr(cls, "WANTS_TARGET", False):
+                c.text(6, y, f"knob1 = target {self._target}", self.font_s)
+                y += 9
+            c.text(6, y + 2, "PLAY / ENTER = start", self.font_s)
+            c.text(6, 53, "A-H = pick a game", self.font_s)
             return
         head, lines = self._game.phase()
         hw = len(head) * (self.font.width + 1)

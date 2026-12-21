@@ -488,3 +488,172 @@ class GopherLogicTest(unittest.TestCase):
         drive(g, clk, 3.2 + 45.5)
         self.assertTrue(g.over)
         self.assertIsNone(g.on_pad(5))
+
+
+def make_ttt(players=2, target=10):
+    from quant_pads.games.tictactoe import TicTacToeGame
+    g = TicTacToeGame()
+    g.start(players, target)
+    return g
+
+
+class TicTacToeTest(unittest.TestCase):
+    def test_placement_alternates_turns(self):
+        g = make_ttt()
+        self.assertEqual(g.current, 0)
+        g.on_pad(0)
+        self.assertEqual(g.current, 1)
+        g.on_pad(4)
+        self.assertEqual(g.current, 0)
+        self.assertEqual(g.board[0], 0)
+        self.assertEqual(g.board[4], 1)
+
+    def test_occupied_rejection_never_burns_turn(self):
+        g = make_ttt()
+        g.on_pad(0)                       # P1 places
+        self.assertEqual(g.current, 1)
+        ev = g.on_pad(0)                  # P2 hits the same pad
+        self.assertEqual(ev, "reject")
+        self.assertEqual(g.current, 1)    # STILL P2's turn
+        self.assertIsNone(g.board[0] if g.board[0] != 0 else None)
+        # the reject is heard — soft feedback, not silence
+        self.assertIn("reject", g.events)
+
+    def test_horizontal_line_scores_and_clears(self):
+        g = make_ttt()
+        g.on_pad(0)                       # P1
+        g.on_pad(4)                       # P2
+        g.on_pad(1)                       # P1
+        g.on_pad(5)                       # P2
+        ev = g.on_pad(2)                  # P1 completes row 0-1-2
+        self.assertEqual(ev, "score")
+        self.assertEqual(g.scores[0], 1)
+        self.assertIn("score", g.events)
+        # cells blink then free themselves
+        import time as t
+        g.tick(t.monotonic() + 1.0)
+        self.assertIsNone(g.board[0])
+        self.assertIsNone(g.board[1])
+        self.assertIsNone(g.board[2])
+
+    def test_vertical_and_diagonal_score(self):
+        # P1 builds the line while P2 dumps marks on harmless pads
+        for line in ((0, 4, 8), (0, 5, 10)):   # vertical col0, diagonal
+            g = make_ttt()
+            dumps = iter((13, 14, 15))
+            for pad in line:
+                if pad != line[0]:
+                    g.on_pad(next(dumps))      # P2's throwaway
+                g.on_pad(pad)                  # P1 builds
+            self.assertEqual(g.scores[0], 1, line)
+
+    def test_blocking_spoils_the_window(self):
+        g = make_ttt()
+        g.on_pad(0)                       # P1
+        g.on_pad(2)                       # P2 blocks the row-0 window
+        g.on_pad(1)                       # P1
+        g.on_pad(4)                       # P2
+        g.on_pad(3)                       # P1 — no line: pad2 is P2's
+        self.assertEqual(g.scores, [0, 0])
+
+    def test_fork_scores_double(self):
+        # P1 builds row (0,1) and anti-diagonal (5,8), then placing 2
+        # completes BOTH windows — the jackpot
+        g = make_ttt()
+        seq = [0, 12, 1, 13, 5, 14, 8, 15]  # alternating P1, P2
+        for pad in seq:
+            g.on_pad(pad)
+        ev = g.on_pad(2)                  # the fork placement
+        self.assertEqual(ev, "score")
+        self.assertEqual(g.scores[0], 2)  # two windows, two points
+        self.assertIn("fork", g.events)
+
+    def test_win_at_target(self):
+        g = make_ttt(players=2, target=5)
+        g.scores[0] = 4
+        g.on_pad(0)
+        g.on_pad(4)
+        g.on_pad(1)
+        g.on_pad(5)
+        g.on_pad(2)                       # the fifth point
+        self.assertTrue(g.over)
+        self.assertEqual(g.winner(), 0)
+        self.assertIn("win", g.events)
+
+    def test_over_rejects_input(self):
+        g = make_ttt(target=5)
+        g.scores[0] = 4
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5); g.on_pad(2)
+        self.assertIsNone(g.on_pad(9))
+
+    def test_three_player_rotation(self):
+        g = make_ttt(players=3)
+        g.on_pad(0)
+        self.assertEqual(g.current, 1)
+        g.on_pad(4)
+        self.assertEqual(g.current, 2)
+        g.on_pad(8)
+        self.assertEqual(g.current, 0)
+
+    def test_target_clamped(self):
+        g = make_ttt(target=99)
+        self.assertEqual(g.target, 25)
+        g = make_ttt(target=1)
+        self.assertEqual(g.target, 5)
+
+    def test_empty_pads_breathe_current_color(self):
+        from quant_pads.games.tictactoe import PLAYER_COLORS
+        g = make_ttt()
+        import time as t
+        mono = t.monotonic()
+        r, gg, b = g.pad_color(7, mono)
+        # P1 red: red channel dimly present, others absent
+        self.assertGreaterEqual(r, 1)
+        self.assertEqual(b, 0)
+        g.on_pad(7)                       # now owned — full color
+        self.assertEqual(g.pad_color(7, mono), PLAYER_COLORS[0])
+
+    def test_scored_cells_blink(self):
+        g = make_ttt()
+        g.on_pad(0); g.on_pad(4); g.on_pad(1); g.on_pad(5); g.on_pad(2)
+        import time as t
+        seen = set()
+        base = t.monotonic()
+        for i in range(20):
+            c = g.pad_color(0, base + i * 0.05)
+            seen.add(c == (0, 0, 0))
+        self.assertIn(True, seen)         # blinks off
+        self.assertIn(False, seen)        # and on
+
+    def test_rules_fit_left_of_icon(self):
+        from quant_pads.games.tictactoe import TicTacToeGame as T
+        for line in T.rules:
+            self.assertLessEqual(len(line), 22, line)
+
+    def test_jog_respects_game_player_range(self):
+        m = make_mode()
+        m.on_button("group_c", True)          # tic-tac-toe: 2-4 players
+        for _ in range(3):
+            m.on_encoder(0, -1)
+        self.assertEqual(m._players, 2)       # cannot go below 2
+        for _ in range(5):
+            m.on_encoder(0, 1)
+        self.assertEqual(m._players, 4)       # nor above 4
+
+    def test_knob1_tunes_target_only_in_setup(self):
+        m = make_mode()
+        m.on_button("group_c", True)
+        m.on_encoder(1, 5)
+        self.assertEqual(m._target, 15)
+        m.on_button("play", True)
+        self.assertEqual(m._game.target, 15)
+        m.on_encoder(1, 5)                    # running: no effect
+        self.assertEqual(m._target, 15)
+
+    def test_target_clamped_at_bounds(self):
+        m = make_mode()
+        m.on_button("group_c", True)
+        m.on_encoder(1, 99)
+        self.assertEqual(m._target, 25)
+        m.on_encoder(1, -99)
+        self.assertEqual(m._target, 5)
