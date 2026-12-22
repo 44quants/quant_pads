@@ -169,14 +169,13 @@ shows the mode name and the right plays a short animation (~1.5s).
   it's silent. The tape packs drain left-to-right over a side; when
   the tape wraps, the label's side letter flips A <-> B. Four meters
   between the reels follow the same spectrum bands as the pads.
-- **Pads** — a realtime 4-band spectrum of the monitor output,
-  left-to-right sub (30-100Hz) / bass (100-300) / mid (0.3-2.5k) /
-  high (2.5-8k), lows on the jog side. Bars are onset-driven: a beat
-  is a rise from the band's recent dip (valley-follower + adaptive
-  threshold), shown as an impulse envelope that decays slower for
-  lows, faster for highs — kicks pulse as clean waves, highs flick.
-  Bar color is by height: green base to red top, with red biased to
-  the bass columns.
+- **Pads** — the four columns show sub-bass (30–125 Hz), bass
+  (125–350 Hz), mids (350 Hz–2.5 kHz) and highs (2.5–8 kHz), left
+  to right. The high column also listens for shimmer at 8–16 kHz.
+  Only that upper octave unlocks its fourth pad. Each column keeps
+  its own color, and the leading pad changes brightness between rows.
+  A sustained note holds the meter up. A new hit can jump above it,
+  even when other notes in the same band are fading.
 - **Knobs 1-7** — 7 EQ bands of an 8-band parametric filter chain,
   ±12dB per band (60 / 170 / 400 / 1k / 2.5k / 6k / 12k Hz). Knob 8
   stays the global brightness/lock in every mode.
@@ -217,9 +216,14 @@ hardware sink and reset. Knobs write `eq_band_N:Gain` via
 intentionally left running so the EQ node survives a quant-pads
 restart; killing the unit (or logging out) removes it.
 
-The spectrum is a `parec` stream of the default sink's monitor (the
-hardware sink's while the EQ is routed — i.e. post-EQ audio) folded
-through a small pure-Python FFT — no dependencies. The mode lives in
+The analyzer reads stereo audio from the hardware output monitor
+after EQ. It measures each channel separately so stereo effects survive.
+With NumPy, overlapping windows analyze the lows over 64 ms, mids over
+32 ms and highs over 16 ms. Every 8 ms the analyzer updates the levels
+and saves brief peaks for the next pad and LCD refresh. Without NumPy,
+the fallback uses a single 32 ms window with a 16 ms step.
+
+The mode lives in
 `audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
 the workspace controller.
 
@@ -369,7 +373,7 @@ src/quant_pads/
   stats.py     /proc + nvidia-smi/amdgpu system sampling
   usage.py     per-workspace process-tree CPU/io metering
   mpris.py     media players over gdbus: metadata, status, transport
-  spectrum.py  parec monitor capture + pure-Python FFT -> pad bands
+  spectrum.py  stereo monitor capture, spectrum and pad envelopes
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
   synth.py     Jam sample playback and synthesis (numpy)

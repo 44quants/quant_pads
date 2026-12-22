@@ -479,10 +479,10 @@ transform cost several-fold (this mistake was made twice).
   Yamaha monitor request). A mislinked capture streams ZERO bytes
   forever — `effect_input` monitors emit silence — so the spectrum
   dies permanently for the whole mode session, and with it the
-  cassette tape (gated on spectrum energy). Check the real
+  old cassette animation. Reels now follow audible playback. Check the real
   attachment in `pactl -f json list source-outputs` (join `source`
   index against `list sources`). For throughput use `wchar` in
-  /proc/<pid>/io (~64000 B/s healthy) — NEVER `write_bytes` (block
+  /proc/<pid>/io (~128000 B/s healthy at 32 kHz stereo) — NEVER `write_bytes` (block
   devices only, always 0 for pipes) and never `rchar` (PipeWire
   audio rides shared memory, not read() syscalls, so even a healthy
   parec barely grows it).
@@ -498,6 +498,16 @@ transform cost several-fold (this mistake was made twice).
   videos/flowtunes didn't) but was coincidental: the race outcome is
   decided per-spawn at audio-mode entry, so whatever was playing in
   the broken sessions took the blame.
+
+## Spectrum responsiveness
+
+- Consume complete stereo hops on the capture thread. Preserve partial
+  frames across reads. The display loop can stall during external polls.
+  `levels()` drains the peak latch once for both the pads and cassette.
+- The three Hann windows share a 3200-point FFT grid. With separately
+  rounded bins, rejecting leakage at both edges erased a 350 Hz tone.
+  Keep the crossover, steady drone and missed-burst tests in
+  tests/test_spectrum.py when changing band edges or time constants.
 
 ## Acoustic room level
 

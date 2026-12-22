@@ -404,14 +404,15 @@ class AudioMode:
             # columns left->right: sub kick / bass / mid / high,
             # lows on the jog side
             band = _COL_BAND[c]
-            # levels are AGC-normalized (0..1 over the song's own
-            # range); a touch of overdrive lets a hard hit slam all 4
+            # Retain the four row thresholds. Vary only the leading
+            # pad's brightness to show motion between full-row changes.
             h = levels[band] * 4.4 * _BAND_GAIN[band]
             for r in range(4):
                 if r < h:
                     # the column's own hue, a touch brighter toward
                     # the lit edge
-                    f = 0.55 + 0.45 * (r / 3.0)
+                    fill = min(1.0, h - r)
+                    f = (0.55 + 0.45 * (r / 3.0)) * (0.42 + 0.58 * fill)
                     rgb = tuple(min(127, int(v * f))
                                 for v in COL_COLORS[c])
                 else:

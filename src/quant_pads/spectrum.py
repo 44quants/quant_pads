@@ -3,9 +3,8 @@
 
 """Realtime audio spectrum for the Hypr Audio pad visualizer.
 
-`parec` streams the default sink's monitor (what's actually playing)
-as raw s16le mono PCM; a reader thread keeps a rolling window and a
-small pure-Python FFT folds it into 4 bands every tick. No deps.
+Analyze stereo PCM on the capture clock. The display samples a peak
+latch, so even a blocking metadata poll cannot skip an entire drum hit.
 """
 
 from __future__ import annotations
@@ -21,76 +20,36 @@ import time
 
 from . import eq
 
-RATE = 32000                # parec sample rate; FFT spans 0-16kHz —
-                            # the 'air' shelf needs the top octave
-N = 1024                    # fft size (32ms window, same 31.25Hz bins)
-# 4 bands (hz) -> pad columns left->right: sub / bass / mid / high.
-# Edges meet exactly — no shared bins: the kick fundamental (31-94Hz)
-# is sub alone, its harmonics are bass's own, and the two low columns
-# pulse for different reasons instead of copying each other.
-BANDS = ((30.0, 125.0), (125.0, 350.0), (350.0, 2500.0),
-         (2500.0, 8000.0))
-# 'air' sub-band: the high column may only touch red when there is
-# real energy in the brilliance shelf — the top octave people can
-# still hear: squeaks, ride shimmer, hats' tail. Its level gates
-# band 4's ceiling, so ordinary 2.5-8k content (vocals, snare
-# crack) animates the column but never pegs it.
-AIR_BAND = (8000.0, 16000.0)
-# calibrated on Speakerbox s51-55 (Bassnectar): its high squeak sits
-# ~-20..-25dB in the shelf — loud enough to unlock the top row; room
-# silence and ordinary hiss stay far under the -42dB floor
-AIR_FLOOR_DB = -42.0
-AIR_CEIL_DB = -16.0
-PEAK_RELEASE = 0.05         # peak-cap fall, slower -> lingering cap
-# Measured on real streams (Radioactive-level loudness): band RMS
-# swings -35..-3dB; kicks must land near the top of the map so an
-# onset has headroom to spike. -16dB had raw pegged 1.0 -> no beats.
-FLOOR_DB = -32.0            # inter-beat lows map mid-scale, noise is 0
-CEIL_DB = -4.0              # kick peaks reach ~0.95, leaving rise room
-# Beat model: a beat is a RISE FROM THE RECENT DIP, not a level and
-# not a single-frame delta — the trough follows dips instantly but
-# climbs back slowly, so multi-tick attacks and rapid kick rolls
-# still register one clean onset per hit (fast rolls of kicks used
-# to be swallowed by the per-frame delta + inflating threshold).
-TROUGH_UP = 0.03            # trough recovery per tick (dip anchors fast)
-PEAK_DECAY = 0.90           # peak-rise memory ~0.16s half-life —
-                          # drops fast so sustained sections re-open
-                          # the floor for the next kick
-ONSET_FLOOR = (0.07, 0.04, 0.04, 0.04)   # minimum rise — saturated
-                            # kicks dip only ~0.05-0.1 but are still
-                            # real hits. Sub's floor sits higher: a
-                            # saturated drone wobbles ~0.05 and those
-                            # recoveries are pumping, not beats —
-                            # letting them fire kept its envelope
-                            # pegged at ~4 rows with no drops
-ONSET_RATIO = 0.35          # fire when rise > 35% of the recent peak
-                          # rise — adapts to the song's own dynamics
-ONSET_GAIN = 4.0            # impulse height per unit of rise
-LVL_BOOST = 0.35            # a rise landing high is a loud hit even
-                          # when the rise itself was shallow
-# per-band envelope fall, longest on the left: sub holds a bit longer
-# than bass so a kick reads as a wave, then progressive falloff to
-# highs — gentle gradient, distinct hits still show. Sub decays
-# faster than it used to: on a saturated drone its recoveries
-# re-fire impulses constantly, and at 0.92 the envelope never fell
-# below the floor — the column parked at ~4 rows with no drops.
-ENV_DECAY = (0.85, 0.87, 0.82, 0.76)
-# sustained-level floor: bass notes RING — a sub drone should hold
-# its column near red for as long as it sounds, not collapse to a
-# whisper. 'hold' is lvl smoothed with fast attack + per-band
-# release (slow on lows, brisk on highs); display is the taller of
-# the beat envelope and this floor.
-HOLD_ATK = 0.5              # floor rise per tick toward level
-HOLD_REL = (0.14, 0.15, 0.18, 0.35)   # floor fall toward level —
-                            # lows linger just a little longer than
-                            # mids; everything breathes up and down
-HOLD_GAIN = (0.70, 0.78, 0.78, 0.78)  # floor caps below red — the
-                            # kick's envelope still punches visibly
-                            # through to the top. Sub rides lower:
-                            # a saturated drone otherwise parks at
-                            # ~3.3 rows and the drops never show
-DEAD_ZONE = 0.10            # below this nothing lights — the bottom
-                          # pad shouldn't idle-glow during music
+try:
+    import numpy as np
+except ImportError:  # Keep the controller usable without the Jam dependency.
+    np = None
+
+RATE = 32000
+CHANNELS = 2
+FRAME_BYTES = CHANNELS * 2
+HOP = 256 if np is not None else 512
+STEP = HOP / RATE
+BANDS = ((30, 125), (125, 350), (350, 2500), (2500, 8000))
+AIR_BAND = (8000, 16000)
+# Long windows separate low fundamentals. The much shorter upper windows
+# catch stick clicks and hat attacks without waiting for a full bass cycle.
+WINDOWS = (2048, 1024, 512) if np is not None else (1024,)
+N = WINDOWS[0]
+# Same 10 Hz bin grid at every time scale. Different grids can reject
+# both sides of a crossover as leakage (a 350 Hz tone vanished this way).
+FFT_SIZE = 3200 if np is not None else N
+STALE = 0.12
+# Values are dBFS RMS. Upper bands tend to sit lower in a mix. Opening
+# their floor independently keeps a quiet hat visible under a loud kick.
+FLOORS = (-45, -46, -48, -51, -48)
+CEILINGS = (-6, -7, -9, -12, -16)
+# Time constants in seconds. A sustained bass note keeps some height,
+# while the faster impulse above it leaves space for the next kick.
+RELEASE = (0.082, 0.072, 0.055, 0.038)
+HOLD_GAIN = (0.70, 0.78, 0.78, 0.78)
+ONSET_FLOOR = (0.07, 0.045, 0.04, 0.04)
+DEAD_ZONE = 0.10
 
 
 def _fft(x: list[complex]) -> list[complex]:
@@ -122,14 +81,54 @@ def _fft(x: list[complex]) -> list[complex]:
     return x
 
 
-_HANN = [0.5 - 0.5 * math.cos(2 * math.pi * i / (N - 1))
-         for i in range(N)]
-_BIN = RATE / N
-_BAND_BINS = [range(max(1, int(lo / _BIN)),
-                    min(N // 2, int(hi / _BIN)))
-              for lo, hi in BANDS]
-_AIR_BINS = range(max(1, int(AIR_BAND[0] / _BIN)),
-                  min(N // 2, int(AIR_BAND[1] / _BIN)))
+def _filters():
+    """Precompute Hann windows and bin slices for each time scale."""
+    bands = (*BANDS, AIR_BAND)
+    groups = ((0, 1), (2,), (3, 4)) if np is not None else (range(5),)
+    for size, indices in zip(WINDOWS, groups):
+        window = [0.5 - 0.5*math.cos(2*math.pi*i/(size-1)) for i in range(size)]
+        # Parseval with Hann power correction and mean stereo power.
+        # Summing channel energies avoids cancelling out-of-phase material.
+        scale = 2 / (CHANNELS * FFT_SIZE * sum(w*w for w in window))
+        if np is not None:
+            window = np.array(window)
+        bins = [slice(math.ceil(bands[i][0]*FFT_SIZE/RATE),
+                      math.ceil(bands[i][1]*FFT_SIZE/RATE)) for i in indices]
+        yield window, scale, bins
+
+
+_FILTERS = tuple(_filters())
+
+
+def _powers(samples, history):
+    for window, scale, bins in _FILTERS:
+        if np is not None:
+            data = samples[:, -len(window):] * window
+            power = (np.abs(np.fft.rfft(data, n=FFT_SIZE)) ** 2).sum(axis=0)
+            # Positive spectral flux over 16 ms. A snare can add new
+            # frequencies as a chord fades with almost no change in RMS.
+            magnitude = np.sqrt(power)
+            prev = history[len(window)]
+            delta = np.maximum(0, magnitude - prev[0])**2
+            prev[:] = [prev[1], magnitude]
+            for band in bins:
+                # A peak just outside a band leaks a sloping skirt across
+                # its edge. Stop at the first valley, retaining independent
+                # peaks inside the band even when a neighbour is louder.
+                lo, hi = band.start, band.stop
+                while lo < hi and power[lo-1] > power[lo]:
+                    lo += 1
+                while hi > lo and power[hi] > power[hi-1]:
+                    hi -= 1
+                energy = float(power[lo:hi].sum())
+                flux = math.sqrt(float(delta[lo:hi].sum()) / max(energy, 1e-12))
+                yield energy * scale, flux
+        else:
+            spectra = [_fft([complex(s*w) for s, w in zip(channel, window)])
+                       for channel in samples]
+            for band in bins:
+                energy = sum(abs(v)**2 for channel in spectra for v in channel[band])
+                yield energy * scale, 0.0
 
 
 def _default_monitor() -> str | None:
@@ -156,19 +155,26 @@ class SpectrumAnalyzer:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._win = [0.0] * N
-        self._levels = [0.0] * len(BANDS)
-        self._peaks = [0.0] * len(BANDS)
-        self._trough = [0.0] * len(BANDS)  # recent dip per band
-        self._dmax = [0.0] * len(BANDS)  # decaying peak rise per band
-        self._env = [0.0] * len(BANDS)   # onset impulse envelope per band
-        self._hold = [0.0] * len(BANDS)  # sustained-level floor per band
-        self.raw = [0.0] * len(BANDS)    # pre-emphasis levels (gating)
-        self.air = 0.0                   # AIR_BAND level, gates highs' red
-        self._retry_at = 0.0
+        self._reset()
         self._source: str | None = None
         self._warned = False
-        self._data_at = 0.0           # last PCM chunk timestamp
+
+    def _reset(self):
+        self._pcm = bytearray()
+        self._win = (np.zeros((CHANNELS, N)) if np is not None else
+                     [[0.0]*N for _ in range(CHANNELS)])
+        self._history = {size: [0.0, 0.0] for size in WINDOWS}
+        self._flux_avg = [0.0]*4
+        self._trough = [0.0]*4
+        self._dmax = [0.0]*4
+        self._env = [0.0]*4
+        self._hold = [0.0]*4
+        self._levels = [0.0]*4
+        self._pending = [0.0]*4
+        self._peaks = [0.0]*4
+        self.raw = [0.0]*4
+        self.air = 0.0
+        self._data_at = None
 
     # -- stream ---------------------------------------------------------------
 
@@ -179,6 +185,8 @@ class SpectrumAnalyzer:
         # fresh event: a zombie thread must keep its old (set) event
         # and die, never see the new one's cleared state
         self._stop = threading.Event()
+        with self._lock:
+            self._reset()
         self._thread = threading.Thread(
             target=self._run, daemon=True)
         self._thread.start()
@@ -208,8 +216,8 @@ class SpectrumAnalyzer:
         try:
             return subprocess.Popen(
                 ["parec", "-d", mon, "--format=s16le",
-                 f"--rate={RATE}", "--channels=1",
-                 "--latency-msec=25"],
+                 f"--rate={RATE}", f"--channels={CHANNELS}",
+                 "--latency-msec=10"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             if not self._warned:
@@ -246,26 +254,28 @@ class SpectrumAnalyzer:
             return None
 
     def _run(self) -> None:
-        while not self._stop.is_set():
+        stop = self._stop
+        while not stop.is_set():
             p = self._proc = self._spawn()
             if p is None:
                 self.available = False
-                self._stop.wait(3.0)
+                stop.wait(3.0)
                 continue
             self.available = True
-            buf = b""
+            with self._lock:
+                self._reset()
             fd = p.stdout.fileno()
             want = self._source
-            verify_at = time.time() + 1.5   # one-shot check once the
+            verify_at = time.monotonic() + 1.5   # one-shot check once the
                                             # stream has had time to link
             last_verify = 0.0
             mislinked = False
-            while not self._stop.is_set() and p.poll() is None:
+            while not stop.is_set() and p.poll() is None:
                 try:
                     r, _w, _x = select.select([fd], [], [], 1.0)
                 except (OSError, ValueError):
                     break
-                now = time.time()
+                now = time.monotonic()
                 if not r:
                     # silence: a paused player legitimately stalls the
                     # monitor — but a mislinked capture looks exactly
@@ -284,16 +294,7 @@ class SpectrumAnalyzer:
                     break
                 if not chunk:
                     break
-                buf += chunk
-                self._data_at = now
-                whole = len(buf) - len(buf) % 2
-                if whole >= 2:
-                    samples = struct.unpack(
-                        f"<{whole // 2}h", buf[:whole])
-                    buf = buf[whole:]
-                    with self._lock:
-                        self._win = (self._win + [
-                            s / 32768.0 for s in samples])[-N:]
+                self._feed(chunk)
                 if verify_at and now >= verify_at:
                     verify_at = 0.0
                     last_verify = now
@@ -313,77 +314,84 @@ class SpectrumAnalyzer:
                     p.kill()
                 except OSError:
                     pass
-            self._stop.wait(1.0)
+            p.wait()
+            p.stdout.close()
+            stop.wait(1.0)
 
     # -- bands ----------------------------------------------------------------
 
-    def levels(self) -> tuple[list[float], list[float]]:
-        """(levels, peaks) per band, 0..1, with gravity decay."""
-        with self._lock:
-            win = self._win[:]
-        X = _fft([complex(v * _HANN[i]) for i, v in enumerate(win)])
-        mags = [abs(X[k]) for k in range(N // 2)]
-        # top-shelf energy — gates how high the high column may climb
-        ea = sum(mags[k] * mags[k] for k in _AIR_BINS)
-        db_a = 20 * math.log10(math.sqrt(8.0 * ea) / N + 1e-9)
-        self.air = max(0.0, min(1.0,
-                       (db_a - AIR_FLOOR_DB) / (AIR_CEIL_DB - AIR_FLOOR_DB)))
-        out = []
-        for i, bins in enumerate(_BAND_BINS):
-            if not bins:
-                out.append(0.0)
-                continue
-            # band RMS from the one-sided power spectrum: for a real
-            # signal, mean-square = 2*sum|Xk|^2 / N^2 (k in band), and
-            # the Hann window's 0.5 coherent gain needs a x2 back. A
-            # full-scale sine (A=1) lands at rms = 1/sqrt(2) = -3dB.
-            e = sum(mags[k] * mags[k] for k in bins)
-            # paused playback stalls the monitor — the last window
-            # would otherwise freeze the bars at their final levels
-            if time.time() - self._data_at > 0.3:
-                e = 0.0
-            rms = math.sqrt(8.0 * e) / N
-            db = 20 * math.log10(rms + 1e-9)
-            lvl = max(0.0, min(1.0,
-                               (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)))
-            self.raw[i] = lvl            # for audio-presence gating
-            # valley follower: trough snaps down on any dip and climbs
-            # back slowly -> 'd' is the rise from the recent dip, so
-            # fast successive kicks each re-anchor and fire
-            tr = self._trough[i]
-            tr = min(lvl, tr + TROUGH_UP)
-            self._trough[i] = tr
-            d = max(0.0, lvl - tr)
-            # threshold = a fraction of the band's recent PEAK rise:
-            # strong songs demand strong rises, quiet ones stay
-            # sensitive — but a busy passage can't inflate the floor
-            self._dmax[i] = max(d, self._dmax[i] * PEAK_DECAY)
-            if d > max(ONSET_FLOOR[i], self._dmax[i] * ONSET_RATIO):
-                # impulse: rise size + a boost for landing at a high
-                # absolute level — a kick on saturated sub-bass is a
-                # shallow rise but still a hard hit
-                imp = min(1.0, d * ONSET_GAIN + lvl * LVL_BOOST)
-                self._env[i] = min(1.0, self._env[i] * 0.55 + imp)
-            self._env[i] *= ENV_DECAY[i]
-            # sustained floor: tracks real level — attack fast,
-            # release at the band's own rate so ringing lows linger
-            # and clicky highs die fast
-            h = self._hold[i]
-            h += (lvl - h) * (HOLD_ATK if lvl > h else HOLD_REL[i])
-            self._hold[i] = h
-            # display = the taller of punch envelope and sustain floor
-            cur = min(1.0, max(self._env[i], h * HOLD_GAIN[i]))
-            if i == len(BANDS) - 1:
-                # highs may only reach red when the air band is hot:
-                # the ceiling opens with air (0.55 -> 1.0) and a hot
-                # shelf also PUSHES the column up — a squeak slams it
-                # to red, ordinary 2.5-8k content caps mid-column
-                a = min(1.0, self.air * 1.25)
-                cur = min(0.55 + 0.45 * a, cur + a * a * 0.25)
-            if cur < DEAD_ZONE:
-                cur = 0.0
+    def _feed(self, chunk: bytes) -> None:
+        """Consume every complete hop, retaining partial PCM frames across reads."""
+        now = time.monotonic()
+        if self._data_at is not None and now - self._data_at > STALE:
+            with self._lock:
+                self._reset()
+        self._pcm.extend(chunk)
+        size = HOP * FRAME_BYTES
+        while len(self._pcm) >= size:
+            block = self._pcm[:size]
+            del self._pcm[:size]
+            if np is not None:
+                self._win[:, :-HOP] = self._win[:, HOP:]
+                stereo = np.frombuffer(block, "<i2").reshape(-1, CHANNELS)
+                self._win[:, -HOP:] = stereo.T / 32768.0
+            else:
+                vals = struct.unpack(f"<{HOP * CHANNELS}h", block)
+                for i, channel in enumerate(self._win):
+                    channel[:-HOP] = channel[HOP:]
+                    channel[-HOP:] = [v / 32768.0 for v in vals[i::CHANNELS]]
+            levels, changes = [], []
+            for (power, flux), floor, ceiling in zip(
+                    _powers(self._win, self._history), FLOORS, CEILINGS):
+                changes.append(flux)
+                db = 10 * math.log10(max(1e-12, power))
+                levels.append(max(0.0, min(1.0, (db-floor)/(ceiling-floor))))
+            with self._lock:
+                self._advance(levels, changes)
+                self._data_at = now
+
+    def _advance(self, levels, changes):
+        """One audio hop. A rise can extend an attack, a plateau cannot."""
+        self.air = levels[4]
+        for i, level in enumerate(levels[:4]):
+            # A bright cymbal can be almost entirely above 8 kHz.
+            if i == 3:
+                level = max(level, self.air)
+            rising = level > self.raw[i] + 0.003
+            self.raw[i] = level
+            self._trough[i] = min(level, self._trough[i] + STEP * 1.4)
+            rise = level - self._trough[i]
+            self._dmax[i] = max(rise, self._dmax[i]*math.exp(-STEP/0.18))
+            release = math.exp(-STEP / RELEASE[i])
+            self._env[i] *= release
+            if rising and rise > max(ONSET_FLOOR[i], self._dmax[i]*0.35):
+                punch = min(1.0, rise*1.65 + level*0.55)
+                self._env[i] = max(self._env[i], punch)
+            # Reject the typical bin-to-bin churn of sustained noise.
+            # Scale the accent by the level of the sounding band.
+            change = changes[i]
+            if level > 0.14 and change > max(0.16, 1.65*self._flux_avg[i]):
+                accent = level * (0.85 + min(0.85, 2.0*change))
+                self._env[i] = max(self._env[i], min(1.0, accent))
+            self._flux_avg[i] += 0.08*((change if level > 0.08 else 0) - self._flux_avg[i])
+            hold = self._hold[i]
+            self._hold[i] = level + (hold-level)*(0.35 if level > hold else release)
+            cur = max(self._env[i], self._hold[i]*HOLD_GAIN[i])
+            if i == 3:
+                # Ordinary highs stop at three pads. Only air opens row four.
+                cur = min(cur, 0.55 + 0.45*min(1.0, self.air*1.25))
+            cur = cur if cur >= DEAD_ZONE else 0.0
             self._levels[i] = cur
-            pk = self._peaks[i]
-            self._peaks[i] = max(cur, pk - PEAK_RELEASE)
-            out.append(cur)
-        return out, list(self._peaks)
+            self._pending[i] = max(self._pending[i], cur)
+            self._peaks[i] = max(cur, self._peaks[i] - 2*STEP)
+
+    def levels(self) -> tuple[list[float], list[float]]:
+        """Read the strongest response since the last paint, then resume decay."""
+        with self._lock:
+            if self._data_at is None or time.monotonic() - self._data_at > STALE:
+                self.raw = [0.0]*4
+                self.air = 0.0
+                return [0.0]*4, [0.0]*4
+            out = [max(a, b) for a, b in zip(self._pending, self._levels)]
+            self._pending = [0.0]*4
+            return out, [max(a, b) for a, b in zip(out, self._peaks)]
