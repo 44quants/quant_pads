@@ -120,15 +120,15 @@ everything else is dimmed.
 
 - **Left LCD** — GPU per-device usage, VRAM, RAM, CPU bars (all GPUs,
   evenly distributed).
-- **Right LCD** — on an agent workspace: a robot (idle = blinking
-  wander + occasional gestures: smile, wink, side-glance, doze;
-  active = brainwave + pupils tracking) and the agent names. While
-  idle it also looks down at the control you're touching — left for
-  knobs 1-4 and the left button cluster, center for knobs 5-6 and
-  pad columns 1-2, right for knobs 7-8, the jog wheel, pad columns
-  3-4 and the right-side buttons. When an agent finishes working,
-  the robot does a quick relieved "phew" — happy closed eyes and a
-  sweat drop sliding off. Otherwise the workspace's app titles.
+- **Right LCD** — the workspace robot types while an agent works
+  and throws its hands up when work ends. While idle it follows the
+  controls you touch, winks, tries on sunglasses, makes heart eyes or
+  takes a nap. A single agent gets a status, name and punchline.
+  Multiple agents share the space as a list. Other workspaces show
+  app titles.
+
+![MK2 agent display animation](examples/agent.gif)
+
 - **Info mode** — hold `SHIFT` to peek. NI-style
   help layout: boxed captions for the 4 display buttons across the top
   (derived from each binding's command, or an explicit `label` field in

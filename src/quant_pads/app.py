@@ -57,7 +57,7 @@ import threading
 import time
 import tomllib
 
-from . import audio, eq, games, hypr, lcd, maschine, mpris, stats, usage
+from . import audio, eq, games, hypr, lcd, maschine, mpris, robot, stats, usage
 
 try:
     from . import jam
@@ -142,9 +142,9 @@ DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # bridges the long silent thinks, the hold
                           # just absorbs a stutter in either signal
 ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
-    "smile": (1.2, 2.0),
+    "love": (1.6, 2.4),
     "wink": (0.6, 0.9),
-    "glance": (1.4, 1.8),
+    "shades": (2.4, 3.2),
     "doze": (2.5, 3.5),
 }
 # idle robot looks at the control being touched: button -> side
@@ -1727,112 +1727,28 @@ class App:
     # -- right screen: robot / workspace info -----------------------------------
 
     def draw_robot(self, c: lcd.Canvas, mode: str, t: float,
-                   relief_t: float = 0.0) -> None:
-        """1bpp robot head on the left ~90px.
-
-        mode: active | idle | relief (a brief "phew" right after work).
-        """
-        x0, y0 = 6, 4
-        cx = x0 + 37
-        active = mode == "active"
-        relief = mode == "relief"
-
-        def fill(x, y, w, hh, on=True):
-            for yy in range(y, y + hh):
-                for xx in range(x, x + w):
-                    c.set(xx, yy, on)
-
-        # antenna: stalk + ball (ball pulses while active)
-        fill(cx - 1, y0 + 2, 2, 8)
-        fill(cx - 2, y0, 4, 4, not active or int(t * 2) % 2 == 0)
-
-        # ears
-        fill(x0 + 2, y0 + 20, 6, 16)
-        fill(x0 + 66, y0 + 20, 6, 16)
-        # head: filled rounded rect
-        fill(x0 + 8, y0 + 8, 58, 44)
-        for dx, dy in ((0, 0), (57, 0), (0, 43), (57, 43)):
-            fill(x0 + 8 + dx, y0 + 8 + dy, 2, 2, False)
-        # neck + shoulders
-        fill(x0 + 30, y0 + 52, 14, 4)
-        fill(x0 + 18, y0 + 56, 38, 4)
-
-        # active: scrolling brainwave across the forehead
-        if active:
-            for xx in range(x0 + 16, x0 + 58):
-                yy = y0 + 15 + int(2.5 * math.sin(xx * 0.55 + t * 7))
-                c.set(xx, yy, False)
-                c.set(xx, yy + 1, False)
-
-        # idle only: pick a little gesture now and then (never the same
-        # twice in a row); relief and active skip the rotation, and
-        # looking at a touched control postpones the next pick
-        looking = not active and not relief and t < self._look_until
-        if not active and not relief and not looking \
-                and t >= self._anim_next:
-            self._anim = random.choice(
-                [a for a in ROBOT_ANIMS if a != self._anim])
+                   relief_t: float = 0.0) -> str:
+        """Choose an idle gesture or play the workspace's current action."""
+        looking = mode == "idle" and t < self._look_until
+        if mode == "idle" and not looking and t >= self._anim_next:
+            self._anim = random.choice([a for a in ROBOT_ANIMS if a != self._anim])
             self._anim_at = t
             self._anim_until = t + random.uniform(*ROBOT_ANIMS[self._anim])
-            self._anim_next = self._anim_until + random.uniform(18, 55)
-        anim = (self._anim
-                if not active and not relief and not looking
-                and t < self._anim_until else "")
-
-        # eyes: black holes + white pupils. active = pupils up at the
-        # brainwave; both modes wander to random spots and blink.
-        blink = (t % 3.0) < 0.16
+            self._anim_next = self._anim_until + random.uniform(7, 14)
         if t >= self._pupil_until:
-            self._pupil_x = random.choice([x for x in (0, 3, 6)
-                                           if x != self._pupil_x])
+            self._pupil_x = random.choice([x for x in (0, 3, 6) if x != self._pupil_x])
             self._pupil_until = t + random.uniform(0.8, 3.5)
-        px = self._pupil_x
-        py = y0 + 24
-        if anim == "glance":
-            # one smooth sweep across both eyes and back
-            ph = (t - self._anim_at) / max(0.01,
-                                           self._anim_until - self._anim_at)
-            px = int(round(3 + 3 * math.sin(2 * math.pi * ph)))
-        if looking:
-            # pupils down at the control, pushed toward its side
-            px = (0, 3, 6)[self._look_dir + 1]
-            py = y0 + 27
-        for i, ex in enumerate((x0 + 20, x0 + 44)):
-            if relief:
-                # happy closed arcs ^^
-                for xx in range(ex + 1, ex + 11):
-                    dy = int(3 * (1 - ((xx - ex - 5.5) / 5.5) ** 2))
-                    c.set(xx, y0 + 26 - dy, False)
-                    c.set(xx, y0 + 27 - dy, False)
-                continue
-            if blink or (anim == "wink" and i == 1):
-                fill(ex, y0 + 26, 12, 2, False)
-                continue
-            if anim == "doze":
-                fill(ex, y0 + 23, 12, 5, False)    # heavy lids, no pupil
-                continue
-            fill(ex, y0 + 21, 12, 12, False)
-            if active:
-                fill(ex + px, y0 + 21, 6, 3)       # up, wandering
-            else:
-                fill(ex + 1 + px, py, 5, 5)
-
-        # mouth: flat line; smiling during smile/relief
-        smiling = relief or anim == "smile"
-        if relief:
-            # a bead of sweat sliding down the temple — the "phew"
-            dy = y0 + 8 + int(min(1.0, relief_t / 2.0) * 18)
-            for row, w in ((0, 2), (1, 4), (2, 4), (3, 2)):
-                fill(x0 + 59 - w // 2, dy + row, w, 1, False)
-            fill(x0 + 63, y0 + 12, 2, 2, False)     # a second tiny drop
-        if smiling:
-            cxm = x0 + 37
-            for xx in range(x0 + 22, x0 + 52):
-                dy = int(3 * ((xx - cxm) / 15.0) ** 2)
-                c.set(xx, y0 + 42 - dy, False)
-                c.set(xx, y0 + 43 - dy, False)
-        else:
-            fill(x0 + 22, y0 + 42, 30, 2, False)
+        gesture, phase = "", 0.0
+        gaze = self._pupil_x - 3
+        if mode == "relief":
+            phase = max(0, min(1, relief_t / RELIEF_SECS))
+        elif looking:
+            gesture, gaze = "look", self._look_dir * 3
+        elif mode == "idle" and t < self._anim_until:
+            gesture = self._anim
+            phase = (t - self._anim_at) / (self._anim_until - self._anim_at)
+        robot.draw(c, mode, t, gesture, phase, gaze)
+        return gesture
 
     def _agent_name(self, comm: str) -> str:
         return AGENT_NAMES.get(comm, comm.replace("-", " ").title())
@@ -1860,13 +1776,9 @@ class App:
             remain = self._relief_until.get(ws, 0.0) - t
             if mode == "idle" and remain > 0:
                 mode = "relief"
-            self.draw_robot(c, mode, t, relief_t=RELIEF_SECS - max(0, remain))
-            x = 98
-            maxw = (lcd.WIDTH - 8 - x) // (f.width + 1)
+            gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain))
             names = [self._agent_name(a) for a in agents]
-            rh = max(f.height + 2, 64 // len(names))
-            for i, n in enumerate(names):
-                c.text(x, i * rh + (rh - f.height) // 2, n[:maxw], f)
+            robot.caption(c, names, mode, gesture, t, self.font, f)
         else:
             maxw = (lcd.WIDTH - 8 - 2) // (f.width + 1)
             labels, seen = [], set()
