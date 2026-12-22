@@ -207,6 +207,16 @@ class PickPlayerTest(unittest.TestCase):
         self.assertEqual(mpris.pick_player(), "stream:mpv")
         self.assertEqual(mpris.status("stream:mpv"), "Paused")
 
+    @mock.patch.object(mpris, "_stream_length", return_value=0)
+    def test_paused_stream_cannot_supply_active_song(self, length):
+        self._setup([], streams=[({"mpv"}, False, "mpv", "Old - mpv", 1),
+                                 ({"mpv"}, True, "mpv", "New - mpv", 2),
+                                 ({"mpv"}, False, "mpv", "Other - mpv", 3)])
+        self.assertEqual(mpris.metadata("stream:mpv")["title"], "New")
+        self.assertEqual(mpris.stream_title("stream:mpv"), "New - mpv")
+        self.assertEqual(mpris._stream_pid("stream:mpv"), 2)
+        length.assert_called_once_with("stream:mpv", "New - mpv", 2)
+
     def test_stream_position_counts_while_live(self):
         # a sink-input knows no playhead — the estimate counts
         # elapsed time while the stream is uncorked

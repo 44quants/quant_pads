@@ -138,11 +138,9 @@ def _stream_claims(names, heads, inputs) -> dict:
             continue
         if any(h in t for h in heads.values() for t in toks):
             continue                            # owned by a player
-        c = claims.setdefault(_norm(app),
-                              {"corked": True, "title": ""})
-        c["corked"] = c["corked"] and corked
-        if media:
-            c["title"] = media
+        key = _norm(app)
+        if key not in claims or (claims[key]["corked"] and not corked):
+            claims[key] = {"corked": corked, "title": media}
     return claims
 
 
@@ -249,18 +247,14 @@ def playing() -> bool:
     return p is not None and audible(p)
 
 
-def metadata() -> dict:
+def metadata(p: str | None = None) -> dict:
     """{title, artist, album, player} of the picked source ('' fields)."""
-    p = pick_player()
+    p = p or pick_player()
     if not p:
         return {}
     if p.startswith("stream:"):
         app = p[7:]
-        media, pid = "", None
-        for _t, _c, a, m, i in _sink_inputs():
-            if _norm(a) == _norm(app):
-                media, pid = m, i
-                break
+        media, pid = _stream_media(p)
         title = media or app
         if title.lower().endswith(" - " + app):
             title = title[:-(len(app) + 3)]
@@ -368,10 +362,16 @@ def _mpv_sock(pid: int | None) -> str | None:
     return None
 
 
+def _stream_media(name: str) -> tuple[str, int | None]:
+    """Use the first live input, falling back to the first paused one."""
+    key = _norm(name[7:])
+    match = min((row for row in _sink_inputs() if _norm(row[2]) == key),
+                key=lambda row: row[1], default=None)
+    return (match[3], match[4]) if match else ("", None)
+
+
 def _stream_pid(name: str) -> int | None:
-    idx = _norm(name[7:])
-    return next((i for _t, _c, a, _m, i in _sink_inputs()
-                 if _norm(a) == idx), None)
+    return _stream_media(name)[1]
 
 
 def stream_state(name: str) -> dict:
@@ -476,11 +476,11 @@ def adjust_stream(secs: float) -> None:
         e[0] = max(0.0, e[0] + secs)
 
 
-def position() -> float | None:
+def position(p: str | None = None) -> float | None:
     """Playback position in seconds (MPRIS Position, µs); for a bare
     stream source the streamer's own time-pos when it has an IPC
     socket, else the client-side estimate."""
-    p = pick_player()
+    p = p or pick_player()
     if not p:
         return None
     if p.startswith("stream:"):

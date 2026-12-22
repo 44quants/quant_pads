@@ -18,7 +18,7 @@ rendering. In this mode:
     display1..8    -> audio_buttons.toml (music apps)
 
 Left LCD: now-playing (player, artist, scrolling title).
-Right LCD: walkman cassette; reels spin while MPRIS reports Playing.
+Right LCD: walkman cassette with reels driven by audible playback.
 """
 
 from __future__ import annotations
@@ -76,9 +76,7 @@ def _pad_idx(col: int, row: int) -> int:
 TAPE_V = 47.625               # mm/s, the Compact Cassette standard
 REEL_HUB = 11.0               # mm, bare hub radius
 REEL_FULL = 24.7              # mm, fully wound pack radius
-SIDE_S = 150.0                # compressed side length for the pack
-                              # drift — real is 45min, nobody watches
-                              # that long; rotation speeds stay real
+WIND_S = 150.0                # time constant of the visible tape transfer
 
 
 def reel_omegas(t_pos: float) -> tuple[float, float]:
@@ -114,9 +112,9 @@ class AudioMode:
         self._reel_vr = 0.0
         self._reel_at = 0.0
         self._tape = 0.15                # tape position 0..1 (pack L->R)
-        self._side = "A"                 # flips each time tape wraps
-        self._last_trackid = ""          # track change -> flip side
-        self._pending_tid = ""           # title-less tid, unconfirmed
+        self._side = "A"
+        self._track = None
+        self._pending_track = None
         self._watch_track_until = 0.0    # fast-poll after our own next/prev
         self._flip_to: float | None = None  # animated tape target
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
@@ -295,6 +293,34 @@ class AudioMode:
 
     # -- per-tick housekeeping (called by App.run) --------------------------------
 
+    def _observe_track(self, source: str | None, meta: dict) -> None:
+        """Confirm audible changes twice. A missing title never erases a known one."""
+        if not source or not self._playing:
+            self._pending_track = None
+            return
+        title = " ".join(meta.get("title", "").casefold().split())
+        if source.startswith("stream:") and title == source[7:].casefold():
+            title = ""  # media.name fallback while the stream is opening
+        # Chromium reuses track IDs and publishes title and artist separately.
+        # Neither artist edits nor album, duration or position identify a skip.
+        candidate = (source, title)
+        if candidate == self._track:
+            self._pending_track = None
+            return
+        if candidate != self._pending_track:
+            self._pending_track = candidate
+            return
+        self._pending_track = None
+        if self._track:
+            old_source, old_title = self._track
+            if source == old_source and not title:
+                return
+            if source != old_source or old_title:
+                self._side = "B" if self._side == "A" else "A"
+                self._flip_to = 1.0 - self._tape
+        self._track = candidate
+        self._watch_track_until = 0.0
+
     def tick(self, now: float) -> None:
         if self._vol_acc:
             acc, self._vol_acc = self._vol_acc, 0.0
@@ -304,57 +330,25 @@ class AudioMode:
                 print(f"audio volume failed: {e}",
                       file=sys.stderr, flush=True)
         # our own next/prev arms a fast-poll window so the deck
-        # flips ~0.4s after the skip, not on the 1s schedule
+        # flips ~0.4s after the skip, instead of waiting for two regular polls
         poll_iv = 0.2 if now < self._watch_track_until else 0.5
         if now - self._meta_at > poll_iv:
             self._meta_at = now
             try:
-                meta = mpris.metadata()
-                # chromium mints one trackid per SESSION and updates
-                # the fields PIECEMEAL on a skip (title lands before
-                # length/album) — the song's identity is
-                # title|artist (album|length fallback), confirmed by
-                # two consecutive identical polls; single-poll
-                # snapshots flip-flop the deck.
-                # album/length also change mid-song (stream-variant
-                # swap, late album fill) — those are NOT new songs,
-                # so they only count when title+artist are absent.
-                # A snapshot with BOTH title+artist is settled ->
-                # confirm instantly; anything partial (mid-skip)
-                # must repeat before it can flip the deck.
-                if meta.get("title") or meta.get("artist"):
-                    tid = "|".join((meta.get("title", ""),
-                                    meta.get("artist", "")))
-                else:
-                    tid = "|".join(str(meta.get(k, "")) for k in
-                                   ("album", "length"))
-                if not (meta.get("title") or meta.get("artist")
-                        or meta.get("album") or meta.get("length")):
-                    self._pending_tid = ""
-                elif tid == self._last_trackid:
-                    self._pending_tid = tid
-                elif (meta.get("title") and meta.get("artist")) \
-                        or tid == self._pending_tid:
-                    # confirmed new track -> flip the cassette;
-                    # packs swap sides as an animated rewind
-                    # (tick() eases _tape and spins the reels)
-                    if self._last_trackid:
-                        self._side = "B" if self._side == "A" else "A"
-                        self._flip_to = 1.0 - self._tape
-                    self._last_trackid = tid
-                    self._pending_tid = ""
-                    self._watch_track_until = 0.0
-                else:
-                    self._pending_tid = tid
+                # Pick once. A source change between independent selections
+                # could otherwise attach one player's title to another's audio.
+                source = mpris.pick_player()
+                meta = mpris.metadata(source) if source else {}
+                self._playing = bool(source and mpris.audible(source))
+                self._observe_track(source, meta)
                 if meta != self._meta:
                     self._scroll_at = now
                 self._meta = meta
-                self._playing = mpris.playing()
-                pos = mpris.position()
+                pos = mpris.position(source) if source else None
                 if pos is not None:
                     self._pos, self._pos_at = pos, now
             except Exception:
-                pass
+                self._pending_track = None
             self.eq.recover_default()
             self.eq.enforce_volume()
         # the tape is a cassette PLAYING A SONG, not a VU meter: it
@@ -379,21 +373,18 @@ class AudioMode:
         self._reel_vr += (wr - self._reel_vr) * ease
         self._reel_al += self._reel_vl * dt
         self._reel_ar += self._reel_vr * dt
-        # the wind position drifts L->R at constant linear rate while
-        # playing (constant tape speed IS the physics); a wrap flips
-        # the cassette to the other side
-        if self._playing:
-            self._tape += dt / SIDE_S
-        if self._flip_to is not None:
+        # Ease toward a full take-up reel even on hours-long streams.
+        # Only a confirmed playback change can turn the cassette over.
+        if self._flip_to is None:
+            if self._playing:
+                self._tape += (1.0 - self._tape) * dt / WIND_S
+        else:
             # animated flip: packs ease across ~0.7s while the reels
             # whir — a rewind between sides, not an instant swap
             self._tape += (self._flip_to - self._tape) * min(1.0, dt * 7.0)
             if abs(self._flip_to - self._tape) < 0.01:
                 self._tape = self._flip_to
                 self._flip_to = None
-        if self._tape >= 1.0:
-            self._tape -= 1.0
-            self._side = "B" if self._side == "A" else "A"
 
     # -- pads & leds ---------------------------------------------------------------
 
@@ -594,6 +585,22 @@ class AudioMode:
         for i in range(n + 1):
             c.set(round(x0 + dx * i / n), round(y0 + dy * i / n))
 
+    @staticmethod
+    def _tape_pack(c: lcd.Canvas, cx: int, cy: int, radius: float) -> None:
+        """Dense wound ribbon with a narrow hub clearance and winding grooves."""
+        edge = int((radius + 0.4)**2)
+        r = math.isqrt(edge)
+        for y in range(-r, r + 1):
+            outer = math.isqrt(edge - y*y)
+            inner = math.isqrt(11*11 - y*y) + 1 if abs(y) <= 11 else 0
+            for x in range(inner, outer + 1):
+                # Break the fine grooves in two opposing wedges of reflected light.
+                ring = math.isqrt(x*x + y*y)
+                if ring in (14, 17) and ring + 2 <= radius and abs(x - y) > 5:
+                    continue
+                c.set(cx+x, cy+y)
+                c.set(cx-x, cy-y)
+
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         """The screen is the deck's window: a cassette fills it."""
         if t - self._eq_at < EQ_OVERLAY_S:
@@ -604,8 +611,7 @@ class AudioMode:
         for x in (1, 254):
             for y in (1, 62):
                 c.set(x, y, False)
-        if self._flip_to is None or int(t * 10) % 2 == 0:
-            ui.badge(c, 6, 4, 22, self._side, self.font_s)
+        ui.badge(c, 6, 4, 22, self._side, self.font_s)
         for x in (8, 225):
             for row in range(5):
                 c.fill_rect(x, 23 + row*4, 23, 2)
@@ -622,7 +628,7 @@ class AudioMode:
         cy = 33
         cx_l, cx_r = 74, 182
         t_pos = self._tape
-        r_min, r_max = 15.0, 19.0
+        r_min, r_max = 14.0, 19.0
         hub = 10.0
         area = r_max * r_max - r_min * r_min
         pack_l = math.sqrt(r_max * r_max - area * t_pos)
@@ -630,9 +636,7 @@ class AudioMode:
         for cx, pack, phase, ang in (
                 (cx_l, pack_l, 0.0, self._reel_al),
                 (cx_r, pack_r, 1.1, self._reel_ar)):
-            self._circle(c, cx, cy, pack)
-            self._circle(c, cx, cy, pack - 2)
-            self._circle(c, cx, cy, pack - 5)
+            self._tape_pack(c, cx, cy, pack)
             self._circle(c, cx, cy, hub)
             self._circle(c, cx, cy, 4)
             # toothed hub: 6 ticks inside the ring, rotating
@@ -662,14 +666,17 @@ class AudioMode:
         tape_y = 53
         for cx, pack, sgn in ((cx_l, pack_l, -1), (cx_r, pack_r, 1)):
             roll_x = cx + sgn * 34
-            # tangent from the pack's bottom edge to the guide roller
-            self._line(c, cx + sgn * pack * 0.45, cy + pack * 0.9,
-                       roll_x, tape_y - 3)
+            # Outer common tangent of pack and guide roller.
+            dy = tape_y - 1 - cy
+            angle = math.atan2(dy, 34) - math.acos((pack - 2.5) / math.hypot(34, dy))
+            nx, ny = sgn * math.cos(angle), math.sin(angle)
+            self._line(c, cx + nx * pack, cy + ny * pack,
+                       roll_x + nx * 2.5, tape_y - 1 + ny * 2.5)
             self._circle(c, roll_x, tape_y - 1, 2.5)
-        c.fill_rect(cx_l - 30, tape_y, cx_r - cx_l + 60, 1)
+        c.fill_rect(cx_l - 34, tape_y + 1, cx_r - cx_l + 69, 1)
         # head + pinch-roller openings cut into the bottom edge
         for x0, x1 in ((90, 112), (144, 166)):
-            c.frame_rect(x0, 55, x1 - x0, 4)
+            c.frame_rect(x0, 56, x1 - x0, 4)
         self._line(c, 114, 59, 120, 50)
         self._line(c, 120, 50, 136, 50)
         self._line(c, 136, 50, 142, 59)

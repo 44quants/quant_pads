@@ -11,6 +11,7 @@ bar flexes in between — for a 3-minute song or a 24-hour file alike.
 
 import time
 import unittest
+from unittest import mock
 
 from quant_pads import audio, lcd
 
@@ -231,3 +232,86 @@ class TestReelPhysics(unittest.TestCase):
         for i in range(20):
             m.tick(t + 2.0 + i * 0.05)
         self.assertAlmostEqual(m._tape, tape1, places=5)
+
+
+class TestCassetteChanges(unittest.TestCase):
+    def setUp(self):
+        self.m = audio.AudioMode(None, FONT_S, FONT)
+        self.m._playing = True
+        self.observe("One", 2)
+
+    def observe(self, title, count=1, source="browser", **meta):
+        for _ in range(count):
+            self.m._observe_track(source, dict(meta, title=title))
+        return self.m._side
+
+    @mock.patch.object(audio, "mpris")
+    def test_tick_uses_one_audible_source_per_poll(self, player):
+        self.m.eq = mock.Mock()
+        player.pick_player.return_value = "other"
+        player.metadata.return_value = {"title": "One"}
+        player.position.return_value = 10
+        player.audible.side_effect = [False, False, True, True]
+        sides = []
+        for t in range(10, 14):
+            self.m.tick(t)
+            sides.append(self.m._side)
+        self.assertEqual(sides, ["A", "A", "A", "B"])
+        self.assertEqual(player.pick_player.call_count, 4)
+        for query in (player.metadata, player.audible, player.position):
+            self.assertEqual(query.call_args_list, [mock.call("other")]*4)
+
+    def test_staggered_skip_flips_once(self):
+        self.assertEqual(self.observe("Two", artist="Old"), "A")
+        self.assertEqual(self.observe("Two", artist="New"), "B")
+        self.assertEqual(self.observe("Two", 3, artist="New", length=90), "B")
+        self.assertEqual(self.observe("One", 2), "A")
+
+    def test_no_flip_for_late_metadata_or_one_poll_glitches(self):
+        self.assertEqual(self.observe("Other", artist="Other artist"), "A")
+        self.assertEqual(self.observe("  ONE ", 2, artist="New", trackid="/2"), "A")
+        self.assertEqual(self.observe("", 3, album="Album", length=200), "A")
+        self.assertEqual(self.observe("One", 2), "A")
+        self.assertEqual(self.observe("One", source="other"), "A")
+        self.assertEqual(self.observe("One"), "A")
+
+    def test_source_with_same_title_and_delayed_stream_metadata(self):
+        self.assertEqual(self.observe("One", 2, source="other"), "B")
+        self.assertEqual(self.observe("mpv", 2, source="stream:mpv"), "A")
+        self.assertEqual(self.observe("Movie", 3, source="stream:mpv"), "A")
+        self.assertEqual(self.observe("Next", 2, source="stream:mpv"), "B")
+
+    def test_paused_or_missing_source_cannot_confirm(self):
+        self.observe("Two")
+        self.m._playing = False
+        self.assertEqual(self.observe("Two", 3), "A")
+        self.assertEqual(self.observe("Two", 3, source="other"), "A")
+        self.m._playing = True
+        self.assertEqual(self.observe("One", 2), "A")
+        self.assertEqual(self.observe("Two"), "A")
+        self.assertEqual(self.observe("", source=None), "A")
+        self.assertEqual(self.observe("Two"), "A")
+        self.assertEqual(self.observe("Two"), "B")
+
+    def test_long_playback_never_flips_or_wraps(self):
+        m = tickable(True, [0.0]*4)
+        m._tape = .999
+        for i in range(7200):
+            m.tick(1 + i*.5)
+        self.assertEqual(m._side, "A")
+        self.assertTrue(.999 < m._tape <= 1)
+        self.assertGreater(m._reel_vl, 1)
+
+    def test_reels_hold_dense_windings_that_swap(self):
+        def winding(tape, cx):
+            self.m._tape = tape
+            canvas = lcd.Canvas()
+            self.m.draw_right(canvas, 100)
+            return sum(px(canvas, cx+x, 33+y)
+                       for x in range(-19, 20) for y in range(-19, 20)
+                       if 121 < x*x + y*y <= 361)
+        for cx, start in ((74, 0), (182, 1)):
+            full, empty = winding(start, cx), winding(1-start, cx)
+            self.assertGreater(full, 520)
+            self.assertGreater(empty, 175)
+            self.assertGreater(full, 2*empty)

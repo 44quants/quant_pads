@@ -579,3 +579,11 @@ transform cost several-fold (this mistake was made twice).
   running tool rows can survive a completed session.
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
+
+## Hypr Audio cassette
+
+- A skip can briefly pair the NEW title with the OLD artist even when
+  both fields are populated. Confirm the source and normalized title
+  across audible polls. Keep A/B independent of reel position.
+- Select the player once per LCD poll. Several sink inputs can share
+  an app name, so prefer the uncorked input for both media and PID.

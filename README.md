@@ -163,12 +163,13 @@ shows the mode name and the right plays a short animation (~1.5s).
   claim (a muted tab can report Playing while silent), the last
   source to go live wins, and the target sticks while paused, so
   screens, pads and transport always describe the same source.
-- **Right LCD** — a deck-window view of a cassette; the reels roll
-  while audio actually flows through the monitor (a muted tab can sit
-  at MPRIS "Playing" — the tape doesn't lie) and ease to a stop when
-  it's silent. The tape packs drain left-to-right over a side; when
-  the tape wraps, the label's side letter flips A <-> B. Four meters
-  between the reels follow the same spectrum bands as the pads.
+- **Right LCD** — the cassette starts on A. The reels turn while the
+  player has an uncorked audio stream, including during quiet passages.
+  The tape winds onto the right reel and never wraps mid-song. The
+  side flips once after two polls confirm a different playing source or
+  a different title on the same source. Pause, seek, and late artist or
+  duration updates leave the side alone. Four meters between the reels
+  follow the same spectrum bands as the pads.
 - **Pads** — the four columns show sub-bass (30–125 Hz), bass
   (125–350 Hz), mids (350 Hz–2.5 kHz) and highs (2.5–8 kHz), left
   to right. The high column also listens for shimmer at 8–16 kHz.
