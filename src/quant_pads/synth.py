@@ -659,14 +659,26 @@ _FRAMES = np.arange(max(map(len, _METALS.values())), dtype=np.float64)
 _takes = {}
 
 
+def _blend(soft, hard, velocity):
+    """Crossfade one matched pair of takes between ghost and accent."""
+    t = min(1.0, max(0.0, (velocity - 0.25) / 0.70))
+    if t == 0:
+        return soft
+    if t == 1:
+        return hard
+    # Some drum takes have different natural tail lengths.
+    mix = t * t * (3 - 2 * t)
+    out = np.zeros(max(len(soft), len(hard)))
+    out[:len(soft)] = soft * (1 - mix)
+    out[:len(hard)] += hard * mix
+    return out
+
+
 def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.ndarray:
-    layer = 2 if v >= 0.8 else 0
     if plate is None:
-        # The hats have two genuine round-robin takes at each layer.
-        key = kind, layer
-        take = _takes.get(key, 0)
-        _takes[key] = 1 - take
-        source = _METALS[kind + str(layer + take)]
+        take = _takes.get(kind, 0)
+        _takes[kind] = 1 - take
+        source = _blend(_METALS[kind + str(take)], _METALS[kind + str(take + 2)], v)
     else:
         # Keep the instrument's pitch consistent throughout a ride pattern.
         # Blend stick dynamics on the same physical plate.
@@ -905,16 +917,14 @@ def recorded(v: float, sample: str = "snare", tune: float = 1,
              decay: float = 1, drive: float = 0, attack: float = 0.5,
              soft: bool = False, **_: float) -> np.ndarray:
     """VCSL drum hits. Four-take instruments alternate within each dynamic."""
-    loud = v >= 0.8 and not soft
-    if sample not in ("marimba", "high", "bell", "clave", "tamb"):
-        base = 2 if loud and sample + "2" in _DRUMS else 0
-        key = sample, base
-        take = _takes.get(key, 0)
-        _takes[key] = 1 - take
-        index = base + take
+    if sample in ("marimba", "high", "bell", "clave", "tamb"):
+        source = _blend(_DRUMS[sample + "0"], _DRUMS[sample + "1"], v)
     else:
-        index = int(loud)
-    source = _DRUMS[sample + str(index)]
+        take = _takes.get(sample, 0)
+        _takes[sample] = 1 - take
+        source = _DRUMS[sample + str(take)]
+        if not soft and sample + "2" in _DRUMS:
+            source = _blend(source, _DRUMS[sample + str(take + 2)], v)
     scatter = 0.001 if sample in ("marimba", "high") else 0.006
     speed = tune * _rng.uniform(1 - scatter, 1 + scatter)
     n = int(len(source) * min(1, decay) / speed)

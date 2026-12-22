@@ -163,7 +163,7 @@ Architecture and traps, in decreasing order of pain caused:
   this architecture (don't promise it); the cymbal grab-choke exists
   instead and is physical and useful.
 - `_norm()` bakes velocity into peak level; the engine ALSO applies
-  (0.35+0.65v) gain. The double application is deliberate (wide dynamic
+  v**1.5 gain. The double application is deliberate (wide dynamic
   range) — think twice before "fixing" it.
 
 ### Velocity capture (jam.py)
@@ -389,14 +389,16 @@ simulator tests, don't just eyeball it:
 - FixVel has NO choke by design: a grab-press is a hit, the hit/tail
   evidence collapses, and the user's prime directive is hits always
   ring. Grab-choke is a DynVel feature.
-- DynVel quantizes to 3 layers on the RAW slope ratio (bottom 20%
-  force = layer_soft, mid 60% = layer_mid, top 20% = layer_hard) —
-  NOT the gamma-lifted velocity: gamma lifting soft hits INTO mid
-  would destroy 'soft taps stay quiet'. Floors still read the
-  gamma-lifted vel (bounce data was calibrated against it).
+- DynVel uses a continuous curve. Keep slope-based phantom rejection
+  separate from the pressure curve. One accepted hit creates one
+  _Strike. The renderer resolves velocity once for both the sample and
+  the mixer. Only the next HID report within 2 ms may raise that velocity.
+  Never wait on the HID or mixer thread. Some paired VCSL takes have
+  unequal lengths (conga, quinto, tumba), so blend with zero extension.
 - PAD MODE button toggles, LED lit = DynVel. The button LED is
   single-color hardware — cyan is physically impossible.
-- jam.toml keys: fixed_velocity, layer_soft/mid/hard.
+- jam.toml keys: fixed_velocity, slope_ref, vel_gamma. The former
+  layer_soft/mid/hard keys are ignored.
 
 ## Jam synthesis — naturalness architecture (post-808-realism round)
 

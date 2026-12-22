@@ -152,6 +152,76 @@ class StrikeRecoveryTest(unittest.TestCase):
                 self.assertEqual(self.hits, [pad] * 12, (mode, pad))
 
 
+class ContinuousPressureTest(unittest.TestCase):
+    def setUp(self):
+        self.j = make_jam()
+        self.j._cfg.update(velocity_mode="slope", slope_ref=460, vel_gamma=0.6,
+                           debug_velocity=False)
+        clock = mock.patch.object(jam.time, "monotonic")
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.now = 10
+        self.clock.return_value = self.now
+
+    def feed(self, p, dt=1/750):
+        self.now += dt
+        self.clock.return_value = self.now
+        self.j.on_pressure(12, p)
+
+    def test_follow_up_pressure_controls_a_single_hit(self):
+        # Identical onsets, progressively firmer second reports.
+        velocities = []
+        for peak in np.linspace(0.1, 0.99, 64):
+            self.feed(0.1, 0.1)
+            self.feed(peak)
+            self.feed(0)
+            self.assertEqual(len(self.j.engine._trig_q), 1)
+            _, resolve, _, _, _, _, when = self.j.engine._trig_q.pop()
+            self.assertAlmostEqual(when, self.now - 2/750)
+            velocities.append(resolve())
+        self.assertTrue(np.all(np.diff(velocities) > 0))
+        self.assertLess(velocities[0], 0.4)
+        self.assertGreater(velocities[-1], 0.85)
+
+    def test_late_pressure_and_release_cannot_change_velocity(self):
+        for p, dt in ((0, 0.001), (1, 0.003)):
+            self.feed(0.12, 0.1)
+            initial = self.j._pst[12].strike.velocity
+            self.feed(p, dt)
+            self.assertEqual(self.j.engine._trig_q.pop()[1](), initial)
+            self.feed(0)
+
+    def test_resting_weight_does_not_inflate_velocity(self):
+        for rest in (0, 0.2, 0.4):
+            strike = jam._Strike(10, rest, rest + 0.1, 0.4, 0.6)
+            strike.observe(rest + 0.3, 10.001)
+            self.assertAlmostEqual(strike.resolve(), 0.12 + 0.88 * 0.325**0.6)
+
+    def test_render_uses_same_velocity_for_timbre_and_volume(self):
+        self.feed(0.12)
+        self.feed(0.65)
+        eng = self.j.engine
+        velocity = eng._trig_q[0][1]()
+        fn = mock.Mock(return_value=np.ones(384, dtype=np.float32))
+        eng._trig_q[0] = (fn, *eng._trig_q[0][1:])
+        with mock.patch.object(eng._stop, "is_set", side_effect=[False, True]):
+            eng._render_loop()
+        fn.assert_called_once_with(velocity)
+        self.assertEqual(eng._ready[0][1], velocity)
+
+    def test_no_sample_switch_at_old_boundary(self):
+        for fn, kw in ((synth.recorded, {"sample": "snare"}),
+                       (synth.recorded, {"sample": "tumba"}),
+                       (synth.hat_acoustic, {})):
+            with mock.patch.object(synth, "_rng") as rng:
+                rng.uniform.return_value = 1
+                with mock.patch.object(synth, "_takes", {}):
+                    a = fn(0.79999, **kw)
+                    fn(0.8, **kw)  # advance the alternate take
+                    b = fn(0.80001, **kw)
+            np.testing.assert_allclose(a, b, atol=0.001)
+
+
 class VelocityCaptureTest(unittest.TestCase):
     def setUp(self):
         self.j = make_jam()
@@ -160,11 +230,6 @@ class VelocityCaptureTest(unittest.TestCase):
             (idx, vel))
 
     def test_hard_medium_soft_ordering(self):
-        # DynVel quantizes to three layers — ordering holds at layer
-        # granularity. Mid and soft come from measured rises; the
-        # hard hit is a near-instant jump, which is how a real
-        # full-force whack presents to the 750Hz report stream (the
-        # rise vanishes into one report — slope is high by design).
         strike(self.j, 12, peak=0.5, rise_ms=3.0)     # mid
         time.sleep(0.08)
         strike(self.j, 12, peak=0.3, rise_ms=6.0)     # soft
@@ -176,9 +241,8 @@ class VelocityCaptureTest(unittest.TestCase):
         time.sleep(0.05)
         vels = [v for _, v in self.fired]
         self.assertEqual(len(vels), 3)
-        self.assertEqual(vels[0], self.j._cfg["layer_mid"])
-        self.assertEqual(vels[1], self.j._cfg["layer_soft"])
-        self.assertEqual(vels[2], self.j._cfg["layer_hard"])
+        self.assertLess(vels[1], vels[0])
+        self.assertLess(vels[0], vels[2])
 
     def test_bounce_guard(self):
         # two crossings 20ms apart: the second is membrane bounce
@@ -197,10 +261,10 @@ class VelocityCaptureTest(unittest.TestCase):
         self.assertEqual(len(self.fired), 2)
 
     def test_slow_press_is_quiet_not_silent(self):
-        # a slow deliberate press still sounds — in the soft layer
+        # a slow deliberate press still sounds
         strike(self.j, 3, peak=0.4, rise_ms=40.0)
         self.assertEqual(len(self.fired), 1)
-        self.assertEqual(self.fired[0][1], self.j._cfg["layer_soft"])
+        self.assertTrue(0 < self.fired[0][1] < 0.4)
 
     def test_retrigger_requires_release(self):
         # pressure never returns to zero: no re-arm, one hit only
@@ -255,8 +319,7 @@ class VelocityCaptureTest(unittest.TestCase):
         self._feed_rest(3, 0.0)
         self._strike_from_rest(3, 0.4, 0.0, rise_ms=40.0, fall_ms=30.0)
         self.assertEqual(len(self.fired), 1)
-        self.assertEqual(self.fired[0][1],
-                         self.j._cfg["layer_soft"])   # soft layer
+        self.assertTrue(0 < self.fired[0][1] < 0.4)
 
     def test_double_stroke_both_fire(self):
         # genuine fast doubles: re-arm must recover between them
@@ -353,13 +416,13 @@ class RestingStabilityTest(unittest.TestCase):
             self._feed(12, 0.05, 120)
         self.assertEqual(len(self.fired), 3)
         for _, vel in self.fired:
-            self.assertEqual(vel, self.j._cfg["layer_soft"])
+            self.assertTrue(0 < vel < 0.5)
 
 
 class PadModeTest(unittest.TestCase):
     """FixVel/DynVel: the pad-mode machine. FixVel is the pure fast-
     drumming mode — every touch fires, full level, no choke; DynVel
-    is the expressive layered mode."""
+    is the continuous pressure mode."""
 
     def setUp(self):
         self.j = make_jam(padmode="fix")
@@ -547,7 +610,7 @@ class PadModeTest(unittest.TestCase):
         self._feed(0, 0.5, 300)
         self.assertEqual(len(choked), 0)
 
-    def test_dynvel_layer_boundaries(self):
+    def test_dynvel_soft_and_hard(self):
         # soft press lands soft; one-report whack lands hard
         self.j.on_button("pad_mode", True)   # -> dyn
         strike(self.j, 3, peak=0.4, rise_ms=40.0)
@@ -558,8 +621,8 @@ class PadModeTest(unittest.TestCase):
         self.j.on_pressure(3, 0.0)
         vels = [v for _, v in self.fired]
         self.assertEqual(len(vels), 2)
-        self.assertEqual(vels[0], self.j._cfg["layer_soft"])
-        self.assertEqual(vels[1], self.j._cfg["layer_hard"])
+        self.assertTrue(0 < vels[0] < 0.4)
+        self.assertTrue(0.9 < vels[1] <= 1)
 
 
 class GrabChokeTest(unittest.TestCase):

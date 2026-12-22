@@ -250,22 +250,20 @@ include [Roland on 808 and 909 design](https://articles.roland.com/designing-cus
 [Native Instruments on boom bap](https://blog.native-instruments.com/6-iconic-sounds-of-the-90s/)
 and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/service/downloads/catalog-archive/catalogs/2020_MPE_Catalog.pdf#page=141).
 
-- **Velocity is real**: the pads stream 12-bit pressure ~750 times a
-  second. A strike is ballistic — the rise rate of the first few
-  milliseconds measures the force, so hits fire immediately (measured
-  ~8ms strike-to-sound, USB-quantum floor) with no wait-for-the-peak
-  lag. Harder hits are louder *and* tenser — slightly higher pitched,
-  brighter — like a real drumhead.
-- **The cymbal grab**: press a pad firmly and *hold* (~90ms) — whatever
-  it has ringing chokes out with a short fade, like palming a cymbal.
-  Closed hat chokes open hat too, as drum machines have always done.
-- **PAD MODE toggles the velocity response** — the button lit means
-  **DynVel**: three discrete layers, soft taps quiet in the bottom
-  fifth of force, hard hits loud and bright in the top fifth, and
-  the middle three-fifths the default groove level. Unlit is
-  **FixVel** (the default): every touch fires at full level, no
-  velocity measurement, no choke — fast finger drumming where
-  nothing gets eaten. Grab-choke is a DynVel feature.
+- **PAD MODE** lights up for **DynVel**. Try a snare roll from a
+  whisper to a full accent. Each hit responds continuously to how far
+  the pad moves above your resting finger (75%) and how fast the
+  pressure rises (25%). On instruments with soft and hard recordings,
+  the two blend as you play harder.
+- The strike keeps its original timestamp. At roughly 750 reports per
+  second, the renderer can use one more pressure reading in the first
+  2 ms. If that reading is late, the original hit still plays. Pressure
+  after the attack doesn't raise the volume of a ringing sound.
+- **Cymbal grab** works in DynVel. Lift after the strike, then press
+  firmly for about 90 ms to mute it. A closed hat also cuts off an open hat.
+- **FixVel** (button unlit, the default) keeps a fixed strike level and
+  disables grab choke.
+
 - **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
   snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
   so you shape the kit while you play it. Voices ignore parameters
@@ -287,7 +285,8 @@ requantizes the PipeWire graph to 64 frames while jamming and restores
 it when you leave the mode.
 
 Tuning lives in `~/.config/quant_pads/jam.toml` — velocity capture
-style (`slope` vs `peak`), the full-force slope reference, the velocity
+style (`slope` uses the pressure blend, `peak` keeps the legacy response),
+the full-force slope reference, the velocity
 curve gamma, master drive, and a `debug_velocity` flag that logs every
 hit's measured slope so you can calibrate the feel to your fingers.
 

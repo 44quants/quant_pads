@@ -18,6 +18,7 @@ timing, which is most of what makes software drums feel tight.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import os
 import struct
 import subprocess
@@ -165,7 +166,8 @@ class Engine:
 
     # -- triggering (HID thread) ------------------------------------------------
 
-    def trigger(self, factory, velocity: float, pad: int, group: int,
+    def trigger(self, factory, velocity: float | Callable[[], float],
+                pad: int, group: int,
                 pan: float, gain: float = 1.0,
                 when: float | None = None) -> None:
         """factory: callable(v) -> mono ndarray. `when` is the strike's
@@ -194,6 +196,10 @@ class Engine:
                 continue
             for factory, vel, pad, group, pan, gain, when in due:
                 try:
+                    # Resolve a pressure-sensitive hit exactly once for
+                    # both timbre and mix gain, outside the queue lock.
+                    if callable(vel):
+                        vel = vel()
                     buf = factory(vel)
                     # render cost scales with tail length, and the deep
                     # tail is inaudible in a jam: cut 20ms after the

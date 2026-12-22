@@ -99,11 +99,42 @@ GUIDE_DIM = 0.5
 FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 
 
+class _Strike:
+    """One accepted DynVel strike. Only its first follow-up report counts."""
+
+    def __init__(self, when, base, pressure, speed, gamma):
+        self.deadline = when + 0.002
+        self.base = base
+        self.speed = speed
+        self.gamma = gamma
+        self.velocity = self._curve(pressure)
+        self.ready = threading.Event()
+
+    def _curve(self, pressure):
+        # Use excursion above the resting finger. A quiet accepted tap
+        # needs some headroom above silence through the v**1.5 mixer.
+        force = 0.75 * max(0, pressure - self.base) + 0.25 * self.speed
+        return 0.12 + 0.88 * min(1.0, force) ** self.gamma
+
+    def observe(self, pressure, now):
+        if now <= self.deadline:
+            self.velocity = max(self.velocity, self._curve(pressure))
+        self.ready.set()
+
+    def resolve(self):
+        # Render thread only. Simultaneous hits share the same deadline
+        # budget, and a missing report never blocks the mixer or reader.
+        remaining = self.deadline - time.monotonic()
+        if remaining > 0:
+            self.ready.wait(remaining)
+        return self.velocity
+
+
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
                  "grabbed", "peak", "tail_clear", "baseline",
                  "stable_ref", "stable_since", "smooth", "smooth_at",
-                 "pending")
+                 "pending", "strike")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -118,6 +149,7 @@ class _PadState:
         self.stable_since = 0.0
         self.smooth = 0.0
         self.smooth_at = 0.0
+        self.strike: _Strike | None = None
         self.pending: tuple[float, float, float] | None = None
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
@@ -145,7 +177,7 @@ class JamMode:
         self._cfg = self._load_cfg()
         # FixVel is the default mode: edge-triggered full-level pads —
         # fast finger drumming where nothing may be eaten. DynVel is
-        # the expressive mode: three discrete velocity layers. The
+        # the expressive mode: continuous pressure response. The
         # PAD MODE button toggles; session-only, always starts fixed.
         self._padmode = "fix"
         self._prev_p = [0.0] * 16
@@ -159,8 +191,7 @@ class JamMode:
     def _load_cfg(self) -> dict:
         cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
                "vel_gamma": VEL_GAMMA, "master": engine.MASTER_GAIN,
-               "fixed_velocity": 1.0, "fixvel_min_slope": FIXVEL_MIN_SLOPE,
-               "layer_soft": 0.32, "layer_mid": 0.62, "layer_hard": 0.95}
+               "fixed_velocity": 1.0, "fixvel_min_slope": FIXVEL_MIN_SLOPE}
         try:
             with open(JAM_CONFIG, "rb") as fh:
                 cfg.update(tomllib.load(fh))
@@ -224,12 +255,15 @@ class JamMode:
         return None
 
     def on_pressure(self, idx: int, p: float) -> None:
-        """Continuous pressure feed (reader thread). Slope capture:
-        the moment pressure crosses STRIKE_P, the rise rate since the
-        pad left zero estimates the strike — hard hits are ballistic,
-        so they read full velocity ~2-4ms in, never after a window."""
+        """Detect the edge immediately. DynVel refines the accepted
+        strike from one further pressure report without firing again."""
         now = time.monotonic()
         st = self._pst[idx]
+        if st.strike is not None:
+            st.strike.observe(p, now)
+            if now <= st.strike.deadline:
+                self._flash[idx] = max(0.25, st.strike.velocity)
+            st.strike = None
         st.pressure = p
         prev_p = self._prev_p[idx]
         self._prev_p[idx] = p
@@ -506,8 +540,10 @@ class JamMode:
             return
         dt = max(0.0008, now - t0)
         slope = max(continuation, (p - base_p) / dt)
-        vel = min(1.0, slope / self._cfg["slope_ref"])
-        vel = vel ** self._cfg["vel_gamma"]
+        # Keep the calibrated slope-only bounce test independent of
+        # the musical response. The pressure curve never admits a hit.
+        speed = min(1.0, slope / self._cfg["slope_ref"])
+        vel = speed ** self._cfg["vel_gamma"]
         floor = VEL_FLOOR
         if since_last < BOUNCE_S:
             # the membrane's own ring re-crosses the re-arm for tens of
@@ -519,24 +555,6 @@ class JamMode:
         if not fired:
             st.pending = (now, p, FIXVEL_MIN_SLOPE)
         if fired:
-            # three distinct layers — the velocity split you can
-            # actually aim for mid-groove. The split reads the RAW
-            # force ratio (slope/slope_ref), not the gamma-lifted
-            # velocity: gamma exists to lift soft hits in continuous
-            # response, and letting it lift them INTO the mid layer
-            # would destroy 'soft taps stay quiet'. Bottom fifth of
-            # force is the soft layer, top fifth the hard, and the
-            # middle three-fifths the default groove level — inside
-            # a layer the level is fixed (distinctness is the point)
-            # while round-robin keeps hits alive.
-            raw = slope / self._cfg["slope_ref"]
-            if raw < 0.2:
-                vel = float(self._cfg["layer_soft"])
-            elif raw < 0.8:
-                vel = float(self._cfg["layer_mid"])
-            else:
-                vel = float(self._cfg["layer_hard"])
-        if fired:
             xt = self._xtalk(idx, slope, now)
             if xt is not None:
                 fired = False
@@ -545,9 +563,12 @@ class JamMode:
                     print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
                           f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
                           f"dt={1000 * (now - xt[0]):.1f}ms", flush=True)
+        if fired:
+            st.strike = _Strike(now, base_p, p, speed, self._cfg["vel_gamma"])
+            vel = st.strike.velocity
         if self._cfg.get("debug_velocity"):
             print(f"jam hit: pad{idx} p={p:.3f} rise={dt*1000:.1f}ms "
-                  f"slope={slope:.0f}/s vel={vel:.2f}"
+                  f"slope={slope:.0f}/s onset={vel:.2f}"
                   f"{'' if fired else ' (phantom)'}", flush=True)
         if fired:
             st.fired_at = now
@@ -639,8 +660,9 @@ class JamMode:
         kw = self._voice_kwargs(self._kit, idx)
         pan = min(1.0, max(0.0, spec["pan"]
                            + self._edits[self._kit][idx].get("pan", 0.0)))
+        strike = self._pst[idx].strike
         self.engine.trigger(lambda v, f=fn, k=kw: f(v, **k),
-                            vel, idx, spec["group"], pan,
+                            strike.resolve if strike else vel, idx, spec["group"], pan,
                             spec["gain"], when)
         self._flash[idx] = max(0.25, vel)
         self._hits.append((idx, vel, when))
