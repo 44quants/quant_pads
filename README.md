@@ -398,49 +398,34 @@ titles merely mentioning an agent don't count) or a process in its tree
 matches `agent_comms`/`agent_classes`. A `--app` browser window
 (`chrome-<host>` class) identifies itself by host via
 `browser_agent_hosts` — the most reliable signal of all, immune to
-window titles. It is *active* when any of these holds for two
-consecutive polls:
+window titles.
 
-- **TUI heartbeat** — a terminal-class window on the workspace is
-  consuming pty output above `agent_pty_bps` (a spinner/animation
-  repaint ≈ 1KB/s, idle ≈ 0). This is what keeps the pad red during a
-  multi-minute silent *thinking* phase, where no db row, log write or
-  CPU burst exists to see — the terminal still repaints its spinner.
-  Typing into the window is filtered out: keystrokes *write* to the
-  pty, an animation only reads — any write traffic above
-  `agent_pty_input_bps` means hands on keys, not an agent at work.
-- **Devin / OpenCode** — db-scoped, no heuristics. Devin (`sessions.db`)
-  reports three levels: *mid-turn* = the newest `message_nodes` row is
-  `role:user` (a prompt is owed a response — covers silent thinking
-  before the first token, no timeout) or a `tool:` live row has no
-  final `tool_call_state` row (tool in flight); *streaming* = a
-  `live_row_times` row or `sessions.last_activity_at` is fresh.
-  OpenCode: a `session_part` in `streaming`/`running`/`pending` state,
-  or the newest assistant message unfinished or ending in `tool-calls`
-  — scoped to the ws via the processes' cwd → `session_v2.directory`;
-  plus `opencode.db` mtime. The TUI heartbeat bridges the long silent
-  thinks, so db agents only need a ~3s hold past the last sign of life
-  to absorb a stutter — the pad releases ~1–3s after the TUI stops
-  animating rather than lingering.
-- **web agents** (a Gemini/Claude/ChatGPT tab or `--app` window) —
-  **presence only by default**: all of a browser's windows share one
-  process, so per-tab attribution is impossible and no cpu level
-  separates "agent thinking" from "some tab rendering" — the pad stays
-  blue rather than lie. Setting `browser_agent_cpu > 0` opts into the
-  heuristic: the ws is active when `browser_cpu` stays above it ~2s
-  while no browser MPRIS player is `Playing` — but expect residual
-  false positives from ordinary browser churn (scroll, muted
-  previews, GC), and an occluded tab throttles to idle cpu anyway, so
-  hidden thinking was never visible to cpu. Real per-tab detection
-  needs a browser-side probe (CDP or extension).
-- **everything else** — tree CPU above `agent_busy_cpu` (browser
-  processes excluded — their load can't be attributed to a window),
-  smoothed io above `agent_io_bps`, or a fresh agent log
-  (`agent_log_dirs`).
+The pad turns red when **any** agent on the workspace is working. It
+returns to blue when all are idle. The robot uses the same decision.
 
-The generic io/cpu path is skipped for Devin/OpenCode workspaces: their
-idle process chatter (ACP keepalives, db writes) hovers right at the
-threshold and pinned the state "active" even while waiting for input.
+- **Codex** follows turn starts, completions and interruptions in the
+  session files held open by each process. One running turn keeps the
+  pad red through quiet thinking and tool calls. Each poll checks for
+  appended events, caching only offsets, sizes and activity flags.
+- **OpenCode** uses busy and idle timestamps for sessions matching
+  the process working directory. Two instances in the same directory
+  can share a status. Older databases use recent unfinished assistant
+  messages and tools. Abandoned OpenCode work and silent Codex turns
+  expire after 30 minutes without updates.
+- **Devin** checks session locks, unanswered prompts, unfinished tools
+  and recent streaming activity. Devin and older OpenCode sessions
+  also use their terminal spinner with a three-second grace period.
+- **Other local agents and Codex without readable markers** use CPU
+  from the agent and its tools, smoothed agent I/O, recent logs and
+  output from the hosting terminal. Keyboard input suppresses repaint
+  and I/O signals. Two consecutive polls confirm work, with 1.25 seconds
+  of grace for pauses. Shared log patterns are ignored when multiple
+  instances of the same agent are present. Use `{pid}` for per-process
+  log paths.
+- **Browser agents** show presence only by default. Tabs share a
+  browser process. Set `browser_agent_cpu` above zero to infer work
+  from four consecutive high CPU readings while browser media is
+  stopped. Other tabs in the same process can trigger this heuristic.
 
 ## Setup
 
@@ -611,7 +596,7 @@ daemon start.
 ```toml
 poll_interval = 0.5
 agent_busy_cpu = 8.0        # %cpu that marks an agent active
-agent_io_bps = 800.0        # smoothed tree io B/s
+agent_io_bps = 800.0        # smoothed agent io B/s
 agent_io_clip = 1000.0      # per-poll io clamp (burst protection)
 agent_pty_bps = 400.0       # terminal pty traffic = animating TUI
 agent_log_secs = 10.0       # log freshness window
@@ -623,8 +608,7 @@ terminal_classes = ["foot", "alacritty", "..."]
 
 [agent_log_dirs]
 claude = "~/.claude/projects/*/*.jsonl"
-opencode = ["~/.local/share/opencode/log/*.log",
-            "~/.local/share/opencode/opencode.db*"]
+codex = "~/.codex/log/codex-tui.log"
 ```
 
 ### Retuning the feel

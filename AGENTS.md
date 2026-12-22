@@ -568,3 +568,14 @@ transform cost several-fold (this mistake was made twice).
   K-weighted audio after pan and the master tanh, including both hands.
   Ghost snares are deliberately quieter. Never normalize each live hit
   to a fixed loudness, as that would erase velocity dynamics.
+
+## Control agent detection
+
+- A single Codex PID can hold several rollout files open. Check all of
+  them. Live headers can include an ordinal between timestamp and type.
+  Item completion and tool output do not end a turn. Keep tests synthetic.
+- OpenCode's shared database changes even when the visible session is
+  idle. Prefer time_busy/time_idle in milliseconds by directory. Historical
+  running tool rows can survive a completed session.
+- Difference CPU counters per PID before grouping. Summing lifetime
+  counters first lets an exiting tool erase a sibling's current CPU.

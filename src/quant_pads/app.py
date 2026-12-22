@@ -57,7 +57,7 @@ import threading
 import time
 import tomllib
 
-from . import audio, dashboard, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, ui, usage
+from . import activity, audio, dashboard, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -75,11 +75,7 @@ DEFAULTS = {
     "agent_pty_bps": 400.0,     # terminal pty traffic = an animating TUI
     "agent_pty_input_bps": 1.0, # pty *writes* = user typing, not a TUI
     "agent_log_secs": 10.0,     # log activity this recent = active
-    "agent_log_dirs": {         # comm -> glob(s); {pid} expands to tree pids
-        "opencode": [
-            "~/.local/share/opencode/log/opencode.log",
-            "~/.local/share/opencode/opencode.db*",
-        ],
+    "agent_log_dirs": {         # comm -> glob(s); {pid} expands to the agent pid
         "claude": "~/.claude/projects/*/*.jsonl",
         "aider": "~/.aider.chat.history.md",
         "codex": "~/.codex/log/codex-tui.log",
@@ -283,20 +279,12 @@ class App:
         self.font = lcd.load_font()
         self.font_s = lcd.load_font(max_height=9)
         self.state = hypr.State()
-        self.ws_cpu: dict[int, float] = {}
-        self.ws_io: dict[int, float] = {}
-        self.ws_pty: dict[int, float] = {}
-        self.ws_pty_w: dict[int, float] = {}
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
-        self._last_logged_state: dict[int, str] = {}
-        self._io_ema: dict[int, float] = {}
-        self._act_streak: dict[int, int] = {}
-        self._web_streak: dict[int, int] = {}  # sustained browser-busy polls
-        self._browser_cpu = 0.0                # all shared-browser load
-        self._browser_media = False            # a browser MPRIS is Playing
-        self._db_hold: dict[int, float] = {}   # ws -> last busy tick (db agents)
-        self._last_io_log = 0.0
+        self._codex = activity.CodexTurns()
+        self._activity = {}
+        self._identities = {}
+        self._browser_media = False
         self._pupil_x = 3
         self._pupil_until = 0.0
         self._anim = ""
@@ -1257,162 +1245,123 @@ class App:
 
     def poll(self) -> None:
         self.state = hypr.poll()
-        all_pids = {p for pids in self.state.ws_pids.values() for p in pids}
-        term_pids = {c.pid for c in self.state.clients
-                     if c.klass in self.cfg["terminal_classes"]}
-        cpu = self.meter.tick(all_pids, io_comms=self.cfg["agent_comms"],
-                              term_pids=term_pids)
-        now = time.time()
-        # a browser's windows all belong to one shared process — its cpu
-        # is undifferentiated (every chrome ws would read every chrome
-        # tab's load), so it feeds a global pool instead of per-ws sums
-        n_cli = {}
-        for cl in self.state.clients:
-            n_cli[cl.pid] = n_cli.get(cl.pid, 0) + 1
-        browser_pids = {
-            c.pid for c in self.state.clients
-            if n_cli.get(c.pid, 0) > 1
-            or _is_browser_klass(c.klass, self.cfg["browser_classes"])}
-        self._browser_cpu = sum(cpu.get(p, 0.0) for p in browser_pids)
-        self.ws_cpu = {}
-        self.ws_io = {}
-        self.ws_pty = {}
-        self.ws_pty_w = {}
-        self.ws_agents = {}
-        self.ws_state = {}
-        agent_names = self.cfg["agent_comms"] | \
-            set(self.cfg["browser_agent_hosts"].values())
-        for ws_id, pids in self.state.ws_pids.items():
-            self.ws_cpu[ws_id] = sum(
-                cpu.get(p, 0.0) for p in pids - browser_pids)
-            self.ws_io[ws_id] = sum(self.meter.io_rate.get(p, 0.0)
-                                    for p in pids)
-            self.ws_pty[ws_id] = sum(self.meter.pty_rate.get(p, 0.0)
-                                     for p in pids)
-            self.ws_pty_w[ws_id] = sum(self.meter.pty_w_rate.get(p, 0.0)
-                                       for p in pids)
-            agents = set()
-            for p in pids:
-                agents |= (
-                    self.meter.tree_comms.get(p, set()) & self.cfg["agent_comms"]
-                )
-            web_agents = set()
-            for c in self.state.clients:
-                if c.workspace_id != ws_id:
-                    continue
-                if c.klass in self.cfg["agent_classes"]:
-                    agents.add(c.klass)
-                    continue
-                hit = _webapp_agent(c.klass,
-                                    self.cfg["browser_agent_hosts"])
-                if hit is None and _is_browser_klass(
-                        c.klass, self.cfg["browser_classes"]):
-                    hit = _title_agent(c.title, agent_names,
-                                       self.cfg["browser_classes"])
-                if hit:
-                    agents.add(hit)
-                    web_agents.add(hit)
-            if agents:
-                self.ws_agents[ws_id] = agents
-                tree_pids = set()
-                for p in pids:
-                    tree_pids |= self.meter.tree_pids.get(p, set())
-                io = min(self.ws_io[ws_id], self.cfg["agent_io_clip"])
-                ema = self._io_ema[ws_id] = \
-                    0.5 * self._io_ema.get(ws_id, 0.0) + 0.5 * io
-                # db-scoped agents (devin/opencode) get precise in-flight
-                # signals — their idle process chatter trips the generic
-                # cpu/io thresholds and pins the ws "active" forever.
-                db_agents = agents & {"devin", "opencode"}
-                dlevel = (self._devin_live(tree_pids)
-                          if "devin" in agents else 0)
-                # a terminal repainting an animating TUI is active by
-                # definition — covers the model's silent thinking that
-                # no db row exposes (its newest node stops being
-                # 'user' the moment the previous step committed).
-                # repaint echo while the user types looks identical —
-                # but keystrokes WRITE to the pty (wchar), a spinner
-                # only reads; any write traffic means hands on keys
-                pty_live = (
-                    self.ws_pty[ws_id] > self.cfg["agent_pty_bps"]
-                    and self.ws_pty_w[ws_id]
-                        <= self.cfg["agent_pty_input_bps"])
-                # web agents (a gemini/claude tab or --app window): the
-                # only "working" signal is the shared browser cpu pool —
-                # gated on no browser MPRIS Playing so media playback
-                # doesn't read as agent work, and streaked past the
-                # ~2s media-status refresh so a video's start spike
-                # can't blip the pad. NOTE: an occluded tab throttles
-                # to idle cpu — real thinking only shows while the
-                # window renders.
-                self._web_streak[ws_id] = \
-                    self._web_streak.get(ws_id, 0) + 1 \
-                    if (web_agents
-                        and 0 < self.cfg["browser_agent_cpu"]
-                            < self._browser_cpu
-                        and not self._browser_media) else 0
-                web_live = bool(web_agents) \
-                    and self._web_streak[ws_id] >= 4
-                want = (
-                    dlevel > 0
-                    or pty_live
-                    or web_live
-                    or ("opencode" in agents and (
-                        self._opencode_live(tree_pids)
-                        or self._agent_fresh("opencode", tree_pids, now)))
-                    or (not db_agents and (
-                        self.ws_cpu[ws_id] > self.cfg["agent_busy_cpu"]
-                        or ema > self.cfg["agent_io_bps"]
-                        or any(self._agent_fresh(a, tree_pids, now)
-                               for a in agents)))
-                )
-                if want and db_agents:
-                    self._db_hold[ws_id] = now
-                # debounce: active only after 2 consecutive active polls;
-                # db agents get a short hold past the last sign of life
-                n = self._act_streak[ws_id] = \
-                    self._act_streak.get(ws_id, 0) + 1 if want else 0
-                if n >= 2 or (db_agents and
-                              now - self._db_hold.get(ws_id, 0)
-                              < DB_HOLD_SECS):
-                    self.ws_state[ws_id] = "active"
-                st = self.ws_state.get(ws_id, "idle")
-                if st == "idle" and \
-                        self._last_logged_state.get(ws_id) == "active":
-                    # work just ended — the robot takes a breather
-                    self._relief_until[ws_id] = now + RELIEF_SECS
-                if st != self._last_logged_state.get(ws_id):
-                    self._last_logged_state[ws_id] = st
-                    print(f"ws {ws_id} {','.join(sorted(agents))}: {st} "
-                          f"(cpu={self.ws_cpu[ws_id]:.0f}% "
-                          f"io={io:.0f}B/s)", file=sys.stderr, flush=True)
-        if now - self._last_io_log > 20 and self.ws_agents:
-            self._last_io_log = now
-            for ws_id, agents in self.ws_agents.items():
-                print(f"sample ws {ws_id}: io={self.ws_io[ws_id]:.0f}B/s "
-                      f"ema={self._io_ema.get(ws_id, 0):.0f} "
-                      f"pty={self.ws_pty[ws_id]:.0f}/"
-                      f"{self.ws_pty_w[ws_id]:.0f}B/s "
-                      f"cpu={self.ws_cpu[ws_id]:.0f}% "
-                      f"bcpu={self._browser_cpu:.0f}%"
-                      f"{' media' if self._browser_media else ''}",
-                      file=sys.stderr, flush=True)
+        roots = {p for pids in self.state.ws_pids.values() for p in pids}
+        terminals = {c.pid for c in self.state.clients
+                     if c.klass in self.cfg["terminal_classes"]
+                     or c.klass.rsplit(".", 1)[-1] in self.cfg["terminal_classes"]}
+        cpu = self.meter.tick(roots, io_comms=self.cfg["agent_comms"],
+                              term_pids=terminals)
+        self._poll_agents(cpu, time.time(), time.monotonic())
         self.sys_sample = self.sys.sample()
 
-    def _agent_fresh(self, comm: str, pids: set[int], now: float) -> bool:
+    def _poll_agents(self, cpu, now, mono):
+        cfg, meter = self.cfg, self.meter
+        names = cfg["agent_comms"] | set(cfg["browser_agent_hosts"].values())
+        # Keep process identity until *after* deciding who is busy. A busy
+        # editor, another terminal or a web tab cannot speak for a CLI.
+        local = {(root, pid, name) for pid, (root, name) in meter.agents.items()}
+        web = {}
+        for c in self.state.clients:
+            if c.workspace_id <= 0:
+                continue
+            if c.klass in cfg["agent_classes"]:
+                if not any(root == c.pid and name == c.klass for root, _, name in local):
+                    local.add((c.pid, c.pid, c.klass))
+                continue
+            name = _webapp_agent(c.klass, cfg["browser_agent_hosts"])
+            if not name and _is_browser_klass(c.klass, cfg["browser_classes"]):
+                name = _title_agent(c.title, names, cfg["browser_classes"])
+            if name:
+                web.setdefault(c.workspace_id, set()).add((c.pid, name))
+
+        turns = self._codex.poll({pid for _, pid, name in local if name == "codex"}, now)
+        histories = {}
+        by_root = {}
+        for root, pid, name in local:
+            key = (root, pid, name)
+            hist = histories[key] = self._activity.get(key, activity.History())
+            unique = sum(n == name for _, _, n in local) == 1
+            if name == "codex" and pid in turns:
+                busy = turns[pid]
+                histories[key] = activity.History()
+            else:
+                busy = self._local_busy(root, pid, name, hist, cpu, unique, now, mono)
+            by_root.setdefault(root, []).append((pid, name, busy))
+
+        agents, active, identities = {}, {}, {}
+        for ws, roots in self.state.ws_pids.items():
+            present = set()
+            working = False
+            for root in roots:
+                for pid, name, busy in by_root.get(root, ()):
+                    present.add((pid, name))
+                    working |= busy
+            for pid, name in web.get(ws, ()):
+                present.add((pid, name))
+                key = ("web", ws, pid, name)
+                hist = histories[key] = self._activity.get(key, activity.History())
+                signal = (0 < cfg["browser_agent_cpu"] < cpu.get(pid, 0)
+                          and not self._browser_media)
+                working |= hist.observe(mono, signal, polls=4, hold=0)
+            if not present:
+                continue
+            identities[ws] = present
+            agents[ws] = {name for _, name in present}
+            if working:
+                active[ws] = "active"
+            same = self._identities.get(ws) == present
+            if not same or working:
+                self._relief_until.pop(ws, None)
+            elif self.ws_state.get(ws) == "active":
+                self._relief_until[ws] = now + RELIEF_SECS
+            if not same or working != (self.ws_state.get(ws) == "active"):
+                state = "active" if working else "idle"
+                print(f"ws {ws} {','.join(sorted(agents[ws]))}: {state}",
+                      file=sys.stderr, flush=True)
+
+        self._activity = histories
+        self._identities = identities
+        self.ws_agents, self.ws_state = agents, active
+        self._relief_until = {ws: end for ws, end in self._relief_until.items()
+                              if ws in agents and end > now}
+
+    def _local_busy(self, root, pid, name, hist, cpu, unique, now, mono):
+        cfg, meter = self.cfg, self.meter
+        typing = meter.pty_w_rate.get(root, 0) > cfg["agent_pty_input_bps"]
+        spinner = not typing and meter.pty_rate.get(root, 0) > cfg["agent_pty_bps"]
+        if name == "devin":
+            level = self._devin_live({pid})
+            if level == 1 and not spinner:
+                return True
+            return hist.observe(mono, level == 2 or spinner, polls=1, hold=DB_HOLD_SECS)
+        if name == "opencode":
+            live = self._opencode_live({pid})
+            if live is not None:
+                return live
+            signal = spinner or self._agent_fresh(name, pid, now, unique=False)
+            return hist.observe(mono, signal, polls=2, hold=DB_HOLD_SECS)
+
+        # A window-class match without a named process owns its surface tree.
+        load = meter.agent_cpu.get(pid, 0) if pid in meter.agents else cpu.get(root, 0)
+        io = 0 if typing else min(meter.agent_io.get(pid, 0), cfg["agent_io_clip"])
+        hist.io = 0.5*hist.io + 0.5*io
+        signal = (spinner or load > cfg["agent_busy_cpu"]
+                  or hist.io > cfg["agent_io_bps"]
+                  or self._agent_fresh(name, pid, now, unique))
+        return hist.observe(mono, signal)
+
+    def _agent_fresh(self, comm: str, pid: int, now: float, unique: bool) -> bool:
         """Was this agent's log/state file touched recently?"""
         pats = self.cfg["agent_log_dirs"].get(comm)
         if not pats:
             return False
         if isinstance(pats, str):
             pats = [pats]
-        hits = []
         for pat in pats:
+            if not unique and "{pid}" not in pat:
+                continue
             pat = os.path.expanduser(pat)
-            hits.extend([pat.replace("{pid}", str(p)) for p in pids]
-                        if "{pid}" in pat else [pat])
-        for p in hits:
-            for f in glob.glob(p):
+            for f in glob.glob(pat.replace("{pid}", str(pid))):
                 try:
                     if now - os.path.getmtime(f) < self.cfg["agent_log_secs"]:
                         return True
@@ -1420,63 +1369,62 @@ class App:
                     continue
         return False
 
-    def _opencode_live(self, pids: set[int]) -> bool:
-        """An opencode session run from this tree's cwd is generating or
-        running a tool (opencode.db: newest assistant message without
-        time.completed, or a session_part in flight).
-
-        Scopes sessions to the workspace via the cwds of this tree's
-        opencode processes — the directories they were launched in."""
+    def _opencode_live(self, pids: set[int]) -> bool | None:
+        """Prefer directory-scoped lifecycle timestamps over shared log writes."""
         cwds = set()
-        for p in pids:
+        for pid in pids:
             try:
-                with open(f"/proc/{p}/comm") as fh:
-                    if fh.read().strip() == "opencode":
-                        cwds.add(os.readlink(f"/proc/{p}/cwd"))
+                cwds.add(os.readlink(f"/proc/{pid}/cwd"))
             except OSError:
-                pass
+                continue
         if not cwds:
-            return False
+            return None
         try:
-            db = sqlite3.connect(
-                f"file:{OPENCODE_DB}?mode=ro", uri=True)
+            db = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True, timeout=0.02)
             try:
-                ph = ",".join("?" * len(cwds))
-                sids = [r[0] for r in db.execute(
-                    f"SELECT id FROM session_v2 WHERE directory IN ({ph})",
-                    tuple(cwds))]
-                if not sids:
-                    return False
-                ph = ",".join("?" * len(sids))
-                if db.execute(
-                        f"SELECT 1 FROM session_part WHERE session_id IN ({ph})"
-                        " AND json_extract(data,'$.state.status')"
-                        " IN ('streaming','running','pending') LIMIT 1",
-                        tuple(sids)).fetchone():
-                    return True
-                # run still going while the newest assistant message is
-                # unfinished or ended requesting tool calls (the model's
-                # next turn hasn't landed yet); done on finish='stop'.
-                # 30min bound keeps stale killed sessions from sticking.
-                recent_ms = (time.time() - 1800) * 1000
-                for sid in sids:
-                    row = db.execute(
-                        "SELECT time_created,"
-                        "       json_extract(data,'$.time.completed'),"
-                        "       json_extract(data,'$.finish')"
-                        " FROM session_message WHERE session_id=?"
-                        " AND type='assistant'"
-                        " ORDER BY time_created DESC LIMIT 1", (sid,)
-                    ).fetchone()
-                    if (row and row[0] > recent_ms
-                            and (row[1] is None
-                                 or (row[2] or "") == "tool-calls")):
-                        return True
-                return False
+                cutoff = (time.time() - activity.STALE_SECS)*1000
+                columns = {row[1] for row in db.execute("PRAGMA table_info(session_v2)")}
+                if {"time_busy", "time_idle", "time_updated"} <= columns:
+                    filters = ["directory = ?"]
+                    for col in ("time_archived", "time_suspended"):
+                        if col in columns:
+                            filters.append(f"{col} IS NULL")
+                    query = ("SELECT time_busy, time_idle, time_updated FROM session_v2 WHERE "
+                             + " AND ".join(filters))
+                    known = False
+                    for cwd in cwds:
+                        for busy, idle, updated in db.execute(query, (cwd,)):
+                            known |= busy is not None or idle is not None
+                            if (busy and busy > (idle or 0)
+                                    and max(busy, updated or 0) >= cutoff):
+                                return True
+                    return False if known else None
+                # Older databases: only unfinished work from the latest
+                # assistant message counts. Abandoned tool rows expire.
+                for cwd in cwds:
+                    for (sid,) in db.execute(
+                            "SELECT id FROM session_v2 WHERE directory=?", (cwd,)):
+                        row = db.execute(
+                            "SELECT id, type, json_extract(data,'$.time.completed'),"
+                            " json_extract(data,'$.finish') FROM session_message"
+                            " WHERE session_id=? AND time_created>?"
+                            " ORDER BY time_created DESC LIMIT 1", (sid, cutoff)
+                        ).fetchone()
+                        if not row or row[1] != "assistant":
+                            continue
+                        if row[2] is None or row[3] == "tool-calls":
+                            return True
+                        if db.execute(
+                                "SELECT 1 FROM session_part WHERE session_id=? AND message_id=?"
+                                " AND json_extract(data,'$.state.status')"
+                                " IN ('streaming','running','pending') LIMIT 1",
+                                (sid, row[0])).fetchone():
+                            return True
             finally:
                 db.close()
         except sqlite3.Error:
-            return False
+            pass
+        return None
 
     def _devin_live(self, pids: set[int]) -> int:
         """0 = idle, 1 = recent streamed activity, 2 = structurally
@@ -1507,7 +1455,7 @@ class App:
         level = 0
         try:
             db = sqlite3.connect(
-                f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True)
+                f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True, timeout=0.02)
             try:
                 for s in sessions:
                     # newest committed node being 'user' = a prompt is

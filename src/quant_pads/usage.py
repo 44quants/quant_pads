@@ -92,8 +92,11 @@ class CpuMeter:
     """Diff-based CPU% per window root pid."""
 
     def __init__(self) -> None:
-        self._prev: dict[int, int] = {}   # root -> jiffies
+        self._prev: dict[int, int] = {}   # pid -> jiffies
         self._prev_time = 0.0
+        self.agents: dict[int, tuple[int, str]] = {}  # agent pid -> surface, comm
+        self.agent_cpu: dict[int, float] = {}        # includes child tools
+        self.agent_io: dict[int, float] = {}
         self.tree_comms: dict[int, set[str]] = {}
         self.tree_pids: dict[int, set[int]] = {}
         self.io_rate: dict[int, float] = {}
@@ -124,7 +127,7 @@ class CpuMeter:
             root = belongs.get(pid, 0)
             if not root:
                 continue
-            cur[root] = cur.get(root, 0) + jiffies
+            cur[pid] = jiffies
             comms.setdefault(root, set()).add(comm)
             pids.setdefault(root, set()).add(pid)
             if comm in io_comms or pid in term_pids:
@@ -132,7 +135,7 @@ class CpuMeter:
                 if r < 0:
                     continue
                 if comm in io_comms:
-                    io_cur[root] = io_cur.get(root, 0) + r + w
+                    io_cur[pid] = r + w
                 if pid in term_pids:
                     pty_cur[pid] = (r, w)
         self.tree_comms = comms
@@ -143,14 +146,29 @@ class CpuMeter:
         io_rate: dict[int, float] = {}
         pty_rate: dict[int, float] = {}
         pty_w_rate: dict[int, float] = {}
+        self.agents = {pid: (belongs[pid], stats[pid][2]) for pid in cur
+                       if stats[pid][2] in io_comms}
+        self.agent_cpu = {}
+        self.agent_io = {}
         if dt > 0 and self._prev_time:
-            for root, j in cur.items():
-                delta = j - self._prev.get(root, 0)
-                out[root] = max(0.0, delta / (CLK_TCK * dt) * 100.0)
-            for root, n in io_cur.items():
-                prev = self._prev_io.get(root)
+            # Difference *before* grouping. A finished tool takes its lifetime
+            # CPU counter away and otherwise masks a busy sibling. A newly
+            # observed process's lifetime usage is not current work either.
+            owners = _roots_of(stats, roots | self.agents.keys()) if self.agents else {}
+            for pid, j in cur.items():
+                root = belongs[pid]
+                delta = j - self._prev.get(pid, j)
+                rate = max(0.0, delta / (CLK_TCK * dt) * 100.0)
+                out[root] = out.get(root, 0.0) + rate
+                agent = owners.get(pid)
+                if agent in self.agents:
+                    self.agent_cpu[agent] = self.agent_cpu.get(agent, 0.0) + rate
+            for pid, n in io_cur.items():
+                prev = self._prev_io.get(pid)
                 if prev is not None:
-                    io_rate[root] = max(0.0, (n - prev) / dt)
+                    root = belongs[pid]
+                    rate = self.agent_io[pid] = max(0.0, (n - prev) / dt)
+                    io_rate[root] = io_rate.get(root, 0.0) + rate
             for pid, (r, w) in pty_cur.items():
                 prev = self._prev_pty.get(pid)
                 if prev is not None:

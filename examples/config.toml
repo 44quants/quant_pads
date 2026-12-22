@@ -6,7 +6,7 @@ tick = 0.1             # main loop tick (led/anim refresh)
 
 # --- agent activity -----------------------------------------------------------
 agent_busy_cpu = 8.0   # cpu% above which an agent counts as active
-agent_io_bps = 800.0   # smoothed tree io B/s = active
+agent_io_bps = 800.0   # smoothed agent io B/s = active
 agent_io_clip = 1000.0 # single-poll io clipped to this before EMA
 agent_pty_bps = 400.0  # terminal pty traffic = an animating TUI
 agent_pty_input_bps = 1.0 # pty *writes* = user typing, not a TUI
@@ -47,13 +47,9 @@ terminal_classes = [
 "copilot.microsoft.com" = "copilot"
 "x.ai" = "grok"
 
-# per-agent "recent file activity = active" globs; {pid} expands to the
-# workspace's process-tree pids
+# Log fallback for agents without session markers. Use {pid} for the
+# agent process ID. Shared globs only apply to a single instance.
 [agent_log_dirs]
-opencode = [
-    "~/.local/share/opencode/log/opencode.log",
-    "~/.local/share/opencode/opencode.db*",
-]
 claude = "~/.claude/projects/*/*.jsonl"
 aider = "~/.aider.chat.history.md"
 codex = "~/.codex/log/codex-tui.log"

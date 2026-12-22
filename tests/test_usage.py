@@ -73,6 +73,19 @@ class MeterTest(unittest.TestCase):
         self.assertEqual(self.meter.pty_rate, {})
         self.assertEqual(self.meter.io_rate, {})
 
+    def test_agent_tool_cpu_survives_sibling_exit(self):
+        self.stats.update({1002: (1001, 9999, "old-tool"),
+                           1003: (1001, 0, "compiler"),
+                           1004: (1000, 0, "editor")})
+        self.tick(io_comms={"devin"})
+        del self.stats[1002]
+        self.stats[1003] = (1001, usage.CLK_TCK, "compiler")
+        self.stats[1004] = (1000, usage.CLK_TCK, "editor")
+        self.stats[1005] = (1001, 9999, "new-tool")
+        self.assertEqual(self.tick(io_comms={"devin"})[1000], 200)
+        self.assertEqual(self.meter.agents, {1001: (1000, "devin")})
+        self.assertEqual(self.meter.agent_cpu, {1001: 100})
+
     def test_cpu_rate_still_works(self):
         self.tick()
         self.stats[1001] = (1000, usage.CLK_TCK // 2, "devin")
