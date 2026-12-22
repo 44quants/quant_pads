@@ -493,3 +493,9 @@ transform cost several-fold (this mistake was made twice).
   videos/flowtunes didn't) but was coincidental: the race outcome is
   decided per-spawn at audio-mode entry, so whatever was playing in
   the broken sessions took the blame.
+
+## Acoustic room level
+
+- Keep the room impulse response at unit energy. Peak normalization
+  measured a norm of 8.67, making a 0.16 room send louder than the
+  direct signal on broadband hits. The room is regenerated at startup.

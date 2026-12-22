@@ -528,8 +528,8 @@ class KnobEditTest(unittest.TestCase):
         j._last_hit_pad = 12          # kick
         for _ in range(10):
             j.on_encoder(1, 1)        # knob 1: tune up
-        kw = j._voice_kwargs(0, 12)
-        base = kits.KITS[0]["pads"][12]["kw"].get("tune", 1.0)
+        kw = j._voice_kwargs(j._kit, 12)
+        base = kits.KITS[j._kit]["pads"][12]["kw"].get("tune", 1.0)
         self.assertGreater(kw.get("tune", 1.0), base)
 
     def test_edits_are_per_pad(self):
@@ -537,15 +537,15 @@ class KnobEditTest(unittest.TestCase):
         j._last_hit_pad = 12
         for _ in range(10):
             j.on_encoder(1, 1)
-        other = j._voice_kwargs(0, 13)
-        self.assertNotIn("tune", j._edits[0][13])
+        other = j._voice_kwargs(j._kit, 13)
+        self.assertNotIn("tune", j._edits[j._kit][13])
         self.assertEqual(other.get("tune", 1.0),
-                         kits.KITS[0]["pads"][13]["kw"].get("tune", 1.0))
+                         kits.KITS[j._kit]["pads"][13]["kw"].get("tune", 1.0))
 
     def test_no_edit_without_hit(self):
         j = make_jam()
         j.on_encoder(1, 1)
-        self.assertEqual(j._edits[0][0], {})
+        self.assertEqual(j._edits[j._kit][0], {})
 
     def test_volume_jog_accumulates(self):
         j = make_jam()
@@ -561,6 +561,23 @@ class KnobEditTest(unittest.TestCase):
 
 
 class KitIntegrityTest(unittest.TestCase):
+    def test_acoustic_start_and_independent_cymbals(self):
+        pads = kits.KITS[make_jam()._kit]["pads"]
+        self.assertIs(pads[1]["fn"], synth.ride_acoustic)
+        self.assertNotEqual(pads[0]["group"], pads[1]["group"])
+        for pad in pads[:2]:
+            self.assertGreaterEqual(pad["group"], 0)
+
+    def test_room_has_unit_energy(self):
+        self.assertAlmostEqual(float(np.linalg.norm(synth._ROOM)), 1.0, places=5)
+
+    def test_acoustic_hat_sustain(self):
+        closed = synth.hat_acoustic(1.0)
+        opened = synth.hat_acoustic(1.0, open_hat=1)
+        start = synth.SR // 5
+        self.assertGreater(np.max(np.abs(opened[start:])), 0.04)
+        self.assertLess(np.max(np.abs(closed[start:]), initial=0), 0.005)
+
     def test_eight_kits_sixteen_pads(self):
         self.assertEqual(len(kits.KITS), 8)
         for k in kits.KITS:

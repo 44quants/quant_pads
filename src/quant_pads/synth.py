@@ -185,7 +185,7 @@ def _room_ir(n: int = int(0.09 * SR)) -> np.ndarray:
         ir[int(ms / 1000 * SR)] += amp
     # diffuse tail: decaying noise, tau ~25ms, under the ERs
     tail = noise(n).astype(np.float64) * np.exp(-t / 0.025)
-    tail *= 0.16
+    tail *= 0.045
     # fade the tail in after the ERs so the dense part doesn't
     # smear the attack
     fade = np.clip((t - 0.012) / 0.012, 0, 1)
@@ -196,7 +196,9 @@ def _room_ir(n: int = int(0.09 * SR)) -> np.ndarray:
     gain = np.interp(freqs, [0, 180, 300, 2500, 6000, 9000],
                      [0.0, 0.4, 1.0, 1.0, 0.35, 0.0])
     ir = np.fft.irfft(spec * gain, n)
-    return (ir / max(1e-9, np.max(np.abs(ir)))).astype(np.float32)
+    # Unit energy keeps the wet/dry ratio predictable for broadband hits.
+    # Peak normalization amplified the diffuse tail by roughly 9x.
+    return (ir / np.linalg.norm(ir)).astype(np.float32)
 
 
 _ROOM = _room_ir()
@@ -310,6 +312,16 @@ def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
     return _trim(_norm(out, 0.55 + 0.4 * v))
 
 
+def _head_attack(out: np.ndarray, f: float, v: float) -> None:
+    """Short upper modes excited differently as the contact point moves."""
+    n = min(len(out), int(0.085 * SR))
+    position = _rng.uniform(0.08, 0.36)
+    for ratio, tau in ((3.91, 19), (5.24, 14), (7.36, 10), (9.63, 7)):
+        weight = np.cos(position * ratio)
+        out[:n] += (0.08 + 0.17 * v) * weight * _damped_sine(
+            n, f * ratio, tau, f0_ratio=1.04 + 0.11 * v, sigh_ms=6)
+
+
 def kick_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
                   room: float = 0.16, **_: float) -> np.ndarray:
     """A real membrane, after the Synth Secrets physics (Gordon Reid,
@@ -352,7 +364,8 @@ def kick_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     edge = 1800 + 1400 * v
     click = shape_noise(cn, [(600, 0), (edge, 1), (edge * 2.2, 0.5),
                              (9000, 0)]) * exp_decay(cn, 3.2)
-    out[:cn] += click * (0.2 + 0.42 * v)
+    _head_attack(out, f, v)
+    out[:cn] += click * (0.16 + 0.36 * v)
     out = roomify_attack(out, room * (0.6 + 0.4 * v))
     return _trim(_norm(out, 0.88 + 0.1 * v))
 
@@ -433,6 +446,7 @@ def snare_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
             0.25 * _damped_sine(n, f * 2.32, 30 * decay * dv,
                                 f0_ratio=1 + bend, sigh_ms=22))
     tonal = deep + body
+    _head_attack(tonal, f, v)
     # the wires: chatter noise, bandwidth and level scale with force
     wires = _rattle(n, v, decay)
     cutoff = 4200 + 3800 * v
@@ -706,6 +720,8 @@ def cymbal_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     peak = np.max(np.abs(out))
     if peak > 0:
         out /= peak
+    # Let the plate bloom just behind the stick.
+    out *= 1 - 0.85 * exp_decay(n, 14 - 8 * v)
     # the crash attack: a few ms of full-spectrum burst
     cn = int(0.012 * SR)
     burst = shape_noise(cn, [(900, 0), (3000, 1), (8000, 0.9),
@@ -720,6 +736,28 @@ def cymbal_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     return _trim(_norm(out, 0.55 + 0.3 * v))
 
 
+def ride_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
+                  room: float = 0.16, **_: float) -> np.ndarray:
+    """A focused stick ping over a quieter, slower swell of bronze."""
+    pv, dv = _vary(0.45)
+    n = _fast_n(int(min(2.8, 1.65 * decay * dv) * SR))
+    freqs, plate = _plate_spec(n, _CRASH_MODES, tune * pv, 0.7 + 0.4 * v)
+    plate *= np.clip(freqs / 1800, 0, 1)
+    wash = np.fft.irfft(np.fft.rfft(noise(n)) * plate, n).astype(np.float32)
+    out = wash * exp_decay(n, 340 * decay * dv) * (1 - exp_decay(n, 22))
+    out *= 0.045 + 0.055 * v * v
+    k = min(n, int(0.46 * SR * decay))
+    for hz, tau, level in ((810, 105, 0.16), (1195, 85, 0.21),
+                           (2480, 56, 0.28), (3610, 32, 0.18),
+                           (5270, 18, 0.12)):
+        out[:k] += level * _rng.uniform(0.75, 1.25) * _damped_sine(
+            k, hz * tune * pv, tau * decay * dv)
+    cn = int(0.009 * SR)
+    out[:cn] += (0.45 + v) * exp_decay(cn, 1.7) * shape_noise(
+        cn, [(900, 0), (3800, 1), (8500, 0.5), (14000, 0)])
+    return _trim(_norm(roomify_attack(out, room), 0.52 + 0.24 * v))
+
+
 def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
                  open_hat: float = 0.0, room: float = 0.14,
                  **_: float) -> np.ndarray:
@@ -727,8 +765,8 @@ def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     pedal decides the ring — closed chokes to ~30ms of tick, open
     washes. open_hat blends the two so one voice serves both pads."""
     pv, dv = _vary(0.6)
-    long_ms = (26 + 340 * open_hat) * decay * dv
-    n = _fast_n(int(min(1.2, long_ms / 1000 * 5.81 + 0.05) * SR))
+    tau_ms = (14 + 165 * open_hat) * decay * dv
+    n = _fast_n(int(min(1.2, tau_ms / 1000 * 5.81 + 0.05) * SR))
     bright = 0.8 + 0.4 * v
     freqs, base = _plate_spec(n, _HAT_MODES, tune * pv, bright)
     spec = np.fft.rfft(noise(n)) * base
@@ -736,7 +774,10 @@ def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     peak = np.max(np.abs(x))
     if peak > 0:
         x /= peak
-    env = exp_decay(n, long_ms / 5.81)
+    # Two contacts as the edges meet, then the plates ring freely.
+    env = exp_decay(n, tau_ms)
+    gap = int(SR * _rng.uniform(0.003, 0.007))
+    env[gap:] += (0.38 - 0.22 * open_hat) * exp_decay(n - gap, 8)
     # the chick: the edge strike's metallic tick in the first ms
     cn = int(0.005 * SR)
     chick = shape_noise(cn, [(3500, 0), (7000, 1), (11000, 0.5),
@@ -787,6 +828,7 @@ def tom_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
     cn = int(0.01 * SR)
     stick = shape_noise(cn, [(1200, 0), (3000 + 800 * v, 1), (6000, 0)]) \
         * exp_decay(cn, 2.0)
+    _head_attack(out, f, v)
     out[:cn] += stick * (0.2 + 0.3 * v)
     out = roomify_attack(out, room * (0.6 + 0.4 * v))
     return _trim(_norm(out, 0.75 + 0.2 * v))
@@ -869,7 +911,7 @@ VOICES = {
     "clap": clap, "rimshot": rimshot, "claves": claves,
     "cowbell": cowbell, "hat_closed": hat_closed, "hat_open": hat_open,
     "cymbal": cymbal, "cymbal_acoustic": cymbal_acoustic,
-    "hat_acoustic": hat_acoustic,
+    "hat_acoustic": hat_acoustic, "ride_acoustic": ride_acoustic,
     "tom": tom, "tom_acoustic": tom_acoustic,
     "conga": conga, "shaker": shaker, "tambourine": tambourine,
     "zap": zap, "blip": blip,

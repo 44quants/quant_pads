@@ -13,7 +13,7 @@ idx 12 = pad 1 (bottom-left):
    12:kick   13:snare  14:hat-cl  15:hat-op
 
 Choke groups: hats share one (closed chokes open), crash/ride share
-one. Negative group = never choked.
+one except in ACOUSTIC. Negative group = never choked.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from . import synth
 
 HATS = 0
 CYMBALS = 1
+RIDE = 2
 
 
 def v(fn, pan: float = 0.5, group: int = -1, gain: float = 1.0,
@@ -68,8 +69,7 @@ KITS: list[dict] = [
         "pads": lay(
             v(synth.cymbal_acoustic, 0.3, CYMBALS, tune=0.9,
               sustain=1.3, gain=0.9),
-            v(synth.cymbal_acoustic, 0.68, CYMBALS, tune=1.1,
-              sustain=1.05, decay=0.85, gain=0.9),
+            v(synth.ride_acoustic, 0.68, RIDE, gain=0.85),
             v(synth.tambourine, 0.6, tune=1.1),
             v(synth.shaker, 0.62, tune=0.9, gain=1.2),
             v(synth.tom_acoustic, 0.4, pitch=1.35),
@@ -80,7 +80,7 @@ KITS: list[dict] = [
             v(synth.clap, 0.5, tune=0.85, gain=0.9),
             v(synth.shaker, 0.58, gain=1.2),
             v(synth.tambourine, 0.62),
-            v(synth.kick_acoustic, 0.5),
+            v(synth.kick_acoustic, 0.5, decay=0.56),
             v(synth.snare_acoustic, 0.5),
             v(synth.hat_acoustic, 0.66, HATS, tune=0.92, gain=1.2),
             v(synth.hat_acoustic, 0.7, HATS, tune=0.92, open_hat=1.0,
@@ -256,6 +256,7 @@ KITS: list[dict] = [
 _ORDER = ["BOX-8", "TECHNO-9", "ACOUSTIC", "BOOM BAP", "PERCUSSION",
           "ELECTRO", "HOUSE", "TOYBOX"]
 KITS.sort(key=lambda k: _ORDER.index(k["name"]))
+DEFAULT_KIT = _ORDER.index("ACOUSTIC")
 
 
 # short display names per pad slot for the peek-mode pad map.

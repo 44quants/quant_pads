@@ -125,8 +125,8 @@ class JamMode:
         self.font_s = font_s
         self.font = font
         self.engine = engine.Engine()
-        self._kit = 0
-        self._chokable = self._chokable_table(0)
+        self._kit = kits.DEFAULT_KIT
+        self._chokable = self._chokable_table(self._kit)
         self._pst = [_PadState() for _ in range(16)]
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed

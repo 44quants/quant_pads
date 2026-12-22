@@ -218,6 +218,12 @@ generated from the physics of the original circuits (the TR-808's
 bridged-T resonators, membrane modes for the acoustic kit) using the
 published measurements of the real machines.
 
+Jam starts on **Group C (ACOUSTIC)**. Try a steady ride on the second
+pad from the left in the top row and accent it with the crash beside it.
+They ring independently. Close the open hat with the pad to its left.
+Press **PAD MODE** for dynamic velocity (LED on) to play ghost notes
+and accents. Group A brings back the classic 808.
+
 - **Groups A–H — the eight kits**: BOX-8 (the 808), TECHNO-9 (909
   punch), ACOUSTIC (modal membrane synthesis), BOOM BAP (dusty hip-hop),
   PERCUSSION (congas, shaker, tambourine), ELECTRO (thin and snappy),
