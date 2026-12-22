@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Drum voice synthesis for Jam — everything generated, no samples.
+"""Jam voices — drum synthesis and recorded cymbal strikes.
 
 The classic analog voices are one object in disguise: a bridged-T
 network ringing as a decaying pseudo-sinusoid when struck (Werner et
@@ -19,6 +19,8 @@ sometimes shorter — what a real drumhead does.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 
@@ -648,146 +650,61 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
 
 
 # -- acoustic metals ----------------------------------------------------------
-# The 808's square bank is the right model OF THE 808 — but it is a
-# comb: six harmonic series, regular and periodic, and that regularity
-# is exactly what the ear files under "computer". Real cymbals are
-# chaotic plates: hundreds of inharmonic modes, dense over ~3kHz,
-# excited differently every hit. Modelled here as spectrally shaped
-# noise — fresh random realization per hit, so round-robin comes free
-# — with narrow resonance peaks at fixed plate modes whose per-hit
-# amplitudes dance (the strike point picks which modes sing).
-
-# fixed mode positions for a crash-ish plate: sparse low hum modes,
-# then density growing with frequency — proportions loosely after
-# measured cymbal spectra
-_CRASH_MODES = (tuple(f for f in (297, 413, 559, 731, 887)) +
-                tuple(1100 + 3900 * (i / 23) ** 1.35 for i in range(24)) +
-                tuple(5300 + 6800 * (i / 29) ** 1.2 for i in range(30)))
-_HAT_MODES = (tuple(f * 1.9 for f in (297, 413, 559)) +
-              tuple(3200 + 5200 * (i / 17) ** 1.3 for i in range(18)) +
-              tuple(8700 + 5300 * (i / 21) ** 1.15 for i in range(22)))
+# VCSL strikes, preloaded so the render thread never touches disk.
+# Each family has two softer and two harder takes. The ride uses a
+# stick on suspended bronze, the crash uses a broad strike.
+with np.load(Path(__file__).with_name("metals.npz")) as _bank:
+    _METALS = {key: _bank[key].astype(np.float64) / 32767 for key in _bank}
+_FRAMES = np.arange(max(map(len, _METALS.values())), dtype=np.float64)
+_takes = {}
 
 
-def _plate_spec(n: int, modes: tuple[float, ...], tune: float,
-                bright: float, rng_depth: float = 1.0) -> np.ndarray:
-    """The plate's magnitude ENVELOPE over rfft bins: base brightness
-    curve plus a resonance peak at each mode, each peak's gain
-    randomized per hit — which modes the strike point wakes. Peaks
-    are written into narrow slices only: 59 full-width triangles cost
-    more than the FFTs they shape."""
-    freqs = np.fft.rfftfreq(n, 1 / SR)
-    base = np.interp(freqs,
-                     [0, 250 * tune, 900 * tune, 3200 * tune,
-                      7000 * tune, 12000, 16000],
-                     [0.0, 0.25, 0.8, 1.0, 0.9 * bright, 0.5 * bright,
-                      0.1 * bright])
-    bin_hz = SR / n
-    pos = np.searchsorted(freqs, np.asarray(modes) * tune)
-    amps = np.exp(_rng.normal(0, 0.55 * rng_depth, len(modes))) * 0.85
-    for c, m, amp in zip(pos, modes, amps):
-        width_hz = m * tune * 0.025
-        w = max(2, int(width_hz / bin_hz))
-        lo, hi = max(0, c - w), min(len(freqs), c + w + 1)
-        idx = np.arange(lo, hi)
-        base[lo:hi] += (1 - np.abs(idx - c) / w) * amp
-    return freqs, base
+def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.ndarray:
+    layer = 2 if v >= 0.8 else 0
+    if plate is None:
+        # The hats have two genuine round-robin takes at each layer.
+        key = kind, layer
+        take = _takes.get(key, 0)
+        _takes[key] = 1 - take
+        source = _METALS[kind + str(layer + take)]
+    else:
+        # Keep the instrument's pitch consistent throughout a ride pattern.
+        # Blend stick dynamics on the same physical plate.
+        soft = _METALS[kind + str(plate)]
+        hard = _METALS[kind + str(plate + 2)]
+        mix = min(1, max(0, (v - 0.3) * 1.4 + _rng.uniform(-0.06, 0.06)))
+        source = soft * (1 - mix) + hard * mix
+    # Slight pitch scatter also keeps alternating repetitions from
+    # phase-locking when the previous stroke is still ringing.
+    speed = tune * _rng.uniform(0.996, 1.004)
+    length = int(len(source) / speed)
+    # Keep extreme downward tuning within the render budget.
+    length = min(length, len(source) * 2)
+    if decay < 1:
+        length = max(1, int(length * decay))
+    positions = np.arange(length, dtype=np.float64) * speed
+    out = np.interp(positions, _FRAMES[:len(source)], source).astype(np.float32)
+    # Leave the recorded attack intact. Shorter settings damp the tail
+    # progressively, longer settings restore sustain from the recording.
+    t = _t(length)
+    tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "ride": 1.45}[kind]
+    out *= np.exp(t * speed * (1 - 1 / decay) / tau)
+    return _trim(_norm(out, 0.54 + 0.28 * v))
 
 
-def cymbal_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                    sustain: float = 1.0, room: float = 0.22,
-                    **_: float) -> np.ndarray:
-    """A real crash: the stick's broadband burst, then the plate's
-    modes ringing down at band-dependent rates — the shimmer is the
-    dense high modes beating against each other, free in the noise.
-    Harder hits are brighter and wash longer; no two hits share a
-    noise realization or a mode-excitation pattern. Structure is one
-    rfft + three band irffts, nothing wasted in between."""
-    pv, dv = _vary(0.6)
-    n = _fast_n(int(min(2.8, 1.5 * decay * sustain) * SR))
-    bright = 0.75 + 0.45 * v
-    freqs, base = _plate_spec(n, _CRASH_MODES, tune * pv, bright)
-    spec = np.fft.rfft(noise(n)) * base
-    lp1 = 1 - np.clip((freqs / 1400) ** 2, 0, 1)
-    hp = np.clip((freqs / 4200) ** 2, 0, 1)
-    bp = (1 - lp1) - hp
-    low = np.fft.irfft(spec * lp1, n).astype(np.float32)
-    mid = np.fft.irfft(spec * bp, n).astype(np.float32)
-    high = np.fft.irfft(spec * hp, n).astype(np.float32)
-    wash_tau = (300 + 120 * v) * decay * sustain * dv
-    out = (low * exp_decay(n, wash_tau * 1.35) +
-           mid * exp_decay(n, wash_tau) +
-           high * exp_decay(n, wash_tau * 0.45))
-    # normalize pre-burst so hit level is velocity-driven, not
-    # noise-realization-driven
-    peak = np.max(np.abs(out))
-    if peak > 0:
-        out /= peak
-    # Let the plate bloom just behind the stick.
-    out *= 1 - 0.85 * exp_decay(n, 14 - 8 * v)
-    # the crash attack: a few ms of full-spectrum burst
-    cn = int(0.012 * SR)
-    burst = shape_noise(cn, [(900, 0), (3000, 1), (8000, 0.9),
-                             (14000, 0.3)]) * exp_decay(cn, 2.6)
-    out[:cn] += burst * (0.4 + 0.6 * v) * 1.1
-    out = np.tanh(out * 1.25).astype(np.float32)
-    # the room matters on the transient — the wash is already as
-    # diffuse as any room could make it; convolve only the first
-    # 150ms and let the tail carry itself. Huge cost save, no
-    # audible difference.
-    out = roomify_attack(out, room * (0.5 + 0.5 * v))
-    return _trim(_norm(out, 0.55 + 0.3 * v))
+def cymbal_acoustic(v: float, tune: float = 1, decay: float = 1,
+                    sustain: float = 1, plate: int = 0, **_: float) -> np.ndarray:
+    return _bronze("crash", v, tune, decay * sustain, plate)
 
 
-def ride_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                  room: float = 0.16, **_: float) -> np.ndarray:
-    """A focused stick ping over a quieter, slower swell of bronze."""
-    pv, dv = _vary(0.45)
-    n = _fast_n(int(min(2.8, 1.65 * decay * dv) * SR))
-    freqs, plate = _plate_spec(n, _CRASH_MODES, tune * pv, 0.7 + 0.4 * v)
-    plate *= np.clip(freqs / 1800, 0, 1)
-    wash = np.fft.irfft(np.fft.rfft(noise(n)) * plate, n).astype(np.float32)
-    out = wash * exp_decay(n, 340 * decay * dv) * (1 - exp_decay(n, 22))
-    out *= 0.045 + 0.055 * v * v
-    k = min(n, int(0.46 * SR * decay))
-    for hz, tau, level in ((810, 105, 0.16), (1195, 85, 0.21),
-                           (2480, 56, 0.28), (3610, 32, 0.18),
-                           (5270, 18, 0.12)):
-        out[:k] += level * _rng.uniform(0.75, 1.25) * _damped_sine(
-            k, hz * tune * pv, tau * decay * dv)
-    cn = int(0.009 * SR)
-    out[:cn] += (0.45 + v) * exp_decay(cn, 1.7) * shape_noise(
-        cn, [(900, 0), (3800, 1), (8500, 0.5), (14000, 0)])
-    return _trim(_norm(roomify_attack(out, room), 0.52 + 0.24 * v))
+def ride_acoustic(v: float, tune: float = 1, decay: float = 1,
+                  plate: int = 0, **_: float) -> np.ndarray:
+    return _bronze("ride", v, tune, decay, plate)
 
 
-def hat_acoustic(v: float, tune: float = 1.0, decay: float = 1.0,
-                 open_hat: float = 0.0, room: float = 0.14,
-                 **_: float) -> np.ndarray:
-    """The hats are small plates: same physics, higher modes, and the
-    pedal decides the ring — closed chokes to ~30ms of tick, open
-    washes. open_hat blends the two so one voice serves both pads."""
-    pv, dv = _vary(0.6)
-    tau_ms = (14 + 165 * open_hat) * decay * dv
-    n = _fast_n(int(min(1.2, tau_ms / 1000 * 5.81 + 0.05) * SR))
-    bright = 0.8 + 0.4 * v
-    freqs, base = _plate_spec(n, _HAT_MODES, tune * pv, bright)
-    spec = np.fft.rfft(noise(n)) * base
-    x = np.fft.irfft(spec, n).astype(np.float32)
-    peak = np.max(np.abs(x))
-    if peak > 0:
-        x /= peak
-    # Two contacts as the edges meet, then the plates ring freely.
-    env = exp_decay(n, tau_ms)
-    gap = int(SR * _rng.uniform(0.003, 0.007))
-    env[gap:] += (0.38 - 0.22 * open_hat) * exp_decay(n - gap, 8)
-    # the chick: the edge strike's metallic tick in the first ms
-    cn = int(0.005 * SR)
-    chick = shape_noise(cn, [(3500, 0), (7000, 1), (11000, 0.5),
-                             (15000, 0)]) * exp_decay(cn, 1.0)
-    out = x * env
-    out[:cn] += chick * (0.5 + 0.5 * v) * 0.8
-    out = roomify_attack(out, room * (0.5 + 0.5 * v), window_ms=100)
-    return _trim(_norm(out, 0.5 + 0.3 * v))
+def hat_acoustic(v: float, tune: float = 1, decay: float = 1,
+                 open_hat: float = 0, **_: float) -> np.ndarray:
+    return _bronze("open" if open_hat else "closed", v, tune, decay)
 
 
 def tom(v: float, tune: float = 1.0, decay: float = 1.0,

@@ -176,10 +176,10 @@ class JamMode:
 
     @staticmethod
     def _chokable_table(kit_idx: int) -> list[bool]:
-        # which pads may grab-choke: only voices in a choke group
+        # which pads may grab-choke: cymbals ring over each other, hats also share a pedal
         # (cymbals, hats) — grabbing a kick or snare means nothing
         pads = kits.KITS[kit_idx]["pads"]
-        return [0 <= i < len(pads) and pads[i].get("group", -1) >= 0
+        return [0 <= i < len(pads) and pads[i]["grab"]
                 for i in range(16)]
 
     def _xtalk(self, idx: int, slope: float, now: float):

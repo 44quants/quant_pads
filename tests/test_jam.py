@@ -564,9 +564,18 @@ class KitIntegrityTest(unittest.TestCase):
     def test_acoustic_start_and_independent_cymbals(self):
         pads = kits.KITS[make_jam()._kit]["pads"]
         self.assertIs(pads[1]["fn"], synth.ride_acoustic)
-        self.assertNotEqual(pads[0]["group"], pads[1]["group"])
         for pad in pads[:2]:
-            self.assertGreaterEqual(pad["group"], 0)
+            self.assertEqual(pad["group"], -1)
+            self.assertTrue(pad["grab"])
+
+    def test_recorded_plates_have_prompt_attacks_and_long_tails(self):
+        for fn in (synth.cymbal_acoustic, synth.ride_acoustic):
+            for plate in (0, 1):
+                for v in (0.32, 0.62, 1):
+                    x = fn(v, plate=plate)
+                    self.assertGreater(np.max(np.abs(x[:480])), 0.05)
+                    self.assertGreater(np.std(x[synth.SR:2*synth.SR]), 0.001)
+                    self.assertLess(np.max(np.abs(x[-48:])), 0.002)
 
     def test_room_has_unit_energy(self):
         self.assertAlmostEqual(float(np.linalg.norm(synth._ROOM)), 1.0, places=5)

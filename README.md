@@ -212,8 +212,11 @@ the workspace controller.
 
 ## Jam mode
 
-Jam starts on **C · ACOUSTIC**. All eight groups synthesize each strike
-locally. Hold **SHIFT** to see the sounds in their physical positions.
+Jam starts on **C · ACOUSTIC**. The kits combine synthesized drums
+with recorded crashes, stick strikes and hi-hats from the
+[Versilian Community Sample Library](https://github.com/sgossner/VCSL).
+All sounds are bundled for offline use. Repeated ride and crash strokes
+can overlap. In DynVel, hold the pad to mute its ringing strokes. Hold **SHIFT** to see the sounds in their physical positions.
 
 | Group | Sound | Try this |
 |---|---|---|

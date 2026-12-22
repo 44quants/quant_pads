@@ -414,12 +414,10 @@ of them reverts to the "computer sound" the user complained about:
   Snare velocity split is measured fact: soft = mode-dominated/tonal,
   hard = noise-dominated. The cables are impact chatter (`_rattle`),
   not smooth noise.
-- **Acoustic metals are shaped noise, not square combs**: `cymbal`/
-  `hat` stay for the machine kits (correct 808 model), but the
-  natural kits use `cymbal_acoustic`/`hat_acoustic` — dense
-  inharmonic modes (664 spectral peaks vs the comb's 30), per-mode
-  excitation randomized per hit, band-dependent decay. Fresh noise
-  realization per hit = round-robin for free.
+- **Recorded metals** use the bundled VCSL bank, preloaded at import.
+  Keep both velocity takes of each plate the same length for blending.
+  Crash/ride grab eligibility is independent of choke group. A shared
+  group would cut off the previous stroke on each new ride hit.
 - **Room baked at render time**: `_room_ir` + `roomify_attack` —
   convolution is linear so per-voice convolution IS the shared room;
   windowed to the first 150ms because room under a ring-out tail is

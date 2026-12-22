@@ -68,3 +68,22 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Versilian Community Sample Library — CC0 1.0
+
+The cymbal recordings in `src/quant_pads/metals.npz` come from
+[Versilian Studios and VCSL contributors](https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Idiophones/Struck%20Idiophones).
+The [CC0 dedication](src/quant_pads/CC0-1.0.txt) is bundled.
+
+Source WAVs in bank index order (0 through 3)
+
+- crash — Suspended Cymbal 1 and 2, `susCymb{1,2}_hit_f1`, then
+  `susCymb{1,2}_hit_fff1`.
+- ride — Suspended Cymbal 1 and 2, `susCymb{1,2}_hit_stick_mp1`,
+  then `susCymb1_hit_stick_f1` and `susCymb2_hit_stick_mf1`.
+- closed — Hi-Hat Cymbal, `HiHat_HitC_v{2,4}_rr{1,2}_Mid`.
+- open — Hi-Hat Cymbal, `HiHat_HitLoose_rr{1,2}_Mid`, then
+  `HiHat_HitO_rr{1,2}_Mid`.
+
+Converted to 48 kHz mono 16-bit PCM, high-pass filtered, onset trimmed,
+enveloped, faded and peak normalized for live playback.
