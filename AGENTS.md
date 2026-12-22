@@ -504,3 +504,11 @@ transform cost several-fold (this mistake was made twice).
   edits stay per physical pad. Both hands use the same hat choke group.
 - Check active PipeWire errors with `pw-top -b -n 3`. The first sample
   can show C with rate and quantum zero even during healthy playback.
+
+## Jam startup crackle
+
+- Test from the first frame with the splash and normal LCD rendering
+  running alongside the mixer. An audio-only test missed this. The static
+  logo used to cost 18 ms per frame and caused 20 ms delivery gaps.
+  Precompute before playback and keep Jam's thread switch interval below
+  the 4 ms prefill. Restore it on exit or a failed start.

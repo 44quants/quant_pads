@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 import threading
 import time
 import tomllib
@@ -124,6 +125,12 @@ class JamMode:
         self.dev = dev
         self.font_s = font_s
         self.font = font
+        # Build the static splash before playback. Rasterizing it on every
+        # frame holds the GIL longer than the mixer’s entire prefill.
+        logo = lcd.Canvas()
+        self._paint_logo(logo)
+        self._logo = bytes(logo.buf)
+        self._switch_interval = None
         self.engine = engine.Engine()
         self._kit = kits.DEFAULT_KIT
         self._chokable = self._chokable_table(self._kit)
@@ -167,10 +174,28 @@ class JamMode:
         # drive is a sound-design choice like the pad edits — it
         # survives mode trips within the session
         self.engine.master = self._cfg["master"] * self._drive
-        self.engine.start()
+        # CPython's 5 ms default can hold the mixer off longer than the
+        # 4 ms prefill when drawing screens. Only change it while jamming.
+        if self._switch_interval is None:
+            self._switch_interval = sys.getswitchinterval()
+            sys.setswitchinterval(min(self._switch_interval, 0.0005))
+        try:
+            if not self.engine.start():
+                self._restore_interval()
+        except Exception:
+            self._restore_interval()
+            raise
+
+    def _restore_interval(self):
+        if self._switch_interval is not None:
+            sys.setswitchinterval(self._switch_interval)
+            self._switch_interval = None
 
     def exit(self) -> None:
-        self.engine.stop()
+        try:
+            self.engine.stop()
+        finally:
+            self._restore_interval()
 
     # -- input -------------------------------------------------------------------
 
@@ -742,6 +767,10 @@ class JamMode:
             c.text(4, 52, "knobs 1-6 edit last hit", self.font_s)
 
     def draw_splash_left(self, c: lcd.Canvas) -> None:
+        c.buf[:] = self._logo
+
+    @staticmethod
+    def _paint_logo(c: lcd.Canvas) -> None:
         """Graffiti JAM filling the whole screen: chunky italic block
         letters with a hard 3D extrusion — at 1bpp depth reads only
         through a separating dark gap, so the word is composed as a
@@ -779,12 +808,14 @@ class JamMode:
         # spray mist: sparse deterministic aerosol around the word
         xs = [p[0] for p in shape]
         ys = [p[1] for p in shape]
+        left, right = min(xs) - 30, max(xs) + 30
+        top, bottom = min(ys) - 16, max(ys) + 22
         for yy in range(lcd.HEIGHT):
             for xx in range(lcd.WIDTH):
                 if (xx * 31 + yy * 17 + xx * yy) % 211 < 2 \
                         and (xx, yy) not in dil \
-                        and min(xs) - 30 < xx < max(xs) + 30 \
-                        and min(ys) - 16 < yy < max(ys) + 22:
+                        and left < xx < right \
+                        and top < yy < bottom:
                     c.set(xx, yy, True)
 
     def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
