@@ -523,3 +523,13 @@ transform cost several-fold (this mistake was made twice).
   be followed by a much steeper rise. Reconsider for at most 4 ms with
   another 0.045 rise and the original crosstalk ratio, even if the
   neighboring hit ages out. Never queue a second hit after acceptance.
+
+## EQ output routing
+
+- QP EQ can be healthy and unmuted while sending audio to the wrong
+  device. The long-lived daemon had target.object set to onboard IEC958
+  even though the direct default was the MG-XU. Check the actual sink of
+  effect_output.qp_eq via pactl sink-inputs and move only that stream.
+  Match Pulse indices to pactl sinks, never to PipeWire node IDs.
+- The app's mode worker serializes enter/exit. Keep EQ routing on it so
+  an unfinished audio enter cannot change the default after exit.

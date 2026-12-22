@@ -131,9 +131,9 @@ class AudioMode:
 
     def enter(self) -> None:
         self.spectrum.start()
-        # route() runs ensure() first, which can block seconds while
-        # the fc daemon comes up — keep it off the HID reader thread
-        threading.Thread(target=self.eq.route, daemon=True).start()
+        # App's mode worker already runs off the HID reader. Keep route
+        # ordered with exit so a slow start cannot steal Jam's default.
+        self.eq.route()
 
     def exit(self) -> None:
         self.spectrum.stop()

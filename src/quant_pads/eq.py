@@ -30,6 +30,7 @@ BANDS = (
     ("eq_band_8", 16000.0, "bq_highshelf", "16K"),
 )
 IN_NODE = "effect_input.qp_eq"
+OUT_NODE = "effect_output.qp_eq"
 CONF_PATH = os.path.expanduser("~/.config/quant_pads/eq-filter-chain.conf")
 DEFAULT_SINK_FALLBACK = "alsa_output"   # name prefix for a real sink
 
@@ -38,8 +39,10 @@ def _default_sink() -> str:
     out = _run(["pactl", "get-default-sink"]).strip()
     if out and out != IN_NODE:
         return out
-    # pactl down or EQ already default — never point the EQ at itself,
-    # that feeds output into input
+    if out == IN_NODE:
+        _, attached = _output_link()
+        if attached and attached != IN_NODE:
+            return attached
     return _hw_sink()
 
 
@@ -82,7 +85,7 @@ context.modules = [
                 media.class = Audio/Sink
             }}
             playback.props = {{
-                node.name    = "effect_output.qp_eq"
+                node.name    = "{OUT_NODE}"
                 node.passive = true
                 {f'target.object = "{target}"' if target else ""}
             }}
@@ -95,7 +98,7 @@ context.modules = [
 def _run(cmd: list[str], timeout: float = 4.0) -> str:
     try:
         return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout).stdout
+                              timeout=timeout, env={**os.environ, "LC_ALL": "C"}).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -132,6 +135,26 @@ def _hw_sink() -> str:
                 and prio > best_p:
             best, best_p = name, prio
     return best
+
+
+def _sinks() -> dict[str, str]:
+    # Pulse indices are a different namespace from pw-dump node IDs.
+    lines = _run(["pactl", "list", "short", "sinks"]).splitlines()
+    return {row[0]: row[1] for row in map(str.split, lines) if len(row) >= 2}
+
+
+def _output_link(sinks: dict[str, str] | None = None) -> tuple[str, str]:
+    """The EQ playback stream index and the sink it actually feeds."""
+    if sinks is None:
+        sinks = _sinks()
+    try:
+        streams = json.loads(_run(["pactl", "-f", "json", "list", "sink-inputs"]) or "[]")
+    except json.JSONDecodeError:
+        return "", ""
+    for stream in streams:
+        if stream.get("properties", {}).get("node.name") == OUT_NODE:
+            return str(stream["index"]), sinks.get(str(stream.get("sink")), "")
+    return "", ""
 
 
 class FilterEQ:
@@ -185,6 +208,33 @@ class FilterEQ:
         self._id = nid
         return nid
 
+    def _destination(self, sinks: dict[str, str]) -> str:
+        if self._prev_sink and self._prev_sink in sinks.values():
+            return self._prev_sink
+        return _hw_sink()
+
+    def _connect(self, sinks: dict[str, str], target: str) -> bool:
+        # The daemon outlives both mode changes and USB reconnects.
+        # Its saved target.object can point at yesterday's sound card.
+        if not target or target == IN_NODE:
+            return False
+        index, attached = _output_link(sinks)
+        if not index:
+            # The input sink can appear before the playback stream.
+            time.sleep(0.08)
+            index, attached = _output_link()
+            if not index:
+                return False
+        if attached == target:
+            return True
+        _run(["pactl", "move-sink-input", index, target])
+        for _ in range(5):
+            if _output_link()[1] == target:
+                print(f"eq: output {attached} -> {target}", flush=True)
+                return True
+            time.sleep(0.04)
+        return False
+
     def route(self) -> None:
         """Point the session default at the EQ input so desktop audio
         flows through the chain — and remember where to hand it back.
@@ -200,9 +250,13 @@ class FilterEQ:
             return
         if cur != IN_NODE:
             self._prev_sink = cur
-            _run(["pactl", "set-default-sink", IN_NODE])
-            print(f"eq: session audio -> {IN_NODE} (was {cur})",
-                  flush=True)
+        sinks = _sinks()
+        target = self._destination(sinks)
+        if not self._connect(sinks, target):
+            print("eq: output unavailable, keeping direct playback", flush=True)
+            if cur == IN_NODE:
+                self.unroute()
+            return
         # loudness lives on the physical sink: omarchy-audio-output-sink
         # resolves effect_input.* -> effect_output.* -> the sink below,
         # so the keys/OSD write hardware volume. The EQ input must stay
@@ -213,11 +267,16 @@ class FilterEQ:
         _run(["pactl", "set-sink-volume", IN_NODE, "100%"])
         _run(["pactl", "set-sink-mute", IN_NODE, "0"])
 
+        if cur != IN_NODE:
+            _run(["pactl", "set-default-sink", IN_NODE])
+            print(f"eq: session audio -> {IN_NODE} (was {cur})",
+                  flush=True)
+
     def unroute(self) -> None:
         """Hand the session default back to hardware."""
         if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
             return
-        name = self._prev_sink or _hw_sink()
+        name = self._destination(_sinks())
         if name:
             _run(["pactl", "set-default-sink", name])
             print(f"eq: session audio -> {name}", flush=True)
@@ -230,7 +289,7 @@ class FilterEQ:
         """
         if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
             return
-        name = _hw_sink()
+        name = self._destination(_sinks())
         if not name:
             return
         vols = _sink_volumes(IN_NODE)
@@ -260,15 +319,14 @@ class FilterEQ:
         return True
 
     def recover_default(self) -> None:
-        """If qp_eq is still the default after its node died, hand the
-        default back to hardware — WirePlumber usually beats us to it,
-        but a stale default name leaves apps silent."""
-        if self._find() is not None:
-            return
+        """Repair a stale output link or bypass an unusable EQ."""
         if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:
             return
-        name = _hw_sink()
-        if name:
-            _run(["pactl", "set-default-sink", name])
-            print(f"eq: {IN_NODE} gone — default -> {name}",
-                  flush=True)
+        sinks = _sinks()
+        if not sinks:
+            return  # A failed query is not evidence that the route died.
+        target = self._destination(sinks)
+        if IN_NODE in sinks.values() and self._connect(sinks, target):
+            return
+        if target:
+            self.unroute()
