@@ -175,11 +175,9 @@ class JamMode:
         self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
-        # FixVel is the default mode: edge-triggered full-level pads —
-        # fast finger drumming where nothing may be eaten. DynVel is
-        # the expressive mode: continuous pressure response. The
-        # PAD MODE button toggles; session-only, always starts fixed.
-        self._padmode = "fix"
+        # Start each session with continuous dynamics. PAD MODE toggles
+        # fixed velocity and keeps the choice across mode changes.
+        self._padmode = "dyn"
         self._prev_p = [0.0] * 16
         self._recent: list[tuple[float, int, float]] = []  # xtalk feed
         self._drive = 1.0            # knob-7 master drive, session-only
@@ -709,12 +707,12 @@ class JamMode:
                 self.dev.set_group_rgb(gi, 0, 0, 0)
 
     def update_buttons(self) -> None:
-        # PAD MODE lit = DynVel active. The LED is single-color
+        # PAD MODE lit = FixVel active. The LED is single-color
         # hardware — white is the only cyan it knows. Values are raw
         # LED counts (CONTROL idles at 30): half of that is a clear
         # but unobtrusive indicator.
         self.dev.set_button_led("pad_mode",
-                                35 if self._padmode == "dyn" else 0)
+                                35 if self._padmode == "fix" else 0)
         # transport/display LEDs belong to the control and audio
         # modes — whatever they last lit would otherwise stay frozen
         # on the unit for the whole jam session (the green PLAY glow

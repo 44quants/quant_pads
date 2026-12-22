@@ -20,8 +20,6 @@ from quant_pads import engine, jam, kits, synth
 def make_jam(padmode="dyn"):
     dev = mock.MagicMock()
     j = jam.JamMode(dev, None, None)
-    # the hardware default is FixVel; most of this suite exercises the
-    # dynamic-velocity pipeline, so tests opt into it explicitly
     j._padmode = padmode
     return j
 
@@ -443,25 +441,25 @@ class PadModeTest(unittest.TestCase):
         self.j.on_pressure(idx, rest)
         time.sleep(self.dt)
 
-    def test_fix_is_default(self):
+    def test_dyn_is_default(self):
         j = jam.JamMode(mock.MagicMock(), None, None)
-        self.assertEqual(j._padmode, "fix")
+        self.assertEqual(j._padmode, "dyn")
 
     def test_padmode_button_toggles(self):
-        self.assertEqual(self.j._padmode, "fix")
-        self.j.on_button("pad_mode", True)
-        self.assertEqual(self.j._padmode, "dyn")
-        self.j.on_button("pad_mode", True)
-        self.assertEqual(self.j._padmode, "fix")
+        j = jam.JamMode(mock.MagicMock(), None, None)
+        for expected in ("fix", "dyn"):
+            j.on_button("pad_mode", True)
+            j.on_button("pad_mode", False)
+            self.assertEqual(j._padmode, expected)
 
     def test_padmode_led_follows_mode(self):
         dev = mock.MagicMock()
         j = jam.JamMode(dev, None, None)
-        j.update_buttons()
-        dev.set_button_led.assert_any_call("pad_mode", 0)
-        j.on_button("pad_mode", True)
-        j.update_buttons()
-        dev.set_button_led.assert_any_call("pad_mode", 35)
+        for expected in (0, 35, 0):
+            dev.reset_mock()
+            j.update_buttons()
+            dev.set_button_led.assert_any_call("pad_mode", expected)
+            j.on_button("pad_mode", True)
 
     def test_transport_leds_dark_in_jam(self):
         # play/rec/erase belong to control/audio — in jam they must

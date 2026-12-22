@@ -250,7 +250,7 @@ include [Roland on 808 and 909 design](https://articles.roland.com/designing-cus
 [Native Instruments on boom bap](https://blog.native-instruments.com/6-iconic-sounds-of-the-90s/)
 and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/service/downloads/catalog-archive/catalogs/2020_MPE_Catalog.pdf#page=141).
 
-- **PAD MODE** lights up for **DynVel**. Try a snare roll from a
+- Jam starts in **DynVel** with **PAD MODE** unlit. Try a snare roll from a
   whisper to a full accent. Each hit responds continuously to how far
   the pad moves above your resting finger (75%) and how fast the
   pressure rises (25%). On instruments with soft and hard recordings,
@@ -261,8 +261,8 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   after the attack doesn't raise the volume of a ringing sound.
 - **Cymbal grab** works in DynVel. Lift after the strike, then press
   firmly for about 90 ms to mute it. A closed hat also cuts off an open hat.
-- **FixVel** (button unlit, the default) keeps a fixed strike level and
-  disables grab choke.
+- Press **PAD MODE** to enable **FixVel**. The button lights up, strike
+  level stays fixed and grab choke is disabled. Press again for DynVel.
 
 - **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
   snappy/noise, drive, pan — endless-encoder offsets per kit per pad,

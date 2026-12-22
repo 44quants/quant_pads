@@ -377,7 +377,7 @@ simulator tests, don't just eyeball it:
 
 ## Pad modes (FixVel/DynVel)
 
-- FixVel is the DEFAULT: edge-triggered at st.smooth+STRIKE_P where
+- FixVel is edge-triggered at st.smooth+STRIKE_P where
   smooth is the RATE-LIMITED tracker described in the trigger-logic
   section above — NOT the running pressure minimum and NOT the EMA
   baseline (both journal-verified machine-gun machines; an earlier
@@ -395,7 +395,7 @@ simulator tests, don't just eyeball it:
   the mixer. Only the next HID report within 2 ms may raise that velocity.
   Never wait on the HID or mixer thread. Some paired VCSL takes have
   unequal lengths (conga, quinto, tumba), so blend with zero extension.
-- PAD MODE button toggles, LED lit = DynVel. The button LED is
+- DynVel is the default. PAD MODE toggles FixVel, LED lit = FixVel. The button LED is
   single-color hardware — cyan is physically impossible.
 - jam.toml keys: fixed_velocity, slope_ref, vel_gamma. The former
   layer_soft/mid/hard keys are ignored.
