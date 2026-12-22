@@ -46,7 +46,6 @@ import argparse
 import glob
 import math
 import os
-import queue
 import random
 import re
 import signal
@@ -356,7 +355,7 @@ class App:
                      if jam else None)
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
-        self._mode_q: queue.Queue = queue.Queue()
+        self._mode_changed = threading.Event()
         threading.Thread(target=self._mode_worker,
                          daemon=True).start()
         self._splash_until = 0.0                 # mode-switch splash
@@ -631,18 +630,37 @@ class App:
                 "games": self._games}.get(name)
 
     def _mode_worker(self) -> None:
-        """Runs mode enter/exit off the HID reader thread; the queue
-        serializes rapid switches in press order."""
+        """Serialize lifecycle calls, skipping destinations already passed."""
+        active = "control"
         while True:
-            old, new = self._mode_q.get()
+            self._mode_changed.wait()
+            self._mode_changed.clear()
+            if active == self._mode:
+                continue
+            old = self._mode_objs(active)
+            if old is not None:
+                try:
+                    old.exit()
+                except Exception as e:
+                    print(f"mode exit {active}: {e}", file=sys.stderr, flush=True)
+            # More presses may have arrived during teardown. The HID
+            # reader counts every step, this thread only needs the result.
+            self._mode_changed.clear()
+            active = self._mode
+            obj = self._mode_objs(active)
             try:
-                for name, fn in ((old, "exit"), (new, "enter")):
-                    obj = self._mode_objs(name)
-                    if obj is not None:
-                        getattr(obj, fn)()
+                if active == "audio":
+                    obj.enter(wanted=lambda: self._mode == "audio")
+                    # An interrupted route may have returned just as a
+                    # second press selected Audio again. Reconcile from
+                    # a clean state even for that round trip.
+                    if self._mode_changed.is_set():
+                        obj.exit()
+                        active = "control"
+                elif obj is not None:
+                    obj.enter()
             except Exception as e:
-                print(f"mode worker: {e}",
-                      file=sys.stderr, flush=True)
+                print(f"mode enter {active}: {e}", file=sys.stderr, flush=True)
 
     def _switch_mode(self, direction: int = 1) -> None:
         """CONTROL button: cycle the enabled modes. SHIFT+CONTROL
@@ -672,12 +690,8 @@ class App:
             except Exception:
                 pass
         print(f"mode -> {self._mode}", file=sys.stderr, flush=True)
-        # enter/exit join the spectrum thread (~1s) — that must NOT
-        # run on the HID reader thread: while it's blocked the
-        # kernel report queue overflows, and a press+release inside
-        # the window nets a zero state diff -> the press is eaten.
-        # The worker serializes rapid switches in press order.
-        self._mode_q.put((old, self._mode))
+        # Never block the HID reader on audio processes or screen teardown.
+        self._mode_changed.set()
 
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:

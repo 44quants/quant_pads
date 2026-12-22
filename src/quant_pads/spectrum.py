@@ -250,7 +250,7 @@ class SpectrumAnalyzer:
             p = self._proc = self._spawn()
             if p is None:
                 self.available = False
-                time.sleep(3.0)
+                self._stop.wait(3.0)
                 continue
             self.available = True
             buf = b""
@@ -313,7 +313,7 @@ class SpectrumAnalyzer:
                     p.kill()
                 except OSError:
                     pass
-            time.sleep(1.0)
+            self._stop.wait(1.0)
 
     # -- bands ----------------------------------------------------------------
 

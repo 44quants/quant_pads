@@ -533,3 +533,10 @@ transform cost several-fold (this mistake was made twice).
   Match Pulse indices to pactl sinks, never to PipeWire node IDs.
 - The app's mode worker serializes enter/exit. Keep EQ routing on it so
   an unfinished audio enter cannot change the default after exit.
+
+## Fast CONTROL switching
+
+- The HID reader counts every press. The mode worker owns the active
+  lifecycle and rechecks the requested mode after teardown. Never replay
+  a backlog of intermediate audio routes. Spectrum retry delays must
+  use stop.wait() or every Audio exit pays a full second after parec dies.

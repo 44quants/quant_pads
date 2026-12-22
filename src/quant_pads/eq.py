@@ -189,7 +189,7 @@ class FilterEQ:
             print(f"eq: cannot start pipewire -c: {e}",
                   flush=True)
 
-    def ensure(self) -> int | None:
+    def ensure(self, wanted=None) -> int | None:
         """Return the EQ input node id, spawning the daemon if needed.
 
         Never touches the session default by itself — routing is
@@ -203,7 +203,9 @@ class FilterEQ:
             self._spawn_daemon()
             deadline = time.time() + 4.0
             while time.time() < deadline and nid is None:
-                time.sleep(0.3)
+                if wanted is not None and not wanted():
+                    return None
+                time.sleep(0.05)
                 nid = self._find()
         self._id = nid
         return nid
@@ -235,7 +237,7 @@ class FilterEQ:
             time.sleep(0.04)
         return False
 
-    def route(self) -> None:
+    def route(self, wanted=None) -> None:
         """Point the session default at the EQ input so desktop audio
         flows through the chain — and remember where to hand it back.
 
@@ -243,7 +245,7 @@ class FilterEQ:
         daemon restart never steals the default, and outside the mode
         no audio depends on the EQ chain surviving.
         """
-        if self.ensure() is None:
+        if self.ensure(wanted) is None or (wanted is not None and not wanted()):
             return
         cur = _run(["pactl", "get-default-sink"]).strip()
         if not cur:
@@ -267,7 +269,7 @@ class FilterEQ:
         _run(["pactl", "set-sink-volume", IN_NODE, "100%"])
         _run(["pactl", "set-sink-mute", IN_NODE, "0"])
 
-        if cur != IN_NODE:
+        if cur != IN_NODE and (wanted is None or wanted()):
             _run(["pactl", "set-default-sink", IN_NODE])
             print(f"eq: session audio -> {IN_NODE} (was {cur})",
                   flush=True)

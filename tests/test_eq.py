@@ -75,3 +75,9 @@ class RoutingTest(unittest.TestCase):
         self.eq.recover_default()
         self.eq.unroute()
         self.assertEqual(self.writes, [])
+
+    def test_no_late_default_change_after_another_press(self):
+        self.eq.route(wanted=lambda: self.output == "66")
+        self.assertEqual(self.output, "1145")
+        self.assertEqual(self.default, "usb")
+        self.assertNotIn(["set-default-sink", eq.IN_NODE], self.writes)

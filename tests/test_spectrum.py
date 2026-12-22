@@ -66,3 +66,18 @@ class AttachedSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModeExitTest(unittest.TestCase):
+    def test_stop_interrupts_capture_retry(self):
+        for process in (None, mock.Mock()):
+            analyzer = spectrum.SpectrumAnalyzer()
+
+            def spawn():
+                analyzer._stop.set()
+                return process
+
+            with mock.patch.object(analyzer, "_spawn", spawn), \
+                    mock.patch.object(spectrum.time, "sleep") as sleep:
+                analyzer._run()
+                sleep.assert_not_called()

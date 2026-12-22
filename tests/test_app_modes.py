@@ -6,6 +6,7 @@ backward. App is far too heavy to construct (device, hyprland, MPRIS),
 so _switch_mode runs unbound against a stub namespace — the method's
 whole world is a handful of attributes."""
 
+import threading
 import types
 import unittest
 
@@ -20,7 +21,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
         _pad_held={}, _jog_dir=0, _jog_down=False, _jog_dirty=False,
         _dictation=False,
     )
-    st._mode_q = types.SimpleNamespace(put=lambda item: None)
+    st._mode_changed = threading.Event()
     return st
 
 
@@ -124,3 +125,45 @@ class SplashPrecedenceTest(unittest.TestCase):
         app_mod.App.update_screens(st)
         self.assertIn("stats", calls)
         self.assertNotIn("splash", calls)
+
+
+class RapidSwitchTest(unittest.TestCase):
+    def test_skip_intermediate_modes_during_teardown(self):
+        st = make_stub(modes=app_mod.MODE_ORDER)
+        calls = []
+
+        def exit_audio():
+            calls.append("exit audio")
+            switch(st)  # Jam -> Games while teardown runs
+
+        st._audio = types.SimpleNamespace(
+            enter=lambda wanted: calls.append("enter audio"), exit=exit_audio)
+        st._jam = types.SimpleNamespace(enter=lambda: calls.append("enter jam"))
+        st._games = types.SimpleNamespace(enter=lambda: calls.append("enter games"))
+        st._mode_objs = lambda name: app_mod.App._mode_objs(st, name)
+        steps = iter((1, 1))
+        st._mode_changed.wait = lambda: switch(st, next(steps))
+        with self.assertRaises(StopIteration):
+            app_mod.App._mode_worker(st)
+        self.assertEqual(calls, ["enter audio", "exit audio", "enter games"])
+
+    def test_back_to_audio_during_cancelled_entry(self):
+        st = make_stub()
+        calls = []
+
+        def enter(wanted):
+            calls.append("enter")
+            if len(calls) == 1:
+                switch(st)
+                self.assertFalse(wanted())
+                switch(st, -1)
+
+        st._audio = types.SimpleNamespace(enter=enter, exit=lambda: calls.append("exit"))
+        st._jam = st._games = None
+        st._mode_objs = lambda name: app_mod.App._mode_objs(st, name)
+        switch(st)
+        steps = iter((1, 2))
+        st._mode_changed.wait = lambda: next(steps)
+        with self.assertRaises(StopIteration):
+            app_mod.App._mode_worker(st)
+        self.assertEqual(calls, ["enter", "exit", "enter"])

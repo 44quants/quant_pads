@@ -129,11 +129,11 @@ class AudioMode:
 
     # -- lifecycle --------------------------------------------------------------
 
-    def enter(self) -> None:
+    def enter(self, wanted=None) -> None:
         self.spectrum.start()
         # App's mode worker already runs off the HID reader. Keep route
         # ordered with exit so a slow start cannot steal Jam's default.
-        self.eq.route()
+        self.eq.route(wanted=wanted)
 
     def exit(self) -> None:
         self.spectrum.stop()
