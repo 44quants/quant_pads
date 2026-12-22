@@ -369,7 +369,7 @@ simulator tests, don't just eyeball it:
   A suppression that eats real doubles is worse than the phantom.
   Every suppression is logged (`jam xtalk:`) with both slopes and
   dt — that stream is the calibration data for tuning the constants.
-  Sparse-history strikes get an estimated slope (p/0.0015), not 0 —
+  Sparse-history strikes use the pressure change over 1.5ms —
   a zero slope makes the hardest hits invisible as references.
 - Test-choreography trap: simultaneous-pad scenarios must interleave
   the pressure feeds in lockstep; sequential feeding inflates the
@@ -512,3 +512,14 @@ transform cost several-fold (this mistake was made twice).
   logo used to cost 18 ms per frame and caused 20 ms delivery gaps.
   Precompute before playback and keep Jam's thread switch interval below
   the 4 ms prefill. Restore it on exit or a failed start.
+
+## Missed hits and duplicate strikes
+
+- The HID decoder forwards only one zero at lift. After a zero followed
+  by silence longer than the history window, discard stale rest pressure.
+  A report gap during a hold is different. Use displacement from the last
+  pressure, or DynVel can turn a resting finger into another strike.
+- Only a sounded hit starts the 35 ms guard. A rejected first crossing can
+  be followed by a much steeper rise. Reconsider for at most 4 ms with
+  another 0.045 rise and the original crosstalk ratio, even if the
+  neighboring hit ages out. Never queue a second hit after acceptance.

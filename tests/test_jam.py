@@ -66,6 +66,92 @@ class ColdStartTest(unittest.TestCase):
         self.assertAlmostEqual(sys.getswitchinterval(), original)
 
 
+class StrikeRecoveryTest(unittest.TestCase):
+    """Replay report times, including the MK2's silence after one zero."""
+    def setUp(self):
+        clock = mock.patch.object(jam.time, "monotonic")
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.now = 10.0
+
+    def start_pad(self, mode):
+        self.j = make_jam(mode)
+        self.j._cfg.update(debug_velocity=False, slope_ref=460, vel_gamma=0.6)
+        self.hits = []
+        self.j._fire = lambda pad, vel, when: self.hits.append(pad)
+
+    def reports(self, *values, pad=12):
+        for p in values:
+            self.now += 1 / 750
+            self.clock.return_value = self.now
+            self.j.on_pressure(pad, p)
+
+    def test_quiet_hit_after_lift_from_lean(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(*([0.38] * 350), 0)
+            self.now += 0.18
+            self.reports(0.09, 0.14, 0.04, 0)
+            self.assertEqual(self.hits, [12, 12], mode)
+
+    def test_slow_contact_followed_by_fast_attack(self):
+        self.start_pad("fix")
+        self.reports(0, 0.015, 0.03, 0.045, 0.07, 0.32, 0.62, 0.24, 0)
+        self.assertEqual(self.hits, [12])
+
+    def test_weak_onset_in_crash_kick_pair(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(0.68, pad=0)
+            self.reports(0.09, 0.42, 0.83, 0.28, 0)
+            self.assertEqual(self.hits, [0, 12], mode)
+
+    def test_vibration_does_not_lock_out_following_kick(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(0.68, pad=0)
+            self.reports(0.09, 0.1, 0.07, 0)
+            self.assertEqual(self.hits, [0])
+            self.now += 0.015
+            self.reports(0.45, 0.8, 0)
+            self.assertEqual(self.hits, [0, 12], mode)
+
+    def test_shake_and_slow_settling_never_become_hits(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(0.68, pad=0)
+            self.reports(0.09, 0.105, 0.12, 0.13, 0.14, 0.13,
+                         *([0.13, 0.115, 0.14] * 100), 0)
+            self.assertEqual(self.hits, [0], mode)
+
+    def test_gap_with_finger_down_is_not_a_release(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(*([0.38] * 350))
+            self.now += 0.18
+            self.reports(0.39, 0.38, 0.37, 0)
+            self.assertEqual(self.hits, [12], mode)
+
+    def test_crosstalk_ratio_survives_window_boundary(self):
+        for mode in ("fix", "dyn"):
+            self.start_pad(mode)
+            self.reports(0.72, pad=0)
+            self.now += 0.010
+            self.reports(0.09, 0.15, 0.17, 0.02, 0)
+            self.assertEqual(self.hits, [0], mode)
+
+    def test_roll_with_bounce_on_every_pad(self):
+        for mode in ("fix", "dyn"):
+            for pad in range(16):
+                self.start_pad(mode)
+                for _ in range(12):
+                    self.reports(0.24, 0.65, 0.19, 0, pad=pad)
+                    self.now += 0.011
+                    self.reports(0.14, 0.08, 0, pad=pad)
+                    self.now += 0.03
+                self.assertEqual(self.hits, [pad] * 12, (mode, pad))
+
+
 class VelocityCaptureTest(unittest.TestCase):
     def setUp(self):
         self.j = make_jam()

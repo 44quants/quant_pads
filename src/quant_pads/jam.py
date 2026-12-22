@@ -102,7 +102,8 @@ FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
 class _PadState:
     __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
                  "grabbed", "peak", "tail_clear", "baseline",
-                 "stable_ref", "stable_since", "smooth", "smooth_at")
+                 "stable_ref", "stable_since", "smooth", "smooth_at",
+                 "pending")
 
     def __init__(self):
         self.hist: list[tuple[float, float]] = []
@@ -117,6 +118,7 @@ class _PadState:
         self.stable_since = 0.0
         self.smooth = 0.0
         self.smooth_at = 0.0
+        self.pending: tuple[float, float, float] | None = None
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
@@ -249,7 +251,12 @@ class JamMode:
         # convergence window. Both bugs were measured, not theorized.
         # Updates happen here at entry: anywhere later the re-arm
         # early-return skips them exactly when pressure is low.
-        if st.smooth_at:
+        # The MK2 sends a single zero on release, then no idle samples.
+        # A long lean must not leave the next touch below a frozen edge.
+        # A gap alone (without that zero) is not evidence of release.
+        if prev_p == 0 and now - st.smooth_at > HIST_MS / 1000:
+            st.smooth = st.baseline = st.stable_ref = st.stable_since = 0.0
+        elif st.smooth_at:
             cap = 5.0 * min(0.05, now - st.smooth_at)
             step = (p - st.smooth) * 0.05
             st.smooth += max(-cap, min(cap, step))
@@ -278,6 +285,7 @@ class JamMode:
         st.baseline += (p - st.baseline) * 0.01
         rearm = st.baseline + 0.35 * max(0.0, st.peak - st.baseline)
         if p <= max(RESET_P, rearm):
+            st.pending = None
             st.armed = True
             st.grabbed = False
             st.held_since = None
@@ -340,15 +348,25 @@ class JamMode:
                     self._flash[idx] = 0.35
         else:
             st.held_since = None
+        # A weak first report can be the beginning of a real strike.
+        # Only reconsider rejected onsets, for at most 4 ms and only on
+        # a further ballistic rise beyond the full noise band. Keep the
+        # original crosstalk requirement even if its window expires.
+        continuation = 0.0
+        if st.pending is not None:
+            start, initial, required = st.pending
+            if now - start > 0.004 or p < prev_p:
+                st.pending = None
+            else:
+                rise = p - initial
+                speed = rise / max(0.0015, now - start)
+                if rise < 0.045 or speed < required:
+                    return
+                st.pending = None
+                continuation = speed
+                st.armed = True
+
         if self._padmode == "fix":
-            # FixVel — the simple mode. Edge-triggered at the strike
-            # threshold: every touch that crosses it sounds, full
-            # level, no slope measurement, no floors. Edge — not
-            # level — is what makes resting pressure safe: a finger
-            # parked on the pad holds a constant level and never
-            # crosses anything, while even the fastest real strike
-            # always crosses upward. The retrigger guard alone keeps
-            # membrane bounce from machine-gunning doubles.
             # the edge references the fast-smoothed pressure — the
             # noise mean at whatever level the finger actually rests.
             # Two rejected alternatives, both journal-verified bugs:
@@ -363,7 +381,7 @@ class JamMode:
             # noise can't rise +STRIKE_P above its own mean, and slow
             # drift is chased upward by the edge itself.
             edge = st.smooth + STRIKE_P
-            if not st.armed or p < edge or prev_p >= edge:
+            if not st.armed or p < edge or (prev_p >= edge and not continuation):
                 return
             # the edge alone is not enough: resting pressure is not a
             # constant — muscles settle and correct, the running
@@ -401,9 +419,14 @@ class JamMode:
                 # nothing — samples can be dense yet older than the
                 # window, which is exactly how a fast first strike
                 # after idle presents.)
-                slope = p / 0.0015
-            if slope < float(self._cfg.get("fixvel_min_slope",
-                                           FIXVEL_MIN_SLOPE)):
+                # Even across a gap, a held finger's existing pressure
+                # is not part of the new impact.
+                slope = max(0.0, p - prev_p) / 0.0015
+            slope = max(slope, continuation)
+            minimum = float(self._cfg.get("fixvel_min_slope", FIXVEL_MIN_SLOPE))
+            if slope < minimum:
+                if now - st.fired_at >= RETRIG_S:
+                    st.pending = (now, p, minimum)
                 # slow drift/settle — never a strike. Not consuming
                 # anything: the pad stays armed, the retrigger
                 # guard unspent, so the real hit is never eaten.
@@ -415,20 +438,17 @@ class JamMode:
                 st.armed = False
                 return
             st.armed = False
-            st.fired_at = now
-            st.tail_clear = False
             vel = min(1.0, float(self._cfg.get("fixed_velocity", 1.0)))
             xt = self._xtalk(idx, slope, now)
             if xt is not None:
-                # board shake, not intention — the vibration consumed
-                # the pad's armed state (it was a real pressure event)
-                # but it must not sound. Logged: the suppression stream
-                # IS the calibration data for window/ratio tuning.
+                st.pending = (now, p, max(minimum, xt[2] * XTALK_RATIO))
                 if self._cfg.get("debug_velocity"):
                     print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
                           f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
                           f"dt={1000 * (now - xt[0]):.1f}ms", flush=True)
                 return
+            st.fired_at = now
+            st.tail_clear = False
             if self._cfg.get("debug_velocity"):
                 print(f"jam hit: pad{idx} FIXVEL slope={slope:.0f}/s "
                       f"vel={vel:.2f}", flush=True)
@@ -463,7 +483,9 @@ class JamMode:
             # doubt, as a fast strike over one report period.
             if len(st.hist) >= 2:
                 return
-            base_p, t0 = 0.0, now - 0.0015
+            # If the last report was nonzero, a gap may be a stalled
+            # reader under a resting finger. Require fresh displacement.
+            base_p, t0 = prev_p, now - 0.0015
         if p - base_p < 0.045:
             # noise floor: sensor jitter on a resting finger produces
             # 1-2-report rises of 0.01-0.03 total displacement — a
@@ -477,13 +499,13 @@ class JamMode:
             return
         st.armed = False
         since_last = now - st.fired_at
-        st.fired_at = now
         if self._cfg["velocity_mode"] == "peak":
+            st.fired_at = now
             st.tail_clear = False
             self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
             return
         dt = max(0.0008, now - t0)
-        slope = (p - base_p) / dt
+        slope = max(continuation, (p - base_p) / dt)
         vel = min(1.0, slope / self._cfg["slope_ref"])
         vel = vel ** self._cfg["vel_gamma"]
         floor = VEL_FLOOR
@@ -494,6 +516,8 @@ class JamMode:
             # double-tap lands firmer or later
             floor = max(floor, BOUNCE_VEL)
         fired = vel >= floor
+        if not fired:
+            st.pending = (now, p, FIXVEL_MIN_SLOPE)
         if fired:
             # three distinct layers — the velocity split you can
             # actually aim for mid-groove. The split reads the RAW
@@ -516,6 +540,7 @@ class JamMode:
             xt = self._xtalk(idx, slope, now)
             if xt is not None:
                 fired = False
+                st.pending = (now, p, max(FIXVEL_MIN_SLOPE, xt[2] * XTALK_RATIO))
                 if self._cfg.get("debug_velocity"):
                     print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
                           f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
@@ -525,6 +550,7 @@ class JamMode:
                   f"slope={slope:.0f}/s vel={vel:.2f}"
                   f"{'' if fired else ' (phantom)'}", flush=True)
         if fired:
+            st.fired_at = now
             st.tail_clear = False
             self._recent.append((now, idx, slope))
             self._fire(idx, vel, now)
