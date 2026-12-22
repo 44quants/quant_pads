@@ -30,7 +30,7 @@ import threading
 import time
 import tomllib
 
-from . import eq, hypr, lcd, mpris, spectrum
+from . import eq, hypr, lcd, mpris, robot, spectrum, ui
 
 BUTTONS_PATH = os.path.expanduser(
     "~/.config/quant_pads/audio_buttons.toml")
@@ -346,6 +346,8 @@ class AudioMode:
                     self._watch_track_until = 0.0
                 else:
                     self._pending_tid = tid
+                if meta != self._meta:
+                    self._scroll_at = now
                 self._meta = meta
                 self._playing = mpris.playing()
                 pos = mpris.position()
@@ -494,6 +496,7 @@ class AudioMode:
         """Paged display: smooth scrolling is unreadable at ~20Hz,
         so long text is shown word-wrapped a screen at a time
         (~2s per page)."""
+        text = lcd.display_text(text)
         maxw = w // (font.width + 1)
         if len(text) <= maxw:
             c.text(x, y, text, font)
@@ -528,14 +531,18 @@ class AudioMode:
         f = self.font_s
         meta = self._meta
         if not meta:
-            c.text(4, 28, "NO PLAYER", self.font)
+            robot.head(c, 46, 18, "idle", t, "shades", 0.5)
+            ui.label(c, 96, 13, 158, "NO PLAYER", self.font)
+            ui.label(c, 96, 39, 158, "Start a track", f)
             return
+        elapsed = max(0, t - getattr(self, "_scroll_at", 0))
         self._marquee(c, 4, 4, lcd.WIDTH - 8,
-                      meta.get("title", "") or "-", self.font, t)
+                      meta.get("title", "") or "-", self.font, elapsed)
         artist = meta.get("artist", "")
         album = meta.get("album", "")
         sub = " - ".join(s for s in (artist, album) if s)
-        c.text(4, 24, sub[:34] or "-", f)
+        self._marquee(c, 4, 25, 248, sub or "-", f, elapsed)
+        c.fill_rect(4, 37, 248, 1)
         # -- transport row: state glyph + times + a bar that flexes ---
         # the row is zoned, not fixed: the glyph owns the left corner,
         # elapsed sits right of it, total hugs the right edge, and the
@@ -558,12 +565,18 @@ class AudioMode:
         c.text(18, y + 1, et, f)
         c.text(tx, y + 1, tt, f)
         if bx1 - bx0 >= 20:                          # bar needs room
-            c.frame_rect(bx0, y + 2, bx1 - bx0, 7)
             if dur > 0:
+                c.fill_rect(bx0, y+5, bx1-bx0, 1)
                 frac = max(0.0, min(1.0, pos / dur))
-                c.hbar(bx0 + 1, y + 3, bx1 - bx0 - 2, 5, frac)
+                c.hbar(bx0, y + 3, bx1 - bx0, 5, frac)
                 hx = bx0 + 1 + int((bx1 - bx0 - 2) * frac)
-                c.fill_rect(hx - 1, y, 3, 11)        # playhead
+                c.fill_rect(hx - 1, y, 3, 11)
+                c.fill_rect(hx - 2, y+1, 5, 9)
+            else:
+                # Unknown length is common for both local files and streams.
+                c.fill_rect(bx0, y+5, bx1-bx0, 1)
+                marker = int(t*24) % (bx1-bx0-6) if self._playing else 0
+                c.fill_rect(bx0+marker, y+3, 6, 5)
 
     @staticmethod
     def _circle(c: lcd.Canvas, cx: float, cy: float, r: float) -> None:
@@ -585,27 +598,30 @@ class AudioMode:
         if t - self._eq_at < EQ_OVERLAY_S:
             self._draw_eq(c, 1)
             return
-        # -- deck glass: double bezel, corner screws ------------------
+        # A compact cassette with a paper label and a striped shell.
         c.frame_rect(1, 1, 254, 62)
-        c.frame_rect(5, 5, 246, 54)
-        for px, py in ((1, 1), (254, 1), (1, 62), (254, 62),
-                       (5, 5), (250, 5), (5, 58), (250, 58)):
-            c.set(px, py, False)
-        # -- cassette label strip: ruled lines + boxed side letter ----
-        c.frame_rect(8, 5, 15, 13)
-        c.text(11, 7, self._side, self.font_s,
-               on=self._flip_to is None or int(t * 10) % 2 == 0)
-        c.fill_rect(28, 7, 207, 1)
-        c.fill_rect(28, 11, 207, 1)
-        self._circle(c, 243, 9, 2); c.set(243, 9)
-        for sx, sy in ((12, 53), (243, 53)):
-            self._circle(c, sx, sy, 2)
-            c.set(sx, sy)
+        for x in (1, 254):
+            for y in (1, 62):
+                c.set(x, y, False)
+        if self._flip_to is None or int(t * 10) % 2 == 0:
+            ui.badge(c, 6, 4, 22, self._side, self.font_s)
+        for x in (8, 225):
+            for row in range(5):
+                c.fill_rect(x, 23 + row*4, 23, 2)
+            for y in (18, 54):
+                self._circle(c, x+11, y, 2)
+        ui.label(c, 99, 5, 58, "STEREO", self.font_s, "center")
+        for x in (34, 160):
+            c.fill_rect(x, 7, 62, 2)
+            c.fill_rect(x, 11, 62, 1)
+        for i in range(3):
+            for y in range(9):
+                c.fill_rect(228 + i*6 - y//2, 5+y, 4, 1)
         # -- reels: pack radius follows tape position -----------------
         cy = 33
         cx_l, cx_r = 74, 182
         t_pos = self._tape
-        r_min, r_max = 15.0, 22.0
+        r_min, r_max = 15.0, 19.0
         hub = 10.0
         area = r_max * r_max - r_min * r_min
         pack_l = math.sqrt(r_max * r_max - area * t_pos)
@@ -633,14 +649,14 @@ class AudioMode:
                           round(cy + d * math.sin(a)))
                     c.set(round(cx + d * math.cos(a) + nx),
                           round(cy + d * math.sin(a) + ny))
-        # -- window ribs: three 1px verticals between the packs ------
-        mid = (cx_l + cx_r) // 2
-        for dx in (-10, 0, 10):
-            self._line(c, mid + dx, cy - 10, mid + dx, cy + 10)
-        # -- the cassette's own window around the reels ---------------
-        self._line(c, 44, 17, 48, 51)
-        self._line(c, 44, 17, 212, 17)
-        self._line(c, 212, 17, 208, 51)
+        # Four live spectrum bands in the cassette window, matching the pads.
+        for i, band in enumerate(_COL_BAND):
+            x = 106 + i*12
+            for k in range(7):
+                lit = self._levels[band] * 7 > k
+                c.fill_rect(x if lit else x+3, 42-3*k, 9 if lit else 3, 2 if lit else 1)
+        for x in (39, 216):
+            c.fill_rect(x, 14, 2, 32)
         # -- tape path: off the packs, round the rollers, past heads --
         tape_y = 53
         for cx, pack, sgn in ((cx_l, pack_l, -1), (cx_r, pack_r, 1)):
@@ -671,6 +687,9 @@ class AudioMode:
             band = half * 4 + i
             cx = i * colw + colw // 2
             x0 = cx - 13
+            if i:
+                c.fill_rect(i*colw, 15, 1, 35)
+            hot = band == self._last_eq_band
             if band < 7:
                 gain = self._gains[band]
                 cap = eq.BANDS[band][3]
@@ -679,7 +698,7 @@ class AudioMode:
                     yy = (base_y - seg_h - k * pitch if gain > 0
                           else base_y + 2 + k * pitch)
                     c.fill_rect(x0, yy, 26, seg_h)
-                db = f"{gain:+.0f}"
+                db = f"{gain:+.0f}dB"
             else:                                # knob 8: dimmer bar
                 gain, cap = 0.0, "DIM/LK"
                 n = int(self.dev.brightness * segs + 0.5)
@@ -687,44 +706,19 @@ class AudioMode:
                     c.fill_rect(x0, base_y - seg_h - k * pitch,
                                 26, seg_h)
                 db = f"{round(self.dev.brightness * 100)}%"
-            tw = len(db) * (f.width + 1)
-            c.text(cx - tw // 2, 3, db, f)
-            tw = len(cap) * (f.width + 1)
-            hot = band == self._last_eq_band
+            ui.label(c, cx-31, 2, 62, db, f, "center")
             if hot:
-                c.fill_rect(cx - tw // 2 - 3, 54, tw + 6, f.height + 2)
-            c.text(cx - tw // 2, 55, cap, f, on=not hot)
-
-    # -- peek screens ---------------------------------------------------------------
+                ui.badge(c, cx-30, 51, 60, cap, f)
+                for x in (cx-21, cx+19):
+                    c.fill_rect(x, 29, 2, 9)
+            else:
+                ui.label(c, cx-31, 53, 62, cap, f, "center")
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
-        f = self.font_s
-        colw = lcd.WIDTH // 4
-        for i in range(4):
-            cap = self._button_caption(f"display{half * 4 + i + 1}")
-            if not cap:
-                continue
-            x0 = i * colw
-            tw = len(cap) * (f.width + 1)
-            c.fill_rect(x0 + 2, 0, colw - 4, f.height + 2)
-            c.text(x0 + (colw - tw) // 2, 1, cap, f, on=False)
-        y1 = f.height + 3
-        c.fill_rect(0, y1, lcd.WIDTH, 1)
-        rows = ("WHEEL = VOL, CLICK = MUTE",
-                "KNOBS 1-7 = EQ +-12dB",
-                "KNOB 8 = DIM/LOCK") \
-            if half == 0 else \
-               ("BRW ARROWS = NEXT/PREV TRACK",
-                "SEEK ARROWS = -/+5s")
-        y2 = lcd.HEIGHT - f.height - 4
-        step = (y2 - y1 - 2) // len(rows)
-        for i, s in enumerate(rows):
-            c.text(10, y1 + 3 + i * step, s, f)
-        c.fill_rect(0, y2, lcd.WIDTH, 1)
-        # knobs 1-7 = EQ bands; knob 8 is always the dimmer/lock
-        caps = ([eq.BANDS[i][3] for i in range(4)] if half == 0
-                else [eq.BANDS[i][3] for i in range(4, 7)] + ["DIM/LK"])
-        for i, cap in enumerate(caps):
-            x0 = i * colw
-            tw = len(cap) * (f.width + 1)
-            c.text(x0 + (colw - tw) // 2, y2 + 2, cap, f)
+        buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]
+        knobs = [band[3] for band in eq.BANDS[:7]] + ["DIM/LK"]
+        ui.rails(c, self.font_s, buttons, knobs[half*4:half*4+4])
+        rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ  +/-12 dB"), ("8", "Dim / lock")]
+                if half == 0 else
+                [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause")])
+        ui.keys(c, self.font_s, rows, y=12, height=39, split=73)

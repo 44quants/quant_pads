@@ -65,7 +65,31 @@ GOPHER_ICON = (
 
 class GopherGame:
     name = "GOPHER"
-    ICON = GOPHER_ICON
+    # The rules badge has room for a pair of paws and two buck teeth.
+    ICON = (
+        "....###........###....",
+        "...#####......#####...",
+        "...##.##########.##...",
+        "....##############....",
+        "...################...",
+        "..###...######...###..",
+        "..##.....####.....##..",
+        ".##.......##.......##.",
+        ".##...##..##...##..##.",
+        ".##...##..##...##..##.",
+        ".###.....####.....###.",
+        ".####...######...####.",
+        ".########....########.",
+        ".#########..#########.",
+        "..#####........#####..",
+        "..######..##..######..",
+        "...#####..##..#####...",
+        "...################...",
+        ".###.###.####.###.###.",
+        ".##.#.##.####.##.#.##.",
+        "......................",
+        "######################",
+    )
     # every line must fit left of the icon — short and punchy
     rules = (
         "Whack the gophers!",
@@ -210,6 +234,9 @@ class GopherGame:
             return color
         return (0, 0, 0)
 
+    def remaining(self):
+        return max(0.0, ROUND_S - (self._clock() - self._stage_at))
+
     def phase(self) -> tuple:
         if self.over:
             best = max(self.scores)
@@ -228,7 +255,7 @@ class GopherGame:
                     ["", "Ready...", str(max(1, int(left) + 1))])
         # round in flight: score plus a text time-bar draining —
         # pressure you can read across the room
-        remain = max(0.0, ROUND_S - (self._clock() - self._stage_at))
+        remain = self.remaining()
         bars = int((remain / ROUND_S) * 20 + 0.5)
         return (f"P{self.current + 1}  {self.scores[self.current]}pts",
                 ["#" * bars, f"{int(remain)}s"])

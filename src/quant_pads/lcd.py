@@ -265,6 +265,11 @@ def logo_text(c: lcd.Canvas, s: str, x: int, y: int,
         x += 6 * sx + 2
 
 
+def display_text(text: str) -> str:
+    """One character per displayed glyph for both measurement and drawing."""
+    return unicodedata.normalize("NFC", text).translate(_EXPAND)
+
+
 class Canvas:
     def __init__(self) -> None:
         self.buf = bytearray(ROW_BYTES * HEIGHT)
@@ -285,7 +290,7 @@ class Canvas:
         # NFC composes e+combining-accent sequences back into single
         # codepoints so the font's exact glyphs can claim them; the
         # expansions turn what one glyph never could (… ß æ) into ASCII
-        s = unicodedata.normalize("NFC", s).translate(_EXPAND)
+        s = display_text(s)
         for ch in s:
             g = font.glyph(ch)
             for row in range(font.height):

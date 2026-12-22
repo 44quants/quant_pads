@@ -57,7 +57,7 @@ import threading
 import time
 import tomllib
 
-from . import audio, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, usage
+from . import audio, dashboard, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -1678,29 +1678,7 @@ class App:
     # -- left screen: system stats ---------------------------------------------
 
     def draw_stats(self, c: lcd.Canvas) -> None:
-        s = self.sys_sample
-        rows: list[tuple[str, float]] = [
-            (g.name, g.util / 100) for g in s.gpus
-        ]
-        vram_used = sum(g.vram_used for g in s.gpus)
-        vram_total = sum(g.vram_total for g in s.gpus)
-        if vram_total:
-            rows.append(("VRM", vram_used / vram_total))
-        if not s.gpus:
-            rows.append(("GPU", 0.0))
-        rows += [
-            ("RAM", s.ram_used / s.ram_total if s.ram_total else 0),
-            ("CPU", s.cpu / 100),
-        ]
-
-        n = len(rows)
-        rh = max(9, lcd.HEIGHT // n)
-        for i, (label, frac) in enumerate(rows):
-            y = i * rh + (rh - self.font_s.height) // 2
-            c.text(2, y, label, self.font_s)
-            c.frame_rect(36, y, lcd.WIDTH - 4 - 36, self.font_s.height)
-            c.hbar(37, y + 1, lcd.WIDTH - 4 - 38, self.font_s.height - 2,
-                   frac)
+        dashboard.draw(c, self.font_s, self.sys_sample, time.monotonic())
 
     # -- right screen: robot / workspace info -----------------------------------
 
@@ -1758,7 +1736,6 @@ class App:
             names = [self._agent_name(a) for a in agents]
             robot.caption(c, names, mode, gesture, t, self.font, f)
         else:
-            maxw = (lcd.WIDTH - 8 - 2) // (f.width + 1)
             labels, seen = [], set()
             for cl in sorted(
                 (cl for cl in self.state.clients if cl.workspace_id == ws),
@@ -1769,45 +1746,33 @@ class App:
                     seen.add(lab)
                     labels.append(lab)
             if not labels:
+                robot.head(c, 47, 19, "idle", t, "doze", t % 2 / 2)
+                ui.label(c, 98, 13, 155, f"WORKSPACE {ws}", self.font)
+                ui.label(c, 98, 39, 155, "No windows yet", f)
                 return
-            n = min(len(labels), 7)
-            if len(labels) > n:
-                labels[n - 1] = f"+{len(labels) - n + 1} more"
-            rh = max(f.height + 1, 64 // n)
+            # Keep all seven rows for a busy workspace. Use spare space
+            # for a title and larger type when there are fewer windows.
+            top = 0
+            if len(labels) <= 5:
+                ui.header(c, f, f"WS {ws}", f"{len(labels)} WINDOW" + ("S" if len(labels) != 1 else ""))
+                top = 14
+            n = min(len(labels), (64-top)//(f.height+1))
+            font = self.font if n <= 2 else f
             for i, lab in enumerate(labels[:n]):
-                c.text(2, i * rh + (rh - f.height) // 2, lab[:maxw], f)
-
-    # -- screens ----------------------------------------------------------------
+                if i == n-1 and len(labels) > n:
+                    lab = f"+{len(labels)-n+1} more"
+                cy = top + (2*i+1)*(64-top)//(2*n)
+                c.frame_rect(3, cy-3, 10, 7)
+                c.fill_rect(3, cy-2, 10, 1)
+                ui.label(c, 18, cy-font.height//2, 236, lab, font)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
-        """Help screen: boxed captions for the 4 display buttons on top,
-        shortcut lines in the middle, knob captions along the bottom —
-        each column aligned with its physical control (NI-style)."""
-        f = self.font_s
-        colw = lcd.WIDTH // 4                     # 64px per control column
-        for i in range(4):
-            cap = self._button_caption(f"display{half * 4 + i + 1}")
-            if not cap:
-                continue
-            x0 = i * colw
-            tw = len(cap) * (f.width + 1)
-            c.fill_rect(x0 + 2, 0, colw - 4, f.height + 2)
-            c.text(x0 + (colw - tw) // 2, 1, cap, f, on=False)
-        y1 = f.height + 3
-        c.fill_rect(0, y1, lcd.WIDTH, 1)
+        buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]
+        ui.rails(c, self.font_s, buttons, KNOB_INFO[half*4:half*4+4])
         if half == 0:
-            self._info_pads(c, y1 + 1)
+            self._info_pads(c, 12)
         else:
-            self._info_ctrls(c, y1 + 1)
-        y2 = lcd.HEIGHT - f.height - 4
-        c.fill_rect(0, y2, lcd.WIDTH, 1)
-        for i in range(4):
-            cap = KNOB_INFO[half * 4 + i]
-            if not cap:
-                continue
-            x0 = i * colw
-            tw = len(cap) * (f.width + 1)
-            c.text(x0 + (colw - tw) // 2, y2 + 2, cap, f)
+            self._info_ctrls(c, 12)
 
     def _info_pads(self, c: lcd.Canvas, y0: int) -> None:
         """Pad pictogram + gesture columns for the left info screen."""
@@ -1821,24 +1786,25 @@ class App:
                     c.fill_rect(x, y, s, s)
                 else:
                     c.frame_rect(x, y, s, s)
+        c.fill_rect(126, y0+3, 1, 32)
         for y, a, b in (
-            (y0 + 3, "TAP:WS", "PLAY:AUDIO"),
-            (y0 + 15, "HOLD:WEB", "16:DICT"),
-            (y0 + 27, "2x:TERM", "16X2:ENTER"),
+            (y0 + 3, "Tap  WS", "PLAY  Music"),
+            (y0 + 15, "Hold Web", "16    Dictate"),
+            (y0 + 27, "2x   Term", "16x2  Enter"),
         ):
             c.text(38, y, a, f)
-            c.text(140, y, b, f)
+            c.text(134, y, b, f)
 
     def _info_ctrls(self, c: lcd.Canvas, y0: int) -> None:
         """Icon rows for the non-pad controls (right info screen)."""
         f = self.font_s
         for i, (icon, a, b) in enumerate((
-            ("grp", "A-H:MONITOR", None),
-            ("jog", "WHEEL:CYCLE", "CLICK:CLOSE"),
-            ("info", "SHIFT:PEEK", None),
-            ("lock", "DIM 0%:LOCK", "100%:UNLOCK"),
+            ("grp", "A-H  Monitor", "REC  Dictate"),
+            ("jog", "Jog  Cycle", "Push Close"),
+            ("info", "Hold SHIFT", "Show help"),
+            ("lock", "0%   Lock", "100% Unlock"),
         )):
-            y = y0 + 1 + i * 10
+            y = y0 + 1 + i * 9
             self._icon(c, 4, y, icon)
             c.text(16, y, a, f)
             if b:

@@ -44,21 +44,22 @@ PLAYER_COLORS = (
     (0, 200, 0),         # P4 green
 )
 
+
 def _build_icon():
-    """the real icon: hollow 5x5 cells, diagonal trio filled"""
-    CELL, GAP = 5, 2
-    W = 4 * CELL + 3 * GAP
-    grid = [[False] * W for _ in range(W)]
-    trio = {(0, 0), (1, 1), (2, 2)}
-    for r in range(4):
-        for c in range(4):
-            x0, y0 = c * (CELL + GAP), r * (CELL + GAP)
-            filled = (r, c) in trio
-            for yy in range(CELL):
-                for xx in range(CELL):
-                    if filled or yy in (0, CELL - 1) or xx in (0, CELL - 1):
-                        grid[y0 + yy][x0 + xx] = True
-    return tuple("".join("#" if v else "." for v in row) for row in grid)
+    """A four-by-four game in miniature with a winning diagonal."""
+    tiles = {
+        "X": ("#..#", ".##.", ".##.", "#..#"),
+        "O": (".##.", "#..#", "#..#", ".##."),
+        " ": ("....",)*4,
+    }
+    rows = []
+    gap = ".#.".join(["...."]*4)
+    for line in ("X O ", " XO ", "O X ", "   O"):
+        if rows:
+            rows.extend((gap, "#"*25, gap))
+        for y in range(4):
+            rows.append(".#.".join(tiles[ch][y] for ch in line))
+    return tuple(rows)
 
 
 ICON = _build_icon()

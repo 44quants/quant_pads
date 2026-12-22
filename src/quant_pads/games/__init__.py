@@ -16,7 +16,7 @@ a new module plus one registry line, no shell surgery.
 import math
 import time
 
-from .. import lcd
+from .. import lcd, robot, ui
 from . import gopher, memory, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
@@ -31,6 +31,7 @@ GAMES = {
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
     2: (tictactoe.TicTacToeGame, (230, 90, 0)),  # C: tic-tac-toe — orange
 }
+
 
 class GamesMode:
     def __init__(self, dev, font_s, font):
@@ -252,87 +253,98 @@ class GamesMode:
     # -- screens ------------------------------------------------------------------
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
-        """The rules card — static per game, so the right screen never
-        has to carry both law and moment. Inverted title bar marquee,
-        rules flush left, the game's icon standing right-center like
-        cabinet side art."""
         cls = self._game_cls()
         if cls is None:
             return
-        c.fill_rect(0, 0, lcd.WIDTH, 10)
-        w = len(cls.name) * (self.font_s.width + 1)
-        c.text((lcd.WIDTH - w) // 2, 1, cls.name, self.font_s, on=False)
-        icon = getattr(cls, "ICON", None)
-        text_right = lcd.WIDTH - 6
+        f = self.font_s
+        ui.header(c, f, f"{chr(65+self._slot)}  {cls.name}", "RULES")
+        icon = getattr(cls, "ICON", ())
+        width = 246
         if icon:
-            iw = max(len(r) for r in icon)
-            ix = lcd.WIDTH - 8 - iw
-            iy = 10 + (lcd.HEIGHT - 10 - len(icon)) // 2
-            for row, bits in enumerate(icon):
-                for col, b in enumerate(bits):
-                    if b == "#":
-                        c.set(ix + col, iy + row, True)
-            text_right = ix - 8
-        advance = self.font_s.width + 1
-        max_chars = max(8, (text_right - 6) // advance)
-        for li, line in enumerate(cls.rules[:6]):
-            c.text(6, 14 + li * 8, line[:max_chars], self.font_s)
+            scale = min(2, 50//max(len(icon), max(map(len, icon))))
+            width = 198
+            for y, row in enumerate(icon):
+                for x, bit in enumerate(row):
+                    if bit == "#":
+                        c.fill_rect(230 - len(row)*scale//2 + x*scale,
+                                    38 - len(icon)*scale//2 + y*scale, scale, scale)
+        for i, line in enumerate(cls.rules):
+            ui.label(c, 4, 14 + i*10, width, line, f)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
-        """The live phase: setup editor while idle, the game's own
-        phase lines in motion, the score sheet when it's over."""
-        if self._game_cls() is None:
-            c.text(6, 28, "No game in this slot", self.font_s)
+        cls = self._game_cls()
+        f = self.font_s
+        game = self._game
+        if cls is None:
             return
-        if self._state == "setup":
-            c.text(6, 4, "PLAYERS:", self.font_s)
-            num = str(self._players)
-            w = len(num) * (self.font.width + 1)
-            c.text(lcd.WIDTH - w - 10, 0, num, self.font)
-            # the number breathes — it's the thing the jog is holding
-            if int(t * 1.6) % 2:
-                c.frame_rect(lcd.WIDTH - w - 14, 0, w + 8, 17)
-            c.text(6, 24, "Jog Wheel = players", self.font_s)
-            y = 33
-            cls = self._game_cls()
-            if cls is not None and getattr(cls, "WANTS_TARGET", False):
-                c.text(6, y, f"Winning points (knob1): {self._target}", self.font_s)
-                y += 9
-            c.text(6, y + 2, "PLAY / ENTER = start", self.font_s)
-            c.text(6, 53, "A-H = pick a game", self.font_s)
+        if self._state == "setup" or game is None:
+            ui.header(c, f, "SETUP", "A-H  Pick game")
+            # Leave the selected player count steady. Only the arrows pulse.
+            c.text(4, 21, "JOG", f)
+            c.text(4, 33, "Players", f)
+            ui.label(c, 75, 23, 42, str(self._players), self.font, "center")
+            pulse = int(t*2) % 2
+            for side in (-1, 1):
+                for k in range(-4, 5):
+                    c.fill_rect(95+side*(17+pulse-abs(k)), 30+k, 2, 1)
+            c.fill_rect(127, 17, 1, 26)
+            if getattr(cls, "WANTS_TARGET", False):
+                c.text(136, 21, "KNOB 1", f)
+                c.text(136, 33, "Win at", f)
+                ui.label(c, 202, 23, 48, str(self._target), self.font, "center")
+            else:
+                for i in range(4):
+                    x = 145 + 27*i
+                    if i < self._players:
+                        c.fill_rect(x, 20, 10, 9)
+                        for dx in (2, 6):
+                            c.fill_rect(x+dx, 23, 2, 3, False)
+                        c.fill_rect(x-3, 31, 16, 8)
+                    else:
+                        c.fill_rect(x-3, 38, 16, 1)
+            ui.badge(c, 2, 50, 252, "PLAY / ENTER   Start", f)
             return
-        head, lines = self._game.phase()
-        hw = len(head) * (self.font.width + 1)
-        flash = (self._state == "running"
-                 and time.monotonic() - self._game.turn_at < 0.8)
-        if flash and int(t * 6) % 2:
-            # turn-change announcement: inverted, blinking — a pass of
-            # the turn must be visible across the table
-            c.fill_rect(0, 0, lcd.WIDTH, 18)
-            c.text((lcd.WIDTH - hw) // 2, 1, head, self.font, on=False)
+
+        head, lines = game.phase()
+        flash = (not game.over and time.monotonic() - game.turn_at < 0.8
+                 and int(t*6) % 2)
+        if flash:
+            ui.badge(c, 2, 0, 252, head, self.font)
         else:
-            c.text((lcd.WIDTH - hw) // 2, 1, head, self.font)
-        # air scales with line count: few lines get generous gaps,
-        # a full house falls back to dense. The budget: first line at
-        # 24, last line's 8px must end by 64 — pitch <= 32/(n-1)
-        shown = lines[:5]
-        n = len(shown)
-        pitch = min(13, 32 // (n - 1)) if n > 1 else 0
-        for li, line in enumerate(shown):
-            c.text(6, 24 + li * pitch, line, self.font_s)
+            ui.label(c, 3, 1, 250, head, self.font, "center")
+        if game.over:
+            for x in (24, 224):
+                robot.stamp(c, x, 4, robot.STAR)
+            prompt = "PLAY   Back to setup"
+        elif isinstance(game, gopher.GopherGame) and game.stage == "round":
+            ui.meter(c, 6, 27, 244, 12, game.remaining()/gopher.ROUND_S)
+            ui.label(c, 2, 46, 252, lines[1], self.font, "center")
+            return
+        elif isinstance(game, gopher.GopherGame) and game.stage == "countdown":
+            ui.label(c, 2, 32, 252, "Ready...  " + lines[-1], self.font, "center")
+            return
+        elif isinstance(game, gopher.GopherGame):
+            prompt = "Hit any pad when ready"
+        elif isinstance(game, tictactoe.TicTacToeGame):
+            prompt = "  ".join(lines[1:])
+        else:
+            prompt = lines[0]
+        ui.label(c, 2, 23, 252, prompt, f, "center")
+        width = 256//len(game.scores)
+        for i, score in enumerate(game.scores):
+            x = i*width
+            marked = score == max(game.scores) if game.over else i == game.current
+            if marked:
+                ui.badge(c, x+3, 36, width-6, f"P{i+1}", f)
+            else:
+                ui.label(c, x, 38, width, f"P{i+1}", f, "center")
+            ui.label(c, x, 48, width, str(score), self.font, "center")
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
-        """SHIFT peek — controls, never the board: showing pad colors
-        in the peek would be cheating at memory. Docs only."""
-        if half == 0:
-            rows = ("Pads      = play the game",
-                    "Jog Wheel = player count",
-                    "Click     = enter/start",
-                    "ENTER     = same as click")
-        else:
-            rows = ("PLAY   = start / reset",
-                    "A-H    = pick a game",
-                    "knob 8 = dimmer/lock",
-                    "CONTROL = next mode")
-        for li, row in enumerate(rows):
-            c.text(6, 8 + li * 12, row, self.font_s)
+        """Controls only. Never expose a memory board through SHIFT."""
+        ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
+        rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
+                 ("CONTROL", "Next mode")] if half == 0 else
+                [("A-H", "Pick a game"), ("JOG", "Players / start"),
+                 ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
+        ui.keys(c, self.font_s, rows)

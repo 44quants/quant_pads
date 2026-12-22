@@ -124,14 +124,20 @@ everything else is dimmed.
 
 ## Screens
 
-- **Left LCD** — GPU per-device usage, VRAM, RAM, CPU bars (all GPUs,
-  evenly distributed).
+[Preview the two LCDs in all four modes](examples/screens.png)
+
+- **Control, left LCD** — CPU and RAM stay at the top. With one to four
+  GPUs, each row shows activity and used/total graphics memory. With five
+  to eight, the meters split into two columns. Larger sets page every four
+  seconds. The VRAM percentage covers all reporting cards on every page.
+  Memory uses MiB (M) and GiB (G). With one or no GPU readings, you also
+  get network and disk rates. Their bars scale to recent peaks.
 - **Right LCD** — the workspace robot types while an agent works
   and throws its hands up when work ends. While idle it follows the
   controls you touch, winks, tries on sunglasses, makes heart eyes or
   takes a nap. A single agent gets a status, name and punchline.
   Multiple agents share the space as a list. Other workspaces show
-  app titles.
+  window titles. The robot naps on an empty workspace.
 
 ![MK2 agent display animation](examples/agent.gif)
 
@@ -145,14 +151,14 @@ everything else is dimmed.
 
 `CONTROL` cycles the modes forward: **Hypr Control** (the workspace
 controller above — the default) → **Hypr Audio** (media center) →
-**Jam** (the drum machine) → back; `SHIFT`+`CONTROL` walks the
+**Jam** (the drum machine) → **Games** → back; `SHIFT`+`CONTROL` walks the
 same cycle backward — one press back out of a mode you overshot.
 Any mode can be unplugged from the cycle —
 see `modes.toml` below. On each switch the screens clear, the left LCD
 shows the mode name and the right plays a short animation (~1.5s).
 
-- **Left LCD** — the active MPRIS player: name, scrolling title,
-  artist, album, play/pause state. The active player is the one
+- **Left LCD** — the current track, artist, album, play/pause state
+  and playback times. Long titles and credits page every two seconds. The active player is the one
   actually feeding audio — a live stream beats a bare `Playing`
   claim (a muted tab can report Playing while silent), the last
   source to go live wins, and the target sticks while paused, so
@@ -161,7 +167,8 @@ shows the mode name and the right plays a short animation (~1.5s).
   while audio actually flows through the monitor (a muted tab can sit
   at MPRIS "Playing" — the tape doesn't lie) and ease to a stop when
   it's silent. The tape packs drain left-to-right over a side; when
-  the tape wraps, the label's side letter flips A <-> B.
+  the tape wraps, the label's side letter flips A <-> B. Four meters
+  between the reels follow the same spectrum bands as the pads.
 - **Pads** — a realtime 4-band spectrum of the monitor output,
   left-to-right sub (30-100Hz) / bass (100-300) / mid (0.3-2.5k) /
   high (2.5-8k), lows on the jog side. Bars are onset-driven: a beat
@@ -274,7 +281,9 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   in Hypr Audio, through the system's usual volume path with
   on-screen OSD), knob 7 drives the master bus into the soft clipper,
   knob 8 dims the unit.
-- **Left LCD** — the kit name; **SHIFT-peek** shows the pad map:
+- **Left LCD** — kit, velocity mode, drive and a live pad map. The last
+  pad stays marked after the flash. Turning a knob briefly shows the
+  parameter and its value. **SHIFT** shows the full pad map with
   16 labeled rectangles in the physical layout, inverting under hits.
   **Right LCD** — a phosphor-persistence
   oscilloscope of the master bus with auto-gain (you *see* the kick
@@ -330,10 +339,10 @@ game only earns its slot by making great use of the hardware.
   A rematch is PLAY, PLAY — the count is re-confirmed every round,
   which matches party reality. ENTER and the jog click duplicate it.
 - **The jog wheel enters the player count** (1–4) whenever no game is
-  in motion; the number breathes on the right screen.
+  in motion; the arrows pulse beside the number on the setup screen.
 - **Left screen is the rules card, right screen is the moment** — the
-  current player flashes her turn across the table, the action prompt,
-  the live scores, and the winner when it's over.
+  active player is highlighted above their score. The Gopher timer
+  drains across the screen. Winners share the highlight in a tie.
 - **SHIFT peeks the controls** — never the board. Showing pad colors
   in the peek would be cheating at memory; the peek is docs only.
 - **Sound feedback** comes from the jam engine's toybox: a blip per

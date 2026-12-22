@@ -213,6 +213,14 @@ Architecture and traps, in decreasing order of pain caused:
   per-glyph lookup. Never index glyphs by bare ord() — legacy direct
   indexing exists only for table-less fonts.
 
+- Measure dynamic strings after `lcd.display_text()` expansion. Seven
+  8px letters with 1px spacing occupy 62px of a 64px control column.
+  `tests/test_screens.py` checks occupied text cells, including spaces.
+- Control reserves the top 12 pixels for CPU/RAM. Page only GPU readings
+  beyond eight devices. VRAM is weighted across all reporting devices.
+- Jam packs a 224px scope in the first 28 bytes of each 32-byte LCD row.
+  Reserve the remaining four bytes for the stereo peak meters.
+
 ## Games mode — shell contract and traps
 
 - The shell (`games/__init__.py`) owns the frame; a game

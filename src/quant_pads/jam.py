@@ -21,7 +21,7 @@ import tomllib
 
 import numpy as np
 
-from . import engine, hypr, kits, lcd
+from . import engine, hypr, kits, lcd, maschine, ui
 
 JAM_CONFIG = os.path.expanduser("~/.config/quant_pads/jam.toml")
 
@@ -132,7 +132,7 @@ class JamMode:
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed
         self._vol_acc = 0.0
-        self._phos = np.zeros((lcd.HEIGHT, lcd.WIDTH),
+        self._phos = np.zeros((lcd.HEIGHT, 224),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
         # Start each session with continuous dynamics. PAD MODE toggles
@@ -145,6 +145,8 @@ class JamMode:
         # per-(kit, pad) knob-edit offsets — session-only sound design
         self._edits = [[{} for _ in range(16)] for _ in kits.KITS]
         self._edit_flash = 0.0
+        self._edit_text = ""
+        self._meters = [0.0, 0.0]
 
     def _load_cfg(self) -> dict:
         cfg = {"velocity_mode": "slope", "slope_ref": SLOPE_REF,
@@ -502,6 +504,7 @@ class JamMode:
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
                 self._kit = gi
+                self._edit_text = ""
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
         elif name == "pad_mode":
@@ -524,6 +527,7 @@ class JamMode:
             # glue control, 0.4..1.6 around the configured center
             self._drive = min(1.6, max(0.4, self._drive + delta * 0.02))
             self.engine.master = self._cfg["master"] * self._drive
+            self._edit_text = f"Master drive  {self._drive:.2f}x"
             self._edit_flash = time.monotonic()
             return
         if 1 <= idx <= 6 and self._last_hit_pad >= 0:
@@ -553,6 +557,9 @@ class JamMode:
                 edit[param] = min(2.0, max(0.0,
                                            edit.get(param, 0.0)
                                            + delta * 0.02))
+            value = (f"{edit[param]:.2f}x" if param in ("tune", "decay")
+                     else f"{edit[param]:+.2f}")
+            self._edit_text = f"P{maschine.PAD_LABELS[pad]}  {param.upper()}  {value}"
             self._edit_flash = time.monotonic()
 
     def _voice_kwargs(self, kit_idx: int, pad: int) -> dict:
@@ -641,89 +648,75 @@ class JamMode:
     # -- screens ------------------------------------------------------------------
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
-        """The kit name, big and centered — the one thing you actually
-        glance at mid-groove. The transient knob-edit readout appears
-        at the bottom only while sound-designing."""
-        name = kits.KITS[self._kit]["name"]
-        w = len(name) * (self.font.width + 1)
-        c.text((lcd.WIDTH - w) // 2,
-               (lcd.HEIGHT - self.font.height) // 2 - 4,
-               name, self.font)
-        # last-edit readout: what the knobs are doing, so sound
-        # design isn't flying blind — transient, never clutters idle
-        if time.monotonic() - self._edit_flash < 2.0 \
-                and self._last_hit_pad >= 0:
-            edits = self._edits[self._kit][self._last_hit_pad]
-            if edits:
-                txt = " ".join(f"{k[:3]}{v:.1f}" if k in ("tune", "decay")
-                               else f"{k[:3]}{v:+.1f}"
-                               for k, v in sorted(edits.items()))
-                c.text(4, lcd.HEIGHT - self.font_s.height - 3,
-                       txt[:26], self.font_s)
+        f = self.font_s
+        # The little pad map tracks both hands, including simultaneous hits.
+        for i, level in enumerate(self._flash):
+            x, y = 3 + i%4*15, 3 + i//4*15
+            if level > 0.15:
+                c.fill_rect(x, y, 12, 12)
+            else:
+                c.frame_rect(x, y, 12, 12)
+                if i == self._last_hit_pad:
+                    c.fill_rect(x+4, y+4, 4, 4)
+        mode = "DYN" if self._padmode == "dyn" else "FIX"
+        ui.badge(c, 68, 3, 54, f"KIT {chr(65+self._kit)}", f)
+        ui.label(c, 125, 5, 128, f"{mode}  DRV {self._drive:.2f}x", f, "right")
+        ui.label(c, 69, 20, 183, kits.KITS[self._kit]["name"], self.font)
+        c.fill_rect(69, 40, 184, 1)
+        pad = self._last_hit_pad
+        if self._edit_text and time.monotonic() - self._edit_flash < 2:
+            ui.badge(c, 68, 47, 186, self._edit_text, f)
+        elif pad >= 0:
+            ui.label(c, 69, 49, 184,
+                     f"PAD {maschine.PAD_LABELS[pad]:02d}   {kits.pad_label(self._kit, pad)}", f)
+        else:
+            c.text(69, 49, "SHIFT  Pad map", f)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
-        """Oscilloscope of the master bus with phosphor persistence —
-        you see the waveform of what you just struck — plus a stereo
-        peak strip down the right edge."""
+        """Scope with persistent peaks. Pack whole rows in NumPy so dense
+        waveforms cost the same as silence on the display thread."""
         wave = self.engine.scope_wave()
         pos = self.engine._scope_pos
-        # reassemble circular buffer, decimate to columns
         ordered = np.concatenate((wave[pos:], wave[:pos]))
-        h, pw = self._phos.shape
-        step = len(ordered) / pw
-        self._phos *= 0.72                       # phosphor fade
-        mid = lcd.HEIGHT // 2
-        # auto-gain: drums decay fast — scale the trace to whatever
-        # is on screen so even ghost notes draw a shape, capped so
-        # silence doesn't blow up noise
-        peak = float(np.max(np.abs(ordered))) if len(ordered) else 0.0
-        agc = 1.0 / max(0.25, peak)
-        span = (mid - 4) * min(agc, 2.2)
-        for x in range(pw):
-            a, b = int(x * step), max(int(x * step) + 1,
-                                      int((x + 1) * step))
-            seg = ordered[a:b]
-            if len(seg) == 0:
-                continue
-            lo = mid - int(float(seg.min()) * span)
-            hi = mid - int(float(seg.max()) * span)
-            lo = max(1, min(lcd.HEIGHT - 2, lo))
-            hi = max(1, min(lcd.HEIGHT - 2, hi))
-            for yy in range(min(hi, lo), max(hi, lo) + 1):
-                self._phos[yy, x] = 1.0
-        for yy in range(h):
-            row = self._phos[yy]
-            for x in range(pw):
-                if row[x] > 0.5:
-                    c.set(x, yy)
-        # center line — the only furniture; the scope is the star
-        for x in range(0, pw, 4):
-            c.set(x, mid)
+        h, w = self._phos.shape
+        cuts = np.arange(w)*len(ordered)//w
+        scale = (h//2-4) / max(1/2.2, float(np.max(np.abs(ordered))))
+        top = h//2 - (np.maximum.reduceat(ordered, cuts)*scale).astype(int)
+        bottom = h//2 - (np.minimum.reduceat(ordered, cuts)*scale).astype(int)
+        rows = np.arange(h)[:, None]
+        self._phos *= 0.72
+        self._phos[(rows >= top) & (rows <= bottom)] = 1
+        pixels = self._phos > 0.5
+        pixels[8::8, 16::32] = True
+        pixels[1:4, 16::32] = pixels[-4:-1, 16::32] = True
+        if not np.any(ordered):
+            pixels[h//2, 1::2] = False
+        frame = np.frombuffer(c.buf, dtype=np.uint8).reshape(h, lcd.ROW_BYTES)
+        frame[:, :w//8] = np.packbits(pixels, axis=1)
+        c.fill_rect(226, 2, 1, 60)
+        for i, peak in enumerate(self.engine.peaks()):
+            x = 231 + i*13
+            self._meters[i] = max(peak, self._meters[i]*0.89)
+            for k in range(12):
+                lit = self._meters[i] >= 10**((-36 + 3*k)/20)
+                c.fill_rect(x if lit else x+3, 47-k*4, 9 if lit else 3, 3 if lit else 1)
+            c.text(x+1, 54, "LR"[i], self.font_s)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
+        f = self.font_s
         if half == 0:
-            # the pad map: 16 rectangles in the physical layout, each
-            # naming its sound — full screen, because this is what
-            # the peek is FOR. A pad flashing under a hit inverts.
-            cw, ch = lcd.WIDTH // 4, lcd.HEIGHT // 4
-            for i in range(16):
-                col, row = i % 4, i // 4
-                x, y = col * cw, row * ch
-                hot = self._flash[i] > 0.15
+            for i, level in enumerate(self._flash):
+                x, y = i%4*64, i//4*16
+                hot = level > 0.15
                 if hot:
-                    c.fill_rect(x + 1, y + 1, cw - 2, ch - 2)
+                    c.fill_rect(x+1, y+1, 62, 14)
                 else:
-                    c.frame_rect(x + 1, y + 1, cw - 2, ch - 2)
-                label = kits.pad_label(self._kit, i)
-                tw = len(label) * (self.font_s.width + 1)
-                c.text(x + (cw - tw) // 2,
-                       y + (ch - self.font_s.height) // 2,
-                       label, self.font_s, on=not hot)
-        else:
-            mode = "DYNVEL" if self._padmode == "dyn" else "FIXVEL"
-            c.text(4, 4, f"kit: {kits.KITS[self._kit]['name']}",
-                   self.font_s)
-            c.text(4, 16, f"PAD MODE btn = {mode}", self.font_s)
-            c.text(4, 28, "A-H = kits", self.font_s)
-            c.text(4, 40, "jog = vol, knob7 = drive", self.font_s)
-            c.text(4, 52, "knobs 1-6 edit last hit", self.font_s)
+                    c.frame_rect(x+1, y+1, 62, 14)
+                    if i == self._last_hit_pad:
+                        c.fill_rect(x+4, y+5, 2, 6)
+                ui.label(c, x+3, y+4, 58, kits.pad_label(self._kit, i), f, "center", not hot)
+            return
+        mode = "DYNVEL" if self._padmode == "dyn" else "FIXVEL"
+        ui.header(c, f, kits.KITS[self._kit]["name"], f"PAD MODE {mode}")
+        ui.keys(c, f, [("A-H", "Kits    Jog Vol"), ("1-6", "Edit last pad"),
+                       ("7", "Master drive"), ("8", "Dim / lock")], split=62)

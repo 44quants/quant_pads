@@ -3,7 +3,7 @@
 
 """System stats for the left LCD: CPU, RAM, GPU/VRAM, NET, DSK.
 
-GPU tries amdgpu sysfs first, then nvidia-smi (cached binary).
+GPU combines DRM sysfs and nvidia-smi (cached binary).
 Rate metrics (net/disk) auto-scale: the bar's max follows a decaying
 peak so the display stays readable at any throughput.
 """
@@ -55,10 +55,15 @@ class SystemStats:
         self._net_max = 1.0
         self._disk_max = 1.0
         self._nvidia_smi = shutil.which("nvidia-smi")
-        self._amdgpu = [
-            d for d in glob.glob("/sys/class/drm/card[0-9]/device")
-            if _read_int(os.path.join(d, "gpu_busy_percent")) is not None
-        ]
+        # Anchor the pattern to card nodes. HDMI/DP connectors also expose
+        # a device symlink. Order by card number so card10 follows card9.
+        cards = [path for path in glob.glob("/sys/class/drm/card[0-9]*")
+                 if os.path.basename(path)[4:].isdigit()]
+        self._amdgpu = []
+        for card in sorted(cards, key=lambda p: int(os.path.basename(p)[4:])):
+            device = os.path.join(card, "device")
+            if _read_int(os.path.join(device, "gpu_busy_percent")) is not None:
+                self._amdgpu.append(device)
 
     # -- sources -------------------------------------------------------------
 
@@ -90,18 +95,16 @@ class SystemStats:
         return (total - avail) / 1048576.0, total / 1048576.0
 
     def _gpus(self) -> list[Gpu]:
-        if self._amdgpu:
-            out = []
-            for i, d in enumerate(self._amdgpu):
-                used = _read_int(os.path.join(d, "mem_info_vram_used")) or 0
-                total = _read_int(os.path.join(d, "mem_info_vram_total")) or 0
-                out.append(Gpu(
-                    name=f"G{i}",
-                    util=float(_read_int(os.path.join(d, "gpu_busy_percent")) or 0),
-                    vram_used=used / 1048576.0,
-                    vram_total=total / 1048576.0,
-                ))
-            return out
+        rows = []
+        for i, d in enumerate(self._amdgpu):
+            used = _read_int(os.path.join(d, "mem_info_vram_used")) or 0
+            total = _read_int(os.path.join(d, "mem_info_vram_total")) or 0
+            rows.append(Gpu(
+                name=f"G{i}",
+                util=float(_read_int(os.path.join(d, "gpu_busy_percent")) or 0),
+                vram_used=used / 1048576.0,
+                vram_total=total / 1048576.0,
+            ))
         if self._nvidia_smi:
             try:
                 out = subprocess.run(
@@ -111,8 +114,7 @@ class SystemStats:
                     capture_output=True, text=True, timeout=3,
                 )
             except (OSError, subprocess.TimeoutExpired):
-                return []
-            rows = []
+                return rows
             for line in out.stdout.strip().splitlines():
                 c = line.split(",")
                 if len(c) < 3:
@@ -125,8 +127,7 @@ class SystemStats:
                         vram_total=float(c[2])))
                 except ValueError:
                     continue        # "[N/A]" etc on headless/hung GPUs
-            return rows
-        return []
+        return rows
 
     def _net(self, dt: float) -> float:
         total = 0
