@@ -585,19 +585,27 @@ class KitIntegrityTest(unittest.TestCase):
             self.assertIn("name", k)
             self.assertIn("color", k)
 
-    def test_every_pad_renders_finite(self):
-        for k in kits.KITS:
-            for i, pad in enumerate(k["pads"]):
-                x = pad["fn"](0.8, **pad["kw"])
-                self.assertTrue(np.all(np.isfinite(x)),
-                                f"{k['name']} pad {i}")
-                self.assertGreater(len(x), 100)
-                self.assertLessEqual(np.max(np.abs(x)), 1.0)
+    def test_preset_attacks_and_tails(self):
+        for kit in kits.KITS:
+            for i, pad in enumerate(kit["pads"]):
+                for velocity in (0.32, 0.62, 1.0):
+                    with self.subTest(kit=kit["name"], pad=i, velocity=velocity):
+                        x = pad["fn"](velocity, **pad["kw"])
+                        self.assertTrue(np.all(np.isfinite(x)))
+                        self.assertGreater(len(x), 100)
+                        self.assertGreater(np.max(np.abs(x)), 0.1)
+                        self.assertLessEqual(np.max(np.abs(x)), 1.0)
+                        self.assertEqual(x[0], 0)
+                        self.assertLess(np.max(np.abs(x[-48:])), 0.002)
 
-    def test_hat_choke_groups_shared(self):
-        for k in kits.KITS:
-            self.assertEqual(k["pads"][14]["group"], kits.HATS)
-            self.assertEqual(k["pads"][15]["group"], kits.HATS)
+    def test_mirrored_hands_share_one_pedal(self):
+        for kit in kits.KITS:
+            pads = kit["pads"]
+            self.assertEqual(pads[8:12], pads[12:][::-1])
+            for i in (8, 9, 14, 15):
+                self.assertEqual(pads[i]["group"], kits.HATS)
+            for i in (10, 11, 12, 13):
+                self.assertEqual(pads[i]["group"], -1)
 
     def test_no_voice_ends_hot(self):
         # playback hard-stops at the buffer end — a voice still
@@ -692,6 +700,32 @@ def pump_render(eng):
 
 
 class EngineLogicTest(unittest.TestCase):
+    def test_dense_mix_matches_continuous_reference(self):
+        # Stagger hits across block boundaries. Compare every frame to
+        # a single offline sum, including the open-to-closed pedal fade.
+        for kit in kits.KITS:
+            eng = engine.Engine()
+            ref = np.zeros((engine.BLOCK * 192, 2))
+            for i, start in ((12, 7), (15, 7), (1, 63), (13, 513),
+                             (9, 3011), (11, 4029), (10, 6077)):
+                pad = kit["pads"][i]
+                x = pad["fn"](1, **pad["kw"])
+                eng._voices.append(engine.Voice(
+                    x, pad["gain"], pad["pan"], i, pad["group"], start))
+                y = x[:len(ref) - start].astype(float)
+                if i == 15:
+                    eng._voices[-1].choke_frame = 3011
+                    fade = engine.SR * engine.CHOKE_MS / 1000
+                    y *= np.clip(1 - (np.arange(len(y)) + start - 3011) / fade, 0, 1)
+                angle = pad["pan"] * np.pi / 2
+                ref[start:start+len(y)] += (y[:, None] * pad["gain"]
+                                            * [np.cos(angle), np.sin(angle)])
+            audio = b"".join(eng._mix_block() for _ in range(192))
+            actual = np.frombuffer(audio, "<f4").reshape(-1, 2)
+            np.testing.assert_allclose(actual, np.tanh(ref * eng.master),
+                                       atol=5e-7, err_msg=kit["name"])
+            self.assertLess(np.max(np.abs(actual)), 1.0)
+
     def test_choke_group_fades_prior_voice(self):
         eng = engine.Engine()
         buf = np.ones(4800, dtype=np.float32) * 0.5

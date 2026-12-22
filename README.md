@@ -212,32 +212,39 @@ the workspace controller.
 
 ## Jam mode
 
-The third mode revives what the MK2 was built for: a **drum machine**,
-fully synthesized — no samples, no copyrighted material, every voice
-generated from the physics of the original circuits (the TR-808's
-bridged-T resonators, membrane modes for the acoustic kit) using the
-published measurements of the real machines.
+Jam starts on **C · ACOUSTIC**. All eight groups synthesize each strike
+locally. Hold **SHIFT** to see the sounds in their physical positions.
 
-Jam starts on **Group C (ACOUSTIC)**. Try a steady ride on the second
-pad from the left in the top row and accent it with the crash beside it.
-They ring independently. Close the open hat with the pad to its left.
-Press **PAD MODE** for dynamic velocity (LED on) to play ghost notes
-and accents. Group A brings back the classic 808.
+| Group | Sound | Try this |
+|---|---|---|
+| A · BOX-8 | Sustained analog bass, square-wave metal, dry handclap | Play the four descending toms into the kick. |
+| B · TECHNO-9 | Hard 909 kick, short bright hats, driven snare | Alternate kicks with both hands, then roll down to the sub. |
+| C · ACOUSTIC | Membranes, wire chatter, independent crash and ride | Add quiet ghost notes from the top right even in FixVel. |
+| D · BOOM BAP | Saturated, filtered skins and a short dark hat | Drop the sub just after a ghost snare. |
+| E · PERCUSSION | Palm bass, slap, short and long shakers | Alternate open hand drums with the slap and clave. |
+| F · ELECTRO | Swept kick, bright snare, FM fills | Answer the cowbell with a descending electronic fill. |
+| G · HOUSE | Round kick, spread clap stack and long open hat | Play four kicks per bar, open hats between kicks, stack on 2 and 4. |
+| H · TOYBOX | Eight tuned mallets over kick, pop, tick and ding | Climb the C major pentatonic scale from the right of row two. |
 
-- **Groups A–H — the eight kits**: BOX-8 (the 808), TECHNO-9 (909
-  punch), ACOUSTIC (modal membrane synthesis), BOOM BAP (dusty hip-hop),
-  PERCUSSION (congas, shaker, tambourine), ELECTRO (thin and snappy),
-  HOUSE (deep kick, big hats), TOYBOX (zaps and blips). The active
-  group's LED burns at full color, the rest smolder.
-- **The pads** are the canonical finger-drumming layout, same positions
-  in every kit so muscle memory transfers:
+The two lower rows mirror each other. Read from the top of the MK2 down.
 
-  ```
-  crash   ride    perc-2  perc-3
-  tom-hi  tom-mid tom-lo  cowbell
-  rimshot clap    shaker  tambourine
-  kick    snare   hat-cl  hat-open
-  ```
+```
+accent    accent    accent    accent
+fill      fill      fill      fill
+open      closed    snare     kick
+kick      snare     closed    open
+```
+
+Alternate pads 2 and 7 for a snare roll, or 3 and 6 for closed hats.
+All four hat positions share a choke group, so either hand can close
+the other hand's open hat. Knob edits stay independent per pad. Groups
+E and H substitute equivalent percussion articulations in those slots.
+
+The fixed core follows [The Quest for Groove](https://questforgroove.com/basic-finger-drumming-technique-pad-layout/).
+The mirrored row is our adaptation for two-handed playing. Voicing references
+include [Roland on 808 and 909 design](https://articles.roland.com/designing-custom-drums-for-roland-clouds-tr-909-and-tr-808/),
+[Native Instruments on boom bap](https://blog.native-instruments.com/6-iconic-sounds-of-the-90s/)
+and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/service/downloads/catalog-archive/catalogs/2020_MPE_Catalog.pdf#page=141).
 
 - **Velocity is real**: the pads stream 12-bit pressure ~750 times a
   second. A strike is ballistic — the rise rate of the first few

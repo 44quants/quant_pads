@@ -499,3 +499,10 @@ transform cost several-fold (this mistake was made twice).
 - Keep the room impulse response at unit energy. Peak normalization
   measured a norm of 8.67, making a 0.16 room send louder than the
   direct signal on broadband hits. The room is regenerated at startup.
+
+## Jam performance layout
+
+- Report indices 8–11 mirror 15–12. They share preset definitions but
+  edits stay per physical pad. Both hands use the same hat choke group.
+- Check active PipeWire errors with `pw-top -b -n 3`. The first sample
+  can show C with rate and quantum zero even during healthy playback.

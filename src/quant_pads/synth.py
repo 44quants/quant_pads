@@ -266,7 +266,7 @@ def _ring(n: int, freq: float, tau_ms: float,
 
 
 def kick_808(v: float, tune: float = 1.0, decay: float = 1.0,
-             attack: float = 0.5, drive: float = 0.0) -> np.ndarray:
+             attack: float = 0.5, drive: float = 0.0, **_: float) -> np.ndarray:
     """Measured against the 808 service notes (simonklee.dk's manual
     measurements): rings near 55Hz, first half cycle doubled for 4ms,
     sigh up to 16% at full accent leaking over ~a second, middle decay
@@ -286,11 +286,13 @@ def kick_808(v: float, tune: float = 1.0, decay: float = 1.0,
                          (12000, 0.0)]) * exp_decay(cn, 1.8)
     out = body
     out[:cn] += c * attack * (0.3 + 0.7 * v) * 0.35
+    if drive:
+        out = np.tanh(out * (1 + drive))
     return _trim(_norm(out, 0.55 + 0.4 * v))
 
 
 def kick_909(v: float, tune: float = 1.0, decay: float = 1.0,
-             click: float = 1.0, drive: float = 0.3) -> np.ndarray:
+             click: float = 1.0, drive: float = 0.3, **_: float) -> np.ndarray:
     """Tighter, harder, more attack — pitch drop is faster and the
     click is a real transient; a bit of tanh drive by default."""
     pv, dv = _vary(0.45)
@@ -604,7 +606,7 @@ def hat_closed(v: float, tune: float = 1.0, decay: float = 1.0,
 
 def hat_open(v: float, tune: float = 1.0, decay: float = 1.0,
              **_: float) -> np.ndarray:
-    n = int(0.5 * SR * decay)
+    n = _fast_n(int(0.5 * SR * decay))
     x = _metal(n, tune, 7100)
     env = exp_decay(n, 95 * decay)
     return _trim(_norm(x * env * (0.7 + 0.3 * v), 0.55 + 0.25 * v))
@@ -904,7 +906,85 @@ def blip(v: float, tune: float = 1.0, pitch: float = 1.0,
     return _trim(_norm(out.astype(np.float32), 0.6 + 0.3 * v))
 
 
+def punch(v: float, tune: float = 1, decay: float = 1, attack: float = 0.5,
+          drive: float = 0.35, sweep: float = 2.4, **_: float) -> np.ndarray:
+    """Short club bass drum. The transient and sub share one phase trajectory."""
+    pv, dv = _vary(0.55)
+    n = int(SR * 0.74 * decay * dv)
+    t = _t(n)
+    f = 53 * tune * pv
+    phase = 2 * np.pi * f * (t + sweep * (0.65 + 0.35*v) * 0.012 *
+                              (1 - exp_decay(n, 12)))
+    body = np.sin(phase) * exp_decay(n, 130 * decay * dv)
+    body += 0.26 * np.sin(2 * phase) * exp_decay(n, 46 * decay)
+    k = int(SR * 0.02)
+    body[:k] += attack * v * exp_decay(k, 2.8) * shape_noise(
+        k, [(300, 0), (1500, 1), (3800, 0.6), (7000, 0)])
+    return _trim(_norm(np.tanh(body * (1 + drive)), 0.82 + 0.16*v))
+
+
+def backbeat(v: float, tune: float = 1, decay: float = 1, snappy: float = 0.6,
+             spread: float = 0.5, drive: float = 0.4, **_: float) -> np.ndarray:
+    """Snare and handclaps. Spread moves the players away from unison."""
+    pv, dv = _vary()
+    n = _fast_n(int(SR * 0.49 * decay * dv))
+    f = 185 * tune * pv
+    out = _damped_sine(n, f, 57 * decay, 1.24, 12)
+    out += 0.54 * _damped_sine(n, f * 1.82, 31 * decay, 1.12, 8)
+    env = exp_decay(n, decay * 72 * dv)
+    for ms in (0, 9, 21):
+        i = int(SR * 0.001 * ms * spread * _rng.uniform(0.88, 1.12))
+        env[i:] += 1.6 * exp_decay(n - i, 5)
+    grit = shape_noise(n, [(300, 0), (1150*tune, 1), (2800, 0.75),
+                           (6000 + v * 4300, 0.45), (15500, 0)])
+    out += grit * env * snappy * (0.6 + v)
+    return _trim(_norm(np.tanh(out * (1 + drive)), 0.73 + 0.21*v))
+
+
+def hand_drum(v: float, tune: float = 1, decay: float = 1, slap: float = 0.3,
+              **_: float) -> np.ndarray:
+    """Palm bass to edge slap. Contact damps the lowest mode first."""
+    pv, dv = _vary()
+    f = 186 * tune * pv
+    n = int(0.68 * SR * decay * dv)
+    out = _damped_sine(n, f, 118 * decay * dv * (1 - 0.72*slap),
+                       1.04 + 0.11*v*v, 19)
+    for ratio, amp in ((1.58, 0.47), (2.16, 0.31), (2.71, 0.2)):
+        out += (0.5 + slap) * amp * _damped_sine(
+            n, f * ratio, 108 * decay / ratio, 1 + v*0.09, 13)
+    _head_attack(out, f, v)
+    k = int(SR * 0.035)
+    fingers = shape_noise(k, [(450, 0), (1800, 1), (5600, slap), (9500, 0)])
+    env = exp_decay(k, 3)
+    delay = int(SR * _rng.uniform(0.002, 0.005))
+    env[delay:] += 0.65 * exp_decay(k - delay, 4)
+    out[:k] += fingers * env * (0.2 + 2.4*slap*v)
+    return _trim(_norm(roomify_attack(out, 0.15), 0.68 + 0.26*v))
+
+
+def mallet(v: float, tune: float = 1, decay: float = 1, ratio: float = 3.99,
+           attack: float = 0.5, **_: float) -> np.ndarray:
+    """Tuned wood or glass with a velocity-sensitive FM attack."""
+    pv, dv = _vary(0.25)
+    n = int(SR * decay * dv)
+    phase = 2 * np.pi * 261.63 * tune * pv * _t(n)
+    mod = (0.12 + attack * v) * np.sin(phase * ratio) * exp_decay(n, 24)
+    out = np.sin(phase + mod) * exp_decay(n, 165 * decay * dv)
+    out += (0.12 + 0.32*v) * np.sin(phase * ratio) * exp_decay(n, 70 * decay)
+    return _trim(_norm(out, 0.58 + 0.25*v))
+
+
+def dust(v: float, source=snare_acoustic, **kw) -> np.ndarray:
+    """Sampler colour without vinyl clicks. Saturate, then roll off the top."""
+    x = source(v, **kw)
+    # Symmetric short FIR with zero padding, no circular wrap into the attack.
+    x = np.convolve(np.tanh(1.9 * x), np.hanning(11) / 5, mode="same")
+    return _trim(_norm(x, 0.72 + 0.22*v))
+
+
 VOICES = {
+    "punch": punch, "backbeat": backbeat, "hand_drum": hand_drum,
+    "mallet": mallet, "dust": dust,
     "kick_808": kick_808, "kick_909": kick_909,
     "kick_acoustic": kick_acoustic,
     "snare_808": snare_808, "snare_acoustic": snare_acoustic,
