@@ -672,6 +672,13 @@ class KnobEditTest(unittest.TestCase):
 
 
 class KitIntegrityTest(unittest.TestCase):
+    def test_group_a_acoustic_and_c_box8(self):
+        j = make_jam()
+        self.assertEqual(j._kit, 0)
+        for group, name in (("c", "BOX-8"), ("a", "ACOUSTIC")):
+            j.on_button("group_" + group, True)
+            self.assertEqual(kits.KITS[j._kit]["name"], name)
+
     def test_acoustic_start_and_independent_cymbals(self):
         pads = kits.KITS[make_jam()._kit]["pads"]
         self.assertIs(pads[1]["fn"], synth.ride_acoustic)

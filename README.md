@@ -212,7 +212,7 @@ the workspace controller.
 
 ## Jam mode
 
-Jam starts on **C · ACOUSTIC**. Every pad uses recordings from the
+Jam starts on **A · ACOUSTIC**. Every pad uses recordings from the
 [Versilian Community Sample Library](https://github.com/sgossner/VCSL).
 The acoustic and hand percussion kits use recorded instruments throughout.
 Electronic kits layer recorded attacks with synthesized bass, snare and effects.
@@ -221,9 +221,9 @@ can overlap. In DynVel, hold the pad to mute its ringing strokes. Hold **SHIFT**
 
 | Group | Sound | Try this |
 |---|---|---|
-| A · BOX-8 | Sustained analog bass, recorded cowbell, layered handclap | Play the four descending toms into the kick. |
+| A · ACOUSTIC | Recorded bass drum, snare, toms, independent crash and ride | Add quiet ghost notes from the top right even in FixVel. |
 | B · TECHNO-9 | Hard 909 kick, short bright hats, driven snare | Alternate kicks with both hands, then roll down to the sub. |
-| C · ACOUSTIC | Recorded bass drum, snare, toms, independent crash and ride | Add quiet ghost notes from the top right even in FixVel. |
+| C · BOX-8 | Sustained analog bass, recorded cowbell, layered handclap | Play the four descending toms into the kick. |
 | D · BOOM BAP | Saturated, filtered skins and a short dark hat | Drop the sub just after a ghost snare. |
 | E · PERCUSSION | Cajón bass, quinto slap, short and long shakers | Alternate open hand drums with the slap and clave. |
 | F · ELECTRO | Swept kick, bright snare, FM fills | Answer the cowbell with a descending electronic fill. |

@@ -56,17 +56,13 @@ def dusty(label, sample, **kw):
 
 
 KITS = [
-    kit("BOX-8", (90, 20, 4), [
-        voice("CYM", s.cymbal_acoustic, grab=True, pan=0.35, gain=0.56, decay=0.8),
-        hit("BELL", "bell", pan=0.62, gain=0.68),
+    kit("ACOUSTIC", (80, 55, 10), metals(0.94, 1.04) + [
         hit("RIM", "rim"),
-        layer("CLAP", "clap", s.clap, 0.85),
-    ], [layer(label, "rack", s.tom, 0.38, tune=tune, decay=0.93, pan=pan)
-        for label, tune, pan in zip(("HI", "MID", "LOW", "DEEP"),
-                                    (1.55, 1.24, 1, 0.78), (0.32, 0.44, 0.56, 0.68))],
-        layer("KICK", "bass", s.kick_808, 0.36, tune=0.94, decay=1.15, drive=0.12),
-        layer("SNARE", "snare", s.snare_808, 0.78, tone=0.64, snappy=0.58),
-        *hats(1, 1)),
+        hit("GHOST", "snare", soft=True, decay=0.67, gain=0.37),
+    ], fills("RACK MID FLOOR LOW", "rack rack floor floor", (1.36, 1.08, 1, 0.81)),
+        hit("KICK", "bass", tune=0.81, decay=0.55, attack=0.85),
+        hit("SNARE", "snare", tune=0.97, gain=1.09),
+        *hats(0.92, 1)),
 
     kit("TECHNO-9", (96, 42, 3), metals(1.13, 0.7, plate=1) + [
         hit("RIM", "rim", tune=1.15),
@@ -78,13 +74,17 @@ KITS = [
               snappy=0.77, decay=0.82, drive=0.64),
         *hats(1.13, 0.77)),
 
-    kit("ACOUSTIC", (80, 55, 10), metals(0.94, 1.04) + [
+    kit("BOX-8", (90, 20, 4), [
+        voice("CYM", s.cymbal_acoustic, grab=True, pan=0.35, gain=0.56, decay=0.8),
+        hit("BELL", "bell", pan=0.62, gain=0.68),
         hit("RIM", "rim"),
-        hit("GHOST", "snare", soft=True, decay=0.67, gain=0.37),
-    ], fills("RACK MID FLOOR LOW", "rack rack floor floor", (1.36, 1.08, 1, 0.81)),
-        hit("KICK", "bass", tune=0.81, decay=0.55, attack=0.85),
-        hit("SNARE", "snare", tune=0.97, gain=1.09),
-        *hats(0.92, 1)),
+        layer("CLAP", "clap", s.clap, 0.85),
+    ], [layer(label, "rack", s.tom, 0.38, tune=tune, decay=0.93, pan=pan)
+        for label, tune, pan in zip(("HI", "MID", "LOW", "DEEP"),
+                                    (1.55, 1.24, 1, 0.78), (0.32, 0.44, 0.56, 0.68))],
+        layer("KICK", "bass", s.kick_808, 0.36, tune=0.94, decay=1.15, drive=0.12),
+        layer("SNARE", "snare", s.snare_808, 0.78, tone=0.64, snappy=0.58),
+        *hats(1, 1)),
 
     kit("BOOM BAP", (76, 19, 51), [
         voice("CRASH", s.cymbal_acoustic, grab=True, tune=0.78,
@@ -146,7 +146,7 @@ KITS = [
         hit("TICK", "clave", group=HATS, tune=1.26, gain=0.63),
         hit("DING", "high", group=HATS, gain=0.62)),
 ]
-DEFAULT_KIT = 2
+DEFAULT_KIT = 0
 
 
 def pad_label(kit_idx, pad):
