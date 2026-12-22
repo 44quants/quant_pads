@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Hypr Jam logic tests — velocity capture, choke-grab, knob edits,
+"""Hypr Jam logic tests — velocity capture, voice overlap, knob edits,
 kit integrity. Engine tests run without audio hardware: the engine is
 never started, so pw-cat is never spawned."""
 
@@ -96,6 +96,16 @@ class StrikeRecoveryTest(unittest.TestCase):
         self.start_pad("fix")
         self.reports(0, 0.015, 0.03, 0.045, 0.07, 0.32, 0.62, 0.24, 0)
         self.assertEqual(self.hits, [12])
+
+    def test_quiet_open_hat_under_kick_requires_a_second_rise(self):
+        for mode in ("fix", "dyn"):
+            for kick, hat in ((12, 15), (11, 8)):
+                for peak in (0.10, 0.17):
+                    self.start_pad(mode)
+                    self.reports(0.455, pad=kick)
+                    self.now += 0.004
+                    self.reports(0.084, peak, 0.07, 0, pad=hat)
+                    self.assertEqual(self.hits, [kick, hat] if peak > 0.1 else [kick])
 
     def test_weak_onset_in_crash_kick_pair(self):
         for mode in ("fix", "dyn"):
@@ -599,15 +609,6 @@ class PadModeTest(unittest.TestCase):
             time.sleep(self.dt)
         self.assertEqual(len(self.fired), 2)
 
-    def test_fixvel_never_chokes(self):
-        # a sustained cymbal hold in FixVel is a hit, never a choke
-        choked = []
-        self.j.engine.choke_pad = lambda idx: choked.append(idx) or True
-        self._tap(0, peak=0.7)
-        time.sleep(0.1)
-        self._feed(0, 0.5, 300)
-        self.assertEqual(len(choked), 0)
-
     def test_dynvel_soft_and_hard(self):
         # soft press lands soft; one-report whack lands hard
         self.j.on_button("pad_mode", True)   # -> dyn
@@ -623,75 +624,36 @@ class PadModeTest(unittest.TestCase):
         self.assertTrue(0.9 < vels[1] <= 1)
 
 
-class GrabChokeTest(unittest.TestCase):
-    def test_held_pressure_chokes_ringing_voice(self):
-        j = make_jam()
-        eng = j.engine
-        # fake a ringing voice without touching audio
-        buf = np.ones(48000, dtype=np.float32) * 0.1
-        with eng._lock:
-            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=0,
-                                            group=-1, start_frame=0))
-        j._fire = lambda *a: None
-        # a grab is a SECOND gesture: the finger must leave the pad
-        # after the strike, then come back and hold — a hold continuous
-        # since the strike is the strike's own tail and never chokes
-        for _ in range(3):
-            j.on_pressure(0, 0.4)
-            time.sleep(0.005)
-        # release fully — tail clears
-        for _ in range(3):
-            j.on_pressure(0, 0.0)
-            time.sleep(0.005)
-        # the grab: press again and hold past GRAB_HOLD_S
-        for _ in range(14):
-            j.on_pressure(0, 0.4)
-            time.sleep(0.01)
-        v = eng._voices[0]
-        self.assertGreaterEqual(v.choke_frame, 0)
-
-    def test_strike_tail_hold_never_chokes(self):
-        # the regression that made every hit die at 90ms: a firm strike
-        # whose finger lingers on the pad is NOT a grab
-        j = make_jam()
-        eng = j.engine
-        buf = np.ones(48000, dtype=np.float32) * 0.1
-        with eng._lock:
-            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=0,
-                                            group=-1, start_frame=0))
-        j._fire = lambda *a: None
-        # strike and keep the finger down continuously
-        for _ in range(16):
-            j.on_pressure(0, 0.4)
-            time.sleep(0.01)
-        self.assertEqual(eng._voices[0].choke_frame, -1)
-
-    def test_kick_pad_never_grabs(self):
-        # only chokable voices (cymbals/hats) can grab — pad 12 is the
-        # kick, grabbing it means nothing
-        j = make_jam()
-        eng = j.engine
-        buf = np.ones(48000, dtype=np.float32) * 0.1
-        with eng._lock:
-            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=12,
-                                            group=-1, start_frame=0))
-        j._fire = lambda *a: None
-        for _ in range(16):
-            j.on_pressure(12, 0.4)
-            time.sleep(0.01)
-        self.assertEqual(eng._voices[0].choke_frame, -1)
-
-    def test_quick_strike_does_not_choke(self):
-        j = make_jam()
-        eng = j.engine
-        buf = np.ones(48000, dtype=np.float32) * 0.1
-        with eng._lock:
-            eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=1,
-                                            group=-1, start_frame=0))
-        j._fire = lambda *a: None
-        # fast strike: pressure spikes and falls inside 20ms
-        strike(j, 1, peak=0.7, rise_ms=3, hold_ms=2)
-        self.assertEqual(eng._voices[0].choke_frame, -1)
+class OverlapTest(unittest.TestCase):
+    def test_hats_and_cymbals_ring_through_other_hits_and_holds(self):
+        for mode in ("dyn", "fix"):
+            with mock.patch.object(jam.time, "monotonic", return_value=10) as clock:
+                j = make_jam(mode)
+                eng = j.engine
+                for pad in (12, 15, 0):
+                    j.on_pressure(pad, 0.6)
+                clock.return_value += 1 / 750
+                for pad in (12, 15, 0):
+                    j.on_pressure(pad, 0)
+                pump_render(eng)
+                eng._spawn_due(0)
+                self.assertCountEqual([v.pad for v in eng._voices], [12, 15, 0])
+                ringing = [v for v in eng._voices if v.pad in (15, 0)]
+                for frame in range(150):
+                    clock.return_value += 1 / 750
+                    if frame == 40:
+                        for pad in (9, 14, 8):
+                            j.on_pressure(pad, 0.6)
+                    if frame >= 50:
+                        for pad in (15, 0):
+                            j.on_pressure(pad, 0.6)
+                    pump_render(eng)
+                    eng._mix_block()
+                for v in ringing:
+                    self.assertTrue(v.active)
+                    self.assertEqual(v.choke_frame, -1)
+                self.assertCountEqual([v.pad for v in eng._voices if v.pad in (15, 0, 8)],
+                                      [15, 0, 8, 15, 0])
 
 
 class KnobEditTest(unittest.TestCase):
@@ -778,7 +740,6 @@ class KitIntegrityTest(unittest.TestCase):
         self.assertIs(pads[1]["fn"], synth.ride_acoustic)
         for pad in pads[:2]:
             self.assertEqual(pad["group"], -1)
-            self.assertTrue(pad["grab"])
 
     def test_recorded_plates_have_prompt_attacks_and_long_tails(self):
         for fn in (synth.cymbal_acoustic, synth.ride_acoustic):
@@ -793,6 +754,9 @@ class KitIntegrityTest(unittest.TestCase):
         self.assertAlmostEqual(float(np.linalg.norm(synth._ROOM)), 1.0, places=5)
 
     def test_acoustic_hat_sustain(self):
+        for _ in range(2):
+            soft = synth.hat_acoustic(0.25, open_hat=1)
+            self.assertGreater(np.std(soft[28800:33600]), 0.003)
         closed = synth.hat_acoustic(1.0)
         opened = synth.hat_acoustic(1.0, open_hat=1)
         start = synth.SR // 5
@@ -851,14 +815,12 @@ class KitIntegrityTest(unittest.TestCase):
                         self.assertEqual(x[0], 0)
                         self.assertLess(np.max(np.abs(x[-48:])), 0.002)
 
-    def test_mirrored_hands_share_one_pedal(self):
+    def test_all_pads_ring_independently(self):
         for kit in kits.KITS:
             pads = kit["pads"]
             self.assertEqual(pads[8:12], pads[12:][::-1])
-            for i in (8, 9, 14, 15):
-                self.assertEqual(pads[i]["group"], kits.HATS)
-            for i in (10, 11, 12, 13):
-                self.assertEqual(pads[i]["group"], -1)
+            for pad in pads:
+                self.assertEqual(pad["group"], -1)
 
     def test_no_voice_ends_hot(self):
         # playback hard-stops at the buffer end — a voice still
@@ -947,6 +909,8 @@ def pump_render(eng):
     with eng._lock:
         due, eng._trig_q = eng._trig_q, []
     for factory, vel, pad, group, pan, gain, when in due:
+        if callable(vel):
+            vel = vel()
         buf = factory(vel)
         with eng._lock:
             eng._ready.append((buf, vel, pad, group, pan, gain, when))
@@ -955,7 +919,7 @@ def pump_render(eng):
 class EngineLogicTest(unittest.TestCase):
     def test_dense_mix_matches_continuous_reference(self):
         # Stagger hits across block boundaries. Compare every frame to
-        # a single offline sum, including the open-to-closed pedal fade.
+        # a single offline sum, with the open hat ringing over the closed hat.
         for kit in kits.KITS:
             eng = engine.Engine()
             ref = np.zeros((engine.BLOCK * 192, 2))
@@ -966,10 +930,6 @@ class EngineLogicTest(unittest.TestCase):
                 eng._voices.append(engine.Voice(
                     x, pad["gain"], pad["pan"], i, pad["group"], start))
                 y = x[:len(ref) - start].astype(float)
-                if i == 15:
-                    eng._voices[-1].choke_frame = 3011
-                    fade = engine.SR * engine.CHOKE_MS / 1000
-                    y *= np.clip(1 - (np.arange(len(y)) + start - 3011) / fade, 0, 1)
                 angle = pad["pan"] * np.pi / 2
                 ref[start:start+len(y)] += (y[:, None] * pad["gain"]
                                             * [np.cos(angle), np.sin(angle)])
@@ -979,21 +939,29 @@ class EngineLogicTest(unittest.TestCase):
                                        atol=5e-7, err_msg=kit["name"])
             self.assertLess(np.max(np.abs(actual)), 1.0)
 
-    def test_choke_group_fades_prior_voice(self):
+    def test_polyphony_counts_each_fading_voice_only_once(self):
+        eng = engine.Engine()
+        buf = np.ones(4800, dtype=np.float32)
+        for _ in range(engine.MAX_VOICES + 2):
+            eng.trigger(lambda v: buf, 1, 15, -1, 0.5, 1)
+            pump_render(eng)
+            eng._spawn_due(0)
+        self.assertEqual(sum(v.choke_frame < 0 for v in eng._voices), engine.MAX_VOICES)
+
+    def test_game_sound_group_fades_prior_voice(self):
         eng = engine.Engine()
         buf = np.ones(4800, dtype=np.float32) * 0.5
         with eng._lock:
             eng._voices.append(engine.Voice(buf, 1.0, 0.5, pad=15,
                                             group=0, start_frame=0))
         eng._frame = 0
-        # simulate a trigger spawn of the closed hat (same group)
         eng.trigger(lambda v: buf, 0.8, 14, 0, 0.6, 1.0)
         pump_render(eng)
         eng._spawn_due(0)
-        hats = [v for v in eng._voices if v.group == 0]
-        self.assertEqual(len(hats), 2)
-        self.assertGreaterEqual(hats[0].choke_frame, 0)   # open choked
-        self.assertEqual(hats[1].choke_frame, -1)         # closed rings
+        sounds = [v for v in eng._voices if v.group == 0]
+        self.assertEqual(len(sounds), 2)
+        self.assertGreaterEqual(sounds[0].choke_frame, 0)
+        self.assertEqual(sounds[1].choke_frame, -1)
 
     def test_voice_gain_velocity_curve(self):
         eng = engine.Engine()

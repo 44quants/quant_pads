@@ -69,8 +69,6 @@ BOUNCE_VEL = 0.16       # only the deep phantom zone is suppressed —
 SLOPE_REF = 230.0       # pressure/sec slope of a full-force hit
 VEL_GAMMA = 0.6         # <1 lifts soft hits — floor is feel, not zero
 HIST_MS = 30            # pressure history window for slope
-GRAB_P = 0.28           # pressure a grab must reach to choke
-GRAB_HOLD_S = 0.09      # held this long, it's a grab not a strike
 FIXVEL_MIN_SLOPE = 20.0  # pressure/sec: the slowest rise that is still
                          # a strike. Measured on real playing (230-hit
                          # journal): echo hits from settling muscles
@@ -131,8 +129,8 @@ class _Strike:
 
 
 class _PadState:
-    __slots__ = ("hist", "armed", "fired_at", "pressure", "held_since",
-                 "grabbed", "peak", "tail_clear", "baseline",
+    __slots__ = ("hist", "armed", "fired_at", "pressure",
+                 "peak", "baseline",
                  "stable_ref", "stable_since", "smooth", "smooth_at",
                  "pending", "strike")
 
@@ -141,9 +139,6 @@ class _PadState:
         self.armed = True
         self.fired_at = 0.0
         self.pressure = 0.0
-        self.held_since: float | None = None
-        self.grabbed = False
-        self.tail_clear = True
         self.baseline = 0.0
         self.stable_ref = 0.0
         self.stable_since = 0.0
@@ -167,7 +162,6 @@ class JamMode:
         self._switch_interval = None
         self.engine = engine.Engine()
         self._kit = kits.DEFAULT_KIT
-        self._chokable = self._chokable_table(self._kit)
         self._pst = [_PadState() for _ in range(16)]
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed
@@ -230,15 +224,15 @@ class JamMode:
 
     # -- input -------------------------------------------------------------------
 
-    @staticmethod
-    def _chokable_table(kit_idx: int) -> list[bool]:
-        # which pads may grab-choke: cymbals ring over each other, hats also share a pedal
-        # (cymbals, hats) — grabbing a kick or snare means nothing
-        pads = kits.KITS[kit_idx]["pads"]
-        return [0 <= i < len(pads) and pads[i]["grab"]
-                for i in range(16)]
+    def _xtalk_limit(self, idx, hit, confirmed):
+        # An open hat played under a kick can be much quieter. Only
+        # relax the ratio after a second rise beyond the noise band.
+        pads = kits.KITS[self._kit]["pads"]
+        if confirmed and pads[idx]["kw"].get("open_hat") and pads[hit[1]]["label"] == "KICK":
+            return hit[2] * 0.16
+        return hit[2] * XTALK_RATIO
 
-    def _xtalk(self, idx: int, slope: float, now: float):
+    def _xtalk(self, idx: int, slope: float, now: float, confirmed=False):
         """Board-shake crosstalk: a hard strike vibrates the whole
         unit, and shaken neighbors edge within milliseconds of the
         real hit. The discriminator is simultaneity PLUS weakness —
@@ -248,7 +242,7 @@ class JamMode:
         cutoff = now - XTALK_MS / 1000
         self._recent = [h for h in self._recent if h[0] >= cutoff]
         for h in self._recent:
-            if h[1] != idx and slope < h[2] * XTALK_RATIO:
+            if h[1] != idx and slope < self._xtalk_limit(idx, h, confirmed):
                 return h
         return None
 
@@ -265,12 +259,6 @@ class JamMode:
         st.pressure = p
         prev_p = self._prev_p[idx]
         self._prev_p[idx] = p
-        if p < GRAB_P:
-            # the tail is clear — a hold from here is a fresh gesture.
-            # This must run before the re-arm early-return below, or
-            # low pressure never reaches it and no grab ever fires
-            st.tail_clear = True
-            st.held_since = None
         # the smoothed pressure feeds both the strike edge and the
         # stability detector, and it is RATE-LIMITED, not a plain EMA:
         # muscle-speed rest-level changes (settling, leaning — 1-2/s)
@@ -319,8 +307,6 @@ class JamMode:
         if p <= max(RESET_P, rearm):
             st.pending = None
             st.armed = True
-            st.grabbed = False
-            st.held_since = None
             st.peak = 0.0 if p <= RESET_P else p
             return
         # resting IS stability: pressure sitting inside a narrow band
@@ -328,12 +314,6 @@ class JamMode:
         # strike/re-arm arithmetic can never prove it (a sustained
         # rest above the re-arm level is indistinguishable from a
         # strike's peak otherwise, and the pad dies after one hit).
-        # No GRAB_P gate: firing requires an edge (FixVel) or rise
-        # evidence (DynVel) either way, and a steady hold has neither
-        # — the gate only managed to kill the first strike after a
-        # deep lean, which is exactly what must never happen. A
-        # cymbal grab still chokes through the grab path; re-arming
-        # under the hold is harmless because the hold makes no edges.
         # stability must be measured on SMOOTHED pressure: raw ±0.02
         # sensor noise spans 0.04 peak-to-peak — wider than any useful
         # band — so comparing raw samples never proves stability in
@@ -347,7 +327,6 @@ class JamMode:
             st.stable_since = now
         elif now - st.stable_since > 0.12 and st.stable_since:
             st.armed = True
-            st.grabbed = False
             st.peak = p
             # snap the baseline to the proven rest level. The EMA
             # would take ~130ms to converge here on its own, and
@@ -355,31 +334,6 @@ class JamMode:
             # resting pressure — the first strike after a deep lean
             # eaten, exactly what must never happen
             st.baseline = st.smooth
-        # the cymbal grab: a strike's pressure is gone in milliseconds,
-        # a grab is pressure HELD — firm press sustained past
-        # GRAB_HOLD_S mutes whatever this pad has ringing, tick and all.
-        # Two discriminations that are NOT optional: only chokable pads
-        # (cymbals/hats — group >= 0) can grab, since grabbing a kick
-        # or snare means nothing; and a hold that never left GRAB_P
-        # since the strike is the strike's own tail, not a grab —
-        # otherwise every firm hit chokes itself 90ms in. A real grab
-        # is a second gesture: the finger must come off first.
-        # grab-choke is a DynVel feature only. In FixVel every press
-        # is a hit by design — a grab-press would retrigger the cymbal
-        # at full level, and the hit/tail evidence collapses; the
-        # user's prime directive for the mode is that hits always
-        # ring. Purity over cleverness: no choke in FixVel.
-        if self._padmode == "dyn" and p >= GRAB_P and st.tail_clear \
-                and self._chokable[idx]:
-            if st.held_since is None:
-                st.held_since = now
-            elif (not st.grabbed
-                  and now - st.held_since > GRAB_HOLD_S):
-                if self.engine.choke_pad(idx):
-                    st.grabbed = True
-                    self._flash[idx] = 0.35
-        else:
-            st.held_since = None
         # A weak first report can be the beginning of a real strike.
         # Only reconsider rejected onsets, for at most 4 ms and only on
         # a further ballistic rise beyond the full noise band. Keep the
@@ -471,16 +425,15 @@ class JamMode:
                 return
             st.armed = False
             vel = min(1.0, float(self._cfg.get("fixed_velocity", 1.0)))
-            xt = self._xtalk(idx, slope, now)
+            xt = self._xtalk(idx, slope, now, confirmed=continuation > 0)
             if xt is not None:
-                st.pending = (now, p, max(minimum, xt[2] * XTALK_RATIO))
+                st.pending = (now, p, max(minimum, self._xtalk_limit(idx, xt, confirmed=True)))
                 if self._cfg.get("debug_velocity"):
                     print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
                           f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
                           f"dt={1000 * (now - xt[0]):.1f}ms", flush=True)
                 return
             st.fired_at = now
-            st.tail_clear = False
             if self._cfg.get("debug_velocity"):
                 print(f"jam hit: pad{idx} FIXVEL slope={slope:.0f}/s "
                       f"vel={vel:.2f}", flush=True)
@@ -533,7 +486,6 @@ class JamMode:
         since_last = now - st.fired_at
         if self._cfg["velocity_mode"] == "peak":
             st.fired_at = now
-            st.tail_clear = False
             self._fire(idx, min(1.0, p / 0.5) ** 0.7, now)
             return
         dt = max(0.0008, now - t0)
@@ -553,10 +505,10 @@ class JamMode:
         if not fired:
             st.pending = (now, p, FIXVEL_MIN_SLOPE)
         if fired:
-            xt = self._xtalk(idx, slope, now)
+            xt = self._xtalk(idx, slope, now, confirmed=continuation > 0)
             if xt is not None:
                 fired = False
-                st.pending = (now, p, max(FIXVEL_MIN_SLOPE, xt[2] * XTALK_RATIO))
+                st.pending = (now, p, max(FIXVEL_MIN_SLOPE, self._xtalk_limit(idx, xt, confirmed=True)))
                 if self._cfg.get("debug_velocity"):
                     print(f"jam xtalk: pad{idx} slope={slope:.0f}/s "
                           f"suppressed by pad{xt[1]} slope={xt[2]:.0f}/s "
@@ -570,7 +522,6 @@ class JamMode:
                   f"{'' if fired else ' (phantom)'}", flush=True)
         if fired:
             st.fired_at = now
-            st.tail_clear = False
             self._recent.append((now, idx, slope))
             self._fire(idx, vel, now)
 
@@ -585,7 +536,6 @@ class JamMode:
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
                 self._kit = gi
-                self._chokable = self._chokable_table(gi)
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
         elif name == "pad_mode":

@@ -5,16 +5,14 @@
 
 from . import synth as s
 
-HATS = 0
 
-
-def voice(label, fn, *, pan=0.5, gain=1.0, group=-1, grab=False, **kw):
-    return dict(label=label, fn=fn, pan=pan, gain=gain, group=group, grab=grab or group >= 0, kw=kw)
+def voice(label, fn, *, pan=0.5, gain=1.0, **kw):
+    return dict(label=label, fn=fn, pan=pan, gain=gain, group=-1, kw=kw)
 
 
 def kit(name, color, accents, fills, kick, snare, closed, opened):
     # Both hands get a full kit. The mirrored copies have independent
-    # knob edits (stored by pad index), and all four hats share a pedal.
+    # knob edits (stored by pad index).
     core = [kick, snare, closed, opened]
     return dict(name=name, color=color, pads=accents + fills + core[::-1] + core)
 
@@ -24,7 +22,7 @@ def kit(name, color, accents, fills, kick, snare, closed, opened):
 # Keep the backbeat forward and leave space for repeated hats and fills.
 def hats(tune, length, closed_gain=0.74, open_gain=0.41):
     return [
-        voice(label, s.hat_acoustic, group=HATS, tune=tune, decay=length,
+        voice(label, s.hat_acoustic, tune=tune, decay=length,
               pan=0.58, gain=gain, open_hat=opened)
         for label, gain, opened in (("HAT", closed_gain, 0), ("OPEN", open_gain, 1))
     ]
@@ -32,9 +30,9 @@ def hats(tune, length, closed_gain=0.74, open_gain=0.41):
 
 def metals(tune, length, plate=0):
     return [
-        voice("CRASH", s.cymbal_acoustic, grab=True, pan=0.32,
+        voice("CRASH", s.cymbal_acoustic, pan=0.32,
               tune=tune, gain=0.39 if plate else 0.32, decay=length, plate=plate),
-        voice("RIDE", s.ride_acoustic, grab=True, pan=0.68,
+        voice("RIDE", s.ride_acoustic, pan=0.68,
               tune=tune, gain=0.55 if plate else 0.82, decay=length, plate=plate),
     ]
 
@@ -79,7 +77,7 @@ KITS = [
         *hats(1.13, 0.77, 0.81, 0.44)),
 
     kit("BOX-8", (90, 20, 4), [
-        voice("CYM", s.cymbal_acoustic, grab=True, pan=0.35, gain=0.32, decay=0.8),
+        voice("CYM", s.cymbal_acoustic, pan=0.35, gain=0.32, decay=0.8),
         hit("BELL", "bell", pan=0.62, gain=0.68),
         hit("RIM", "rim"),
         layer("CLAP", "clap", s.clap, 0.85),
@@ -92,7 +90,7 @@ KITS = [
         *hats(1, 1)),
 
     kit("BOOM BAP", (76, 19, 51), [
-        voice("CRASH", s.cymbal_acoustic, grab=True, tune=0.78,
+        voice("CRASH", s.cymbal_acoustic, tune=0.78,
               decay=0.53, gain=0.32),
         hit("TAMB", "tamb", tune=0.78, gain=0.45),
         hit("STICK", "stick", tune=0.79, gain=0.95),
@@ -115,11 +113,11 @@ KITS = [
              (0.95, 0.56, 0.66, 0.7)),
         hit("BASS", "cajon", tune=0.88),
         hit("SLAP", "slap", decay=0.86),
-        hit("SHAKE", "shaker", group=HATS, gain=0.75),
-        hit("SWISH", "swish", group=HATS, tune=0.93, gain=0.52)),
+        hit("SHAKE", "shaker", gain=0.75),
+        hit("SWISH", "swish", tune=0.93, gain=0.52)),
 
     kit("ELECTRO", (5, 65, 87), [
-        voice("CYM", s.cymbal_acoustic, grab=True, plate=1, tune=1.18, decay=0.58, gain=0.39),
+        voice("CYM", s.cymbal_acoustic, plate=1, tune=1.18, decay=0.58, gain=0.39),
         hit("BELL", "bell", tune=1.24, decay=0.53, gain=0.68),
         layer("ZAP", "stick", s.zap, 0.51, pitch=0.24, gain=0.49),
         hit("CLAP", "clap", tune=1.3, decay=0.58),
@@ -149,8 +147,8 @@ KITS = [
               (0.56123, 0.5, 0.42045, 0.37458), (0.38, 0.37, 0.35, 0.34), decay=0.69),
         layer("KICK", "cajon", s.punch, 0.75, tune=1.234, sweep=3.5, decay=0.54, drive=0.08, gain=0.81),
         hit("POP", "muted", tune=1.14, decay=0.74, gain=1.14),
-        hit("TICK", "clave", group=HATS, tune=1.26, gain=1.06),
-        hit("DING", "high", group=HATS, gain=0.38)),
+        hit("TICK", "clave", tune=1.26, gain=1.06),
+        hit("DING", "high", gain=0.38)),
 ]
 DEFAULT_KIT = 0
 

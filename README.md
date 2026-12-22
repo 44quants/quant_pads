@@ -216,8 +216,7 @@ Jam starts on **A · ACOUSTIC**. Every pad uses recordings from the
 [Versilian Community Sample Library](https://github.com/sgossner/VCSL).
 The acoustic and hand percussion kits use recorded instruments throughout.
 Electronic kits layer recorded attacks with synthesized bass, snare and effects.
-The banks load before playback and work offline. Repeated ride and crash strokes
-can overlap. In DynVel, hold the pad to mute its ringing strokes. Hold **SHIFT** to see the sounds in their physical positions.
+The banks load before playback and work offline. Hold **SHIFT** to see the sounds in their physical positions.
 
 | Group | Sound | Try this |
 |---|---|---|
@@ -240,8 +239,8 @@ kick      snare     closed    open
 ```
 
 Alternate pads 2 and 7 for a snare roll, or 3 and 6 for closed hats.
-All four hat positions share a choke group, so either hand can close
-the other hand's open hat. Knob edits stay independent per pad. Groups
+Each stroke rings independently in both velocity modes. Closed hats,
+repeated hits and held pads leave earlier strokes ringing. Knob edits stay independent per pad. Groups
 E and H substitute equivalent percussion articulations in those slots.
 
 The fixed core follows [The Quest for Groove](https://questforgroove.com/basic-finger-drumming-technique-pad-layout/).
@@ -259,10 +258,8 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   second, the renderer can use one more pressure reading in the first
   2 ms. If that reading is late, the original hit still plays. Pressure
   after the attack doesn't raise the volume of a ringing sound.
-- **Cymbal grab** works in DynVel. Lift after the strike, then press
-  firmly for about 90 ms to mute it. A closed hat also cuts off an open hat.
 - Press **PAD MODE** to enable **FixVel**. The button lights up, strike
-  level stays fixed and grab choke is disabled. Press again for DynVel.
+  level stays fixed. Press again for DynVel.
 
 - **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
   snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
@@ -279,7 +276,7 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
 
 Sound engine notes: voices render as arrays at trigger time (numpy,
 ~96× realtime headroom) into a mixer with frame-accurate hit placement,
-4ms click-free choke fades, voice stealing, and a tanh soft-clipper on
+a 4 ms fade on the oldest voice above 32 simultaneous voices, and a tanh soft-clipper on
 the master bus. Output is a streaming WAV pipe into `pw-cat`, which
 requantizes the PipeWire graph to 64 frames while jamming and restores
 it when you leave the mode.
@@ -361,9 +358,9 @@ src/quant_pads/
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
   synth.py     Jam sample playback and synthesis (numpy)
-  engine.py    Jam mixer: choke groups, voice stealing, pw-cat stream
+  engine.py    Jam mixer: voice stealing, pw-cat stream
   kits.py      the eight kit definitions as data
-  jam.py       Jam mode: velocity capture, grab-choke, screens
+  jam.py       Jam mode: velocity capture, screens
   app.py       state machine: polls Hyprland, classifies workspaces,
                renders LEDs/screens, handles all input gestures
 ```

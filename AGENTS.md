@@ -160,8 +160,7 @@ Architecture and traps, in decreasing order of pain caused:
   tau = X/2.3, NOT X. (This mistake was made once already.)
 - Voices render as arrays at trigger time — there is NO realtime
   synthesis. Consequences: aftertouch pitch bend is impossible within
-  this architecture (don't promise it); the cymbal grab-choke exists
-  instead and is physical and useful.
+  this architecture (don't promise it).
 - `_norm()` bakes velocity into peak level; the engine ALSO applies
   v**1.5 gain. The double application is deliberate (wide dynamic
   range) — think twice before "fixing" it.
@@ -174,8 +173,7 @@ Architecture and traps, in decreasing order of pain caused:
   journal for real-finger calibration. `velocity_mode = "peak"` is the
   safe fallback (fires at threshold, costs the peak window).
 - Retrigger guard 35ms caps intentional roll speed but kills membrane
-  bounce doubles. Strikes vs grabs: a strike's pressure is gone in ms;
-  pressure HELD ≥90ms past 0.28 is a cymbal grab → choke_pad().
+  bounce doubles.
 - TIME DOMAINS: `time.monotonic()` everywhere in jam/engine internals;
   the app's main loop passes epoch `time.time()` into tick(). Mixing
   them silently corrupts expiry logic (this bug shipped once).
@@ -313,8 +311,7 @@ simulator tests, don't just eyeball it:
   0.2-0.3+, and any fixed or peak-only threshold eventually sits
   below the baseline and kills the pad after one hit. There is also
   a stability re-arm: pressure inside a ±0.03 band for 120ms IS a
-  rest whatever its level (below GRAB_P only — a cymbal grab is a
-  deliberate steady hold and must not re-arm mid-choke).
+  rest whatever its level.
 - **The rise floor is load-bearing**: noise wobble on a resting finger
   is ±0.01-0.02 and the stability re-arm would machine-gun phantom
   taps without it — strikes require ≥0.045 total displacement from
@@ -331,8 +328,7 @@ simulator tests, don't just eyeball it:
   a report gap) assumes a fast strike over one report period. Dense
   history with no rise is always a falling tail: never fire.
 - RETRIG_S=35ms is the membrane-bounce guard; it also caps true
-  double-stroke speed. GRAB detection (hold >=0.28 for 90ms) is
-  independent of the strike path and must stay that way.
+  double-stroke speed.
 - **The FixVel trigger is a redesign proven against 230 real hits —
   every piece of it is a measured bug fix, do not regress:**
   - The edge references the rate-capped smoothed pressure
@@ -386,9 +382,10 @@ simulator tests, don't just eyeball it:
   `_prev_p` updates at on_pressure ENTRY — the re-arm early-return
   otherwise eats reports and the edge detector goes blind (12/12
   rapid-fire tested this).
-- FixVel has NO choke by design: a grab-press is a hit, the hit/tail
-  evidence collapses, and the user's prime directive is hits always
-  ring. Grab-choke is a DynVel feature.
+- Jam pads always ring independently in both modes. Keep group=-1 on
+  all kits. Holds and repeated strikes must never mute a ringing voice.
+  Games still uses grouped sounds. At the 32-voice limit, exclude voices
+  already fading when counting how many more to fade.
 - DynVel uses a continuous curve. Keep slope-based phantom rejection
   separate from the pressure curve. One accepted hit creates one
   _Strike. The renderer resolves velocity once for both the sample and
@@ -418,8 +415,8 @@ of them reverts to the "computer sound" the user complained about:
   not smooth noise.
 - **Recorded metals** use the bundled VCSL bank, preloaded at import.
   Keep both velocity takes of each plate the same length for blending.
-  Crash/ride grab eligibility is independent of choke group. A shared
-  group would cut off the previous stroke on each new ride hit.
+  open0/1 are loose hats. Keep open2/3 dominant even at low velocity
+  so a soft open hat still sustains.
 - **Room baked at render time**: `_room_ir` + `roomify_attack` —
   convolution is linear so per-voice convolution IS the shared room;
   windowed to the first 150ms because room under a ring-out tail is
@@ -503,7 +500,7 @@ transform cost several-fold (this mistake was made twice).
 ## Jam performance layout
 
 - Report indices 8–11 mirror 15–12. They share preset definitions but
-  edits stay per physical pad. Both hands use the same hat choke group.
+  edits stay per physical pad.
 - Check active PipeWire errors with `pw-top -b -n 3`. The first sample
   can show C with rate and quantum zero even during healthy playback.
 
@@ -523,8 +520,9 @@ transform cost several-fold (this mistake was made twice).
   pressure, or DynVel can turn a resting finger into another strike.
 - Only a sounded hit starts the 35 ms guard. A rejected first crossing can
   be followed by a much steeper rise. Reconsider for at most 4 ms with
-  another 0.045 rise and the original crosstalk ratio, even if the
-  neighboring hit ages out. Never queue a second hit after acceptance.
+  another 0.045 rise. Preserve the crosstalk threshold even if the
+  neighboring hit ages out. Only a confirmed open hat following a kick
+  uses the lower 0.16 ratio. Never queue a second hit after acceptance.
 
 ## EQ output routing
 

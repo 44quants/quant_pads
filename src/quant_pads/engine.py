@@ -305,8 +305,7 @@ class Engine:
             n = min(BLOCK - start, avail)
             seg = v.buf[v.pos:v.pos + n]
             if v.choke_frame >= 0:
-                # gain ramps out over CHOKE_MS from the choke frame —
-                # no click, and no hat ringing under its closed sibling
+                # Fade stolen voices and grouped game sounds without clicks.
                 frames = f0 + start + np.arange(n)
                 past = frames - v.choke_frame
                 env = np.clip(1.0 - past / ramp_len, 0.0,
@@ -374,29 +373,13 @@ class Engine:
             if len(self._voices) > MAX_VOICES:
                 # steal the oldest with a choke fade — never a hard cut
                 self._voices.sort(key=lambda x: x.start_frame)
-                excess = len(self._voices) - MAX_VOICES
+                excess = sum(v.choke_frame < 0 for v in self._voices) - MAX_VOICES
                 for v in self._voices:
                     if excess <= 0:
                         break
                     if v.choke_frame < 0:
                         v.choke_frame = f0
                         excess -= 1
-
-    def choke_pad(self, pad: int) -> bool:
-        """The cymbal grab: fade whatever this pad has ringing. True
-        if anything was choked — a grab on silence is just a touch."""
-        choked = False
-        with self._lock:
-            for v in self._voices:
-                if v.pad == pad and v.active and v.choke_frame < 0:
-                    v.choke_frame = self._frame
-                    choked = True
-        return choked
-
-    def pad_ringing(self, pad: int) -> bool:
-        with self._lock:
-            return any(v.pad == pad and v.active and v.choke_frame < 0
-                       for v in self._voices)
 
     def scope_wave(self) -> np.ndarray:
         """Latest mono waveform for the LCD oscilloscope."""

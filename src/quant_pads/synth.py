@@ -678,7 +678,10 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     if plate is None:
         take = _takes.get(kind, 0)
         _takes[kind] = 1 - take
-        source = _blend(_METALS[kind + str(take)], _METALS[kind + str(take + 2)], v)
+        # open0/1 are loose hats. Keep the fully open takes dominant
+        # even on ghost notes so a lighter attack retains its sustain.
+        blend = 0.75 + 0.25 * v if kind == "open" else v
+        source = _blend(_METALS[kind + str(take)], _METALS[kind + str(take + 2)], blend)
     else:
         # Keep the instrument's pitch consistent throughout a ride pattern.
         # Blend stick dynamics on the same physical plate.
