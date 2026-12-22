@@ -509,7 +509,9 @@ transform cost several-fold (this mistake was made twice).
 - Test from the first frame with the splash and normal LCD rendering
   running alongside the mixer. An audio-only test missed this. The static
   logo used to cost 18 ms per frame and caused 20 ms delivery gaps.
-  Precompute before playback and keep Jam's thread switch interval below
+  `splash.prepare()` now renders both LCDs for all four cartoons once
+  before playback. Index by elapsed time since the switch so rapid
+  changes restart the animation. Keep Jam's thread switch interval below
   the 4 ms prefill. Restore it on exit or a failed start.
 
 ## Missed hits and duplicate strikes

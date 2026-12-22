@@ -57,7 +57,7 @@ import threading
 import time
 import tomllib
 
-from . import audio, eq, games, hypr, lcd, maschine, mpris, robot, stats, usage
+from . import audio, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, usage
 
 try:
     from . import jam
@@ -181,29 +181,6 @@ PLAY_LED_IDLE = 30           # player present
 PLAY_LED_LIVE = 90           # actually playing
 ERASE_FLASH = (160, 50, 0)   # orange — erase's own led is white-only,
                              # so the confirmation blinks the pads
-
-# chunky 5x7 pixel font for the mode-splash logo (big, graffiti-ish)
-def mini_robot(c: lcd.Canvas, cx: int, cy: int,
-               seed: float, t: float) -> None:
-    """Tiny animated robot head (~22x24px), same family as the big one."""
-    c.fill_rect(cx - 9, cy, 18, 16)
-    for dx, dy in ((0, 0), (17, 0), (0, 15), (17, 15)):
-        c.set(cx - 9 + dx, cy + dy, False)
-    c.fill_rect(cx - 1, cy - 6, 2, 6)                    # antenna stalk
-    c.fill_rect(cx - 2, cy - 8, 4, 3,                    # ball pulses
-                not (int(t * 2 + seed) % 2 == 0))
-    c.fill_rect(cx - 11, cy + 4, 2, 7)                   # ears
-    c.fill_rect(cx + 9, cy + 4, 2, 7)
-    blink = (t + seed * 1.3) % 3.0 < 0.15
-    px = int(round(1.5 + 1.5 * math.sin(t * 0.9 + seed * 2.1)))
-    for ex in (cx - 6, cx + 3):
-        if blink:
-            c.fill_rect(ex, cy + 7, 4, 1, False)
-        else:
-            c.fill_rect(ex, cy + 4, 4, 6, False)
-            c.fill_rect(ex + px, cy + 5, 2, 3)
-    c.fill_rect(cx - 4, cy + 12, 8, 1, False)            # mouth
-
 
 # comm -> display name on the right screen
 AGENT_NAMES = {
@@ -355,6 +332,7 @@ class App:
                      if jam else None)
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
+        self._splashes = splash.prepare()
         self._mode_changed = threading.Event()
         threading.Thread(target=self._mode_worker,
                          daemon=True).start()
@@ -675,7 +653,7 @@ class App:
             # symmetric ends of the same cycle
             i = -1 if direction > 0 else 0
         self._mode = self._modes[(i + direction) % len(self._modes)]
-        self._splash_until = time.time() + 1.5
+        self._splash_until = time.time() + splash.DURATION
         self._screen_hash = [None, None]
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
@@ -1887,68 +1865,9 @@ class App:
 
     def _draw_splash(self, left: lcd.Canvas, right: lcd.Canvas,
                      t: float) -> None:
-        """Mode-switch splash: chunky logo left, mode vignette right.
-        Jam is not HYPR branding — it sprays its own graffiti wall."""
-        if self._mode == "jam" and self._jam is not None:
-            self._jam.draw_splash_left(left)
-        elif self._mode == "games":
-            self._games.draw_splash_left(left)
-        else:
-            word = {"audio": "AUDIO", "jam": "JAM"}.get(self._mode,
-                                                        "CONTROL")
-            pitch = 6 * 6 + 2
-            lcd.logo_text(left, "HYPR",
-                          (lcd.WIDTH - (4 * pitch - 2)) // 2, 4)
-            lcd.logo_text(left, word,
-                          (lcd.WIDTH - (len(word) * pitch - 2)) // 2, 36)
-        if self._mode == "audio":
-            self._audio.draw_splash_anim(right, t)
-        elif self._mode == "games":
-            self._games.draw_splash_anim(right, t)
-        elif self._mode == "jam" and self._jam is not None:
-            self._jam.draw_splash_anim(right, t)
-        else:
-            # the control vignette: 4x4 pads sweeping on the left half,
-            # four little robots keeping watch on the right
-            gx, gy, s = 16, 4, 11
-            sweep = int(t * 6) % 4
-            for r in range(4):
-                for col in range(4):
-                    x, y = gx + col * (s + 3), gy + r * (s + 3)
-                    (right.fill_rect if col == sweep
-                     else right.frame_rect)(x, y, s, s)
-            # signal bus: stub out of the pad grid -> riser -> trunk
-            # over the antennas -> a fork dropping toward each robot
-            # (ends 2px above the antenna ball)
-            cxs = [106 + i * 44 for i in range(4)]
-            tx, ty, drop = 74, 8, 13
-            right.fill_rect(68, 32, tx - 68, 1)     # feed stub
-            right.fill_rect(tx, ty, 1, 33 - ty)     # riser
-            right.fill_rect(tx, ty, cxs[-1] - tx + 1, 1)  # trunk
-            for cx in cxs:
-                right.fill_rect(cx, ty, 1, drop)    # fork down
-            # packets drifting pads -> robots: a sparse conveyor of
-            # 4px gaps (antenna-ball size) spaced 64px apart, round-
-            # robin to the four forks; each vanishes at the fork tip
-            rise = 33 - ty
-            span_max = rise + (cxs[-1] - tx) + drop
-            for i in range(5):
-                tgt = cxs[i % 4]
-                span = rise + (tgt - tx) + drop
-                d = (t * 52 + i * 64) % (span_max + 64)
-                if d >= span:
-                    continue                    # already delivered
-                if d < rise:
-                    right.fill_rect(tx, int(32 - d), 1, 4, False)
-                elif d < rise + tgt - tx:
-                    right.fill_rect(tx + int(d - rise), ty, 4, 1,
-                                    False)
-                else:
-                    right.fill_rect(
-                        tgt, ty + int(d - rise - (tgt - tx)), 1, 4,
-                        False)
-            for i in range(4):
-                mini_robot(right, 106 + i * 44, 34, i * 0.7 + 0.3, t)
+        elapsed = splash.DURATION - (self._splash_until - t)
+        frame = max(0, min(splash.COUNT - 1, int(elapsed * splash.FPS)))
+        left.buf[:], right.buf[:] = self._splashes[self._mode][frame]
 
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens or self._screens_off:
@@ -2052,7 +1971,7 @@ class App:
         self.splash()
         # boot greeting: the same HYPR CONTROL splash a mode switch
         # plays — the pads say 'ready' the way they do everywhere else
-        self._splash_until = time.time() + 1.5
+        self._splash_until = time.time() + splash.DURATION
         last_poll = 0.0
 
         while not self.stop.is_set():
@@ -2066,7 +1985,7 @@ class App:
                 self._screen_hash = [None, None]
                 # a re-plugged unit is the same user-facing moment as
                 # a boot: blank screens, pads back — greet like it
-                self._splash_until = time.time() + 1.5
+                self._splash_until = time.time() + splash.DURATION
 
             now = time.time()
             if self._follow_at and now >= self._follow_at:

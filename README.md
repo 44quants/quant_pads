@@ -21,6 +21,12 @@ Tested on Omarchy (Arch + Hyprland). The Hyprland glue lives in one
 module, so porting to another compositor or binding different actions
 is straightforward — see *Customization*.
 
+Press **CONTROL** to cycle modes or **SHIFT + CONTROL** to go back.
+Each switch plays a 1.5-second cartoon across both screens. You can
+start playing or switch again while the robot is still on stage.
+
+![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
+
 ## Motivation
 
 The Maschine MK2 is excellent hardware — 16 velocity pads, a jog wheel,

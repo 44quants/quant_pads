@@ -8,7 +8,7 @@ import math
 from . import lcd
 
 
-def _stamp(c, x, y, rows):
+def stamp(c, x, y, rows):
     for dy, row in enumerate(rows):
         for dx, dot in enumerate(row):
             if dot == '#':
@@ -25,16 +25,6 @@ ZED = ("######", "######", "...##.", "..##..", ".##...", "######", "######")
 def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
     """Draw the robot in the first 96 columns. Phase runs from 0 to 1."""
     fill = c.fill_rect
-
-    def rounded(x, y, w, h, on=True):
-        fill(x + 4, y, w - 8, 1, on)
-        fill(x + 2, y + 1, w - 4, 1, on)
-        fill(x + 1, y + 2, w - 2, 2, on)
-        fill(x, y + 4, w, h - 8, on)
-        fill(x + 1, y + h - 4, w - 2, 2, on)
-        fill(x + 2, y + h - 2, w - 4, 1, on)
-        fill(x + 4, y + h - 1, w - 8, 1, on)
-
     active = mode == "active"
     cheer = mode == "relief"
     looking = gesture == "look"
@@ -50,6 +40,54 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
     elif looking:
         y += 2
 
+    head(c, x, y, mode, t, gesture, phase, gaze)
+
+    # Keyboard, space bar and two little three-fingered mitts.
+    fill(12, 53, 69, 9)
+    fill(10, 56, 73, 5)
+    for i in range(11):
+        fill(15 + i * 6, 55, 3, 2, False)
+        if i < 3 or i > 7:
+            fill(15 + i * 6, 58, 3, 2, False)
+    fill(33, 58, 27, 2, False)
+    for side in (-1, 1):
+        hand = 46 + side * 21
+        hy = 48
+        if active:
+            beat = (tick + side) % 4
+            hy += (3, 0, -4, 0)[beat]
+            hand += (tick // 4 % 3 - 1) * 4
+            if beat == 0:
+                stamp(c, 3 if side < 0 else 83, 44, STAR)
+        elif cheer:
+            lift = min(1, phase * 7, (1 - phase) * 6)
+            hand += side * round(17 * lift)
+            hy -= round((18 + 4 * math.sin(phase * 24)) * lift)
+        fill(hand - 8, hy - 1, 17, 10, False)
+        fill(hand - 7, hy + 2, 15, 5)
+        for i in (-5, 0, 5):
+            fill(hand + i - 1, hy, 3, 8)
+            fill(hand + i - 2, hy + 5, 1, 3, False)
+
+
+def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
+    """Helmet and expression shared by the desktop and mode splashes."""
+    fill = c.fill_rect
+
+    def rounded(x, y, w, h, on=True):
+        fill(x + 4, y, w - 8, 1, on)
+        fill(x + 2, y + 1, w - 4, 1, on)
+        fill(x + 1, y + 2, w - 2, 2, on)
+        fill(x, y + 4, w, h - 8, on)
+        fill(x + 1, y + h - 4, w - 2, 2, on)
+        fill(x + 2, y + h - 2, w - 4, 1, on)
+        fill(x + 4, y + h - 1, w - 8, 1, on)
+
+    active = mode == "active"
+    cheer = mode == "relief"
+    looking = gesture == "look"
+    asleep = gesture == "doze"
+    tick = int(t * 10)
     # Spring aerial and headphones.
     tip = x + round(3 * math.sin(t * (7 if active else 2)))
     for i in range(6):
@@ -83,11 +121,15 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
     shades = gesture == "shades"
     for side in (-1, 1):
         ex, ey = x + side * 12, y + 14
-        if cheer or (gesture == "wink" and side == 1):
+        if gesture == "bonk":
+            for i in range(-5, 6):
+                fill(ex + i, ey + i - 1, 2, 3)
+                fill(ex + i, ey - i - 1, 2, 3)
+        elif cheer or (gesture == "wink" and side == 1):
             for i in range(-6, 7):
                 fill(ex + i, ey - 2 + abs(i) * 2 // 3, 1, 3)
         elif gesture == "love":
-            _stamp(c, ex - 6, ey - 4, HEART)
+            stamp(c, ex - 6, ey - 4, HEART)
         elif asleep or (t % 3.7 < 0.14 and not looking):
             fill(ex - 6, ey + 2, 13, 2)
         else:
@@ -110,51 +152,24 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
                 fill(lens + 9 - i, sy + 4 + i, 2, 1)
                 fill(lens + 13 - i, sy + 4 + i, 1, 1)
 
-    # Keyboard, space bar and two little three-fingered mitts.
-    fill(12, 53, 69, 9)
-    fill(10, 56, 73, 5)
-    for i in range(11):
-        fill(15 + i * 6, 55, 3, 2, False)
-        if i < 3 or i > 7:
-            fill(15 + i * 6, 58, 3, 2, False)
-    fill(33, 58, 27, 2, False)
-    for side in (-1, 1):
-        hand = 46 + side * 21
-        hy = 48
-        if active:
-            beat = (tick + side) % 4
-            hy += (3, 0, -4, 0)[beat]
-            hand += (tick // 4 % 3 - 1) * 4
-            if beat == 0:
-                _stamp(c, 3 if side < 0 else 83, 44, STAR)
-        elif cheer:
-            lift = min(1, phase * 7, (1 - phase) * 6)
-            hand += side * round(17 * lift)
-            hy -= round((18 + 4 * math.sin(phase * 24)) * lift)
-        fill(hand - 8, hy - 1, 17, 10, False)
-        fill(hand - 7, hy + 2, 15, 5)
-        for i in (-5, 0, 5):
-            fill(hand + i - 1, hy, 3, 8)
-            fill(hand + i - 2, hy + 5, 1, 3, False)
-
     if asleep:
         for i in range(2):
             drift = (phase * 2 + i * 0.5) % 1
-            _stamp(c, 76 + round(drift * 11), 16 - round(drift * 15), ZED)
+            stamp(c, x + 30 + round(drift * 11), 16 - round(drift * 15), ZED)
     elif cheer or gesture in ("love", "wink", "shades"):
         for i, sx in enumerate((3, 14, 72, 84)):
             if (tick // 2 + i) % 3:
-                _stamp(c, sx, 3 + (i * 13 + int(phase * 23)) % 15, STAR)
+                stamp(c, x - 46 + sx, 3 + (i * 13 + int(phase * 23)) % 15, STAR)
     elif active:
         # One bead of sweat goes flying every few seconds.
         step = tick % 37
         if step < 9:
-            dx = 76 + step * 2
+            dx = x + 30 + step * 2
             dy = 16 - step * 3 + step * step // 2
             fill(dx, dy, 3, 5)
             fill(dx - 1, dy + 2, 5, 2)
         for i in range(3):
-            fill(3 + 3*i, 11 - i*3, 2, 4)
+            fill(x - 43 + 3*i, 11 - i*3, 2, 4)
 
 
 def caption(c, names, mode, gesture, t, font, small):

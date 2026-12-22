@@ -728,12 +728,3 @@ class AudioMode:
             x0 = i * colw
             tw = len(cap) * (f.width + 1)
             c.text(x0 + (colw - tw) // 2, y2 + 2, cap, f)
-
-    def draw_splash_anim(self, c: lcd.Canvas, t: float) -> None:
-        """Segmented EQ bars rising — the audio side of the splash."""
-        for col in range(4):
-            h = 12 + 36 * abs(math.sin(t * 2.2 + col * 0.9))
-            x = 41 + col * 48                 # 174px span, centered
-            top = 58 - int(min(44, h))
-            for y in range(56, top, -4):       # 3px segments, 1px gaps
-                c.fill_rect(x, y - 2, 30, 3)

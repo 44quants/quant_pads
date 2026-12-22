@@ -40,15 +40,6 @@ def strike(j, idx, peak=0.8, rise_ms=4.0, hold_ms=3.0, dt_ms=1.3):
 
 
 class ColdStartTest(unittest.TestCase):
-    def test_splash_is_precomputed(self):
-        j = make_jam()
-        with mock.patch.object(j, "_paint_logo", side_effect=AssertionError):
-            for _ in range(3):
-                canvas = jam.lcd.Canvas()
-                j.draw_splash_left(canvas)
-                self.assertEqual(canvas.buf, j._logo)
-                self.assertTrue(any(canvas.buf))
-
     def test_scheduling_restored_on_exit_and_failure(self):
         j = make_jam()
         j.engine = mock.Mock()

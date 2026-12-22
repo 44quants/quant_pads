@@ -9,10 +9,11 @@ whole world is a handful of attributes."""
 import threading
 import types
 import unittest
+from unittest import mock
 
 sys_path_hack = __import__("sys").path.insert(0, "src")
 
-from quant_pads import app as app_mod
+from quant_pads import app as app_mod, lcd, splash
 
 
 def make_stub(mode="control", modes=("control", "audio", "jam")):
@@ -77,6 +78,33 @@ class ModeCycleDirectionTest(unittest.TestCase):
         dev.shift_held = lambda: False
         app_mod.App._on_button(st, "control", True)
         self.assertEqual(st._mode, "audio")
+
+
+class SplashAnimationTest(unittest.TestCase):
+    def test_both_panels_animate_in_every_mode(self):
+        frames = splash.prepare()
+        self.assertEqual(set(frames), {"control", "audio", "jam", "games"})
+        for mode, pairs in frames.items():
+            self.assertEqual(len(pairs), splash.COUNT)
+            for panel in zip(*pairs):
+                self.assertGreater(len(set(panel)), 5, mode)
+                for image in panel:
+                    self.assertIsInstance(image, bytes)
+                    self.assertEqual(len(image), lcd.ROW_BYTES * lcd.HEIGHT)
+                    self.assertTrue(any(image))
+
+    def test_rapid_switches_restart_precomputed_frames_without_drawing(self):
+        st = make_stub(modes=tuple(splash.SCENES))
+        st._splashes = splash.prepare()
+        left, right = lcd.Canvas(), lcd.Canvas()
+        with mock.patch.object(lcd.Canvas, "set", side_effect=AssertionError):
+            for direction in (1, 1, 1, 1, -1, -1):
+                mode = switch(st, direction)
+                start = st._splash_until - splash.DURATION
+                for index in range(splash.COUNT):
+                    now = start + (index + 0.5) / splash.FPS
+                    app_mod.App._draw_splash(st, left, right, now)
+                    self.assertEqual((left.buf, right.buf), st._splashes[mode][index])
 
 
 if __name__ == "__main__":
