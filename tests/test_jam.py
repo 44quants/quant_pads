@@ -672,6 +672,39 @@ class KnobEditTest(unittest.TestCase):
 
 
 class KitIntegrityTest(unittest.TestCase):
+    def test_full_force_pad_balance(self):
+        # Peak-normalized short ticks and sustained notes can sound
+        # wildly different. Compare K-weighted energy over the first
+        # 400 ms at 48 kHz, including pan, preset gain and bus clipping.
+        n = 32768
+        z = np.exp(-2j * np.pi * np.arange(n) / n)
+        shelf = ((1.53512486 - 2.69169619*z + 1.19839281*z*z)
+                 / (1 - 1.69065929*z + 0.73248077*z*z))
+        highpass = (1 - z)**2 / (1 - 1.99004745*z + 0.99007225*z*z)
+        weight = np.abs(shelf * highpass)**2
+        window = int(0.4 * engine.SR)
+        levels = []
+        for kit in kits.KITS:
+            for pad in kit["pads"]:
+                angle = pad["pan"] * np.pi / 2
+                gain = pad["gain"] * np.array([np.cos(angle), np.sin(angle)])
+                takes = []
+                for _ in range(4):
+                    x = pad["fn"](1.0, **pad["kw"])[:window]
+                    stereo = np.tanh(x[:, None] * gain * engine.MASTER_GAIN)
+                    power = np.abs(np.fft.fft(stereo, n, axis=0))**2
+                    energy = np.sum(power.sum(axis=1) * weight) / (n * window)
+                    takes.append(10 * np.log10(energy) - 0.691)
+                level = np.median(takes)
+                tag = (kit["name"], pad["label"], level)
+                if pad["label"] == "GHOST":
+                    self.assertLess(level, -26, tag)
+                else:
+                    self.assertTrue(-27 < level < -17, tag)
+                    levels.append(level)
+        lo, hi = np.percentile(levels, [5, 95])
+        self.assertLess(hi - lo, 7)
+
     def test_group_a_acoustic_and_c_box8(self):
         j = make_jam()
         self.assertEqual(j._kit, 0)

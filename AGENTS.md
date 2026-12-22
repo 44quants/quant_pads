@@ -540,3 +540,11 @@ transform cost several-fold (this mistake was made twice).
   lifecycle and rechecks the requested mode after teardown. Never replay
   a backlog of intermediate audio routes. Spectrum retry delays must
   use stop.wait() or every Audio exit pays a full second after parec dies.
+
+## Pad balance
+
+- Peak normalization alone left a 5 dB spread between full-strength kicks.
+  Keep pad gains in kits.py and compare repeated takes using 400 ms of
+  K-weighted audio after pan and the master tanh, including both hands.
+  Ghost snares are deliberately quieter. Never normalize each live hit
+  to a fixed loudness, as that would erase velocity dynamics.
