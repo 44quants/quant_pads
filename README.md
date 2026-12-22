@@ -212,22 +212,23 @@ the workspace controller.
 
 ## Jam mode
 
-Jam starts on **C · ACOUSTIC**. The kits combine synthesized drums
-with recorded crashes, stick strikes and hi-hats from the
+Jam starts on **C · ACOUSTIC**. Every pad uses recordings from the
 [Versilian Community Sample Library](https://github.com/sgossner/VCSL).
-All sounds are bundled for offline use. Repeated ride and crash strokes
+The acoustic and hand percussion kits use recorded instruments throughout.
+Electronic kits layer recorded attacks with synthesized bass, snare and effects.
+The banks load before playback and work offline. Repeated ride and crash strokes
 can overlap. In DynVel, hold the pad to mute its ringing strokes. Hold **SHIFT** to see the sounds in their physical positions.
 
 | Group | Sound | Try this |
 |---|---|---|
-| A · BOX-8 | Sustained analog bass, square-wave metal, dry handclap | Play the four descending toms into the kick. |
+| A · BOX-8 | Sustained analog bass, recorded cowbell, layered handclap | Play the four descending toms into the kick. |
 | B · TECHNO-9 | Hard 909 kick, short bright hats, driven snare | Alternate kicks with both hands, then roll down to the sub. |
-| C · ACOUSTIC | Membranes, wire chatter, independent crash and ride | Add quiet ghost notes from the top right even in FixVel. |
+| C · ACOUSTIC | Recorded bass drum, snare, toms, independent crash and ride | Add quiet ghost notes from the top right even in FixVel. |
 | D · BOOM BAP | Saturated, filtered skins and a short dark hat | Drop the sub just after a ghost snare. |
-| E · PERCUSSION | Palm bass, slap, short and long shakers | Alternate open hand drums with the slap and clave. |
+| E · PERCUSSION | Cajón bass, quinto slap, short and long shakers | Alternate open hand drums with the slap and clave. |
 | F · ELECTRO | Swept kick, bright snare, FM fills | Answer the cowbell with a descending electronic fill. |
 | G · HOUSE | Round kick, spread clap stack and long open hat | Play four kicks per bar, open hats between kicks, stack on 2 and 4. |
-| H · TOYBOX | Eight tuned mallets over kick, pop, tick and ding | Climb the C major pentatonic scale from the right of row two. |
+| H · TOYBOX | Eight marimba notes over kick, pop, tick and ding | Climb the C major pentatonic scale from the right of row two. |
 
 The two lower rows mirror each other. Read from the top of the MK2 down.
 
@@ -360,7 +361,7 @@ src/quant_pads/
   spectrum.py  parec monitor capture + pure-Python FFT -> pad bands
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
-  synth.py     Jam voices: circuit-measured synthesis (numpy)
+  synth.py     Jam sample playback and synthesis (numpy)
   engine.py    Jam mixer: choke groups, voice stealing, pw-cat stream
   kits.py      the eight kit definitions as data
   jam.py       Jam mode: velocity capture, grab-choke, screens

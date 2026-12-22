@@ -1,7 +1,7 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Jam voices — drum synthesis and recorded cymbal strikes.
+"""Jam voices — drum synthesis and recorded instruments.
 
 The classic analog voices are one object in disguise: a bridged-T
 network ringing as a decaying pseudo-sinusoid when struck (Werner et
@@ -677,11 +677,10 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     # Slight pitch scatter also keeps alternating repetitions from
     # phase-locking when the previous stroke is still ringing.
     speed = tune * _rng.uniform(0.996, 1.004)
-    length = int(len(source) / speed)
-    # Keep extreme downward tuning within the render budget.
-    length = min(length, len(source) * 2)
-    if decay < 1:
-        length = max(1, int(length * decay))
+    # Apply damping before the render cap so low tuning with short
+    # decay still reaches the quiet part of the recording.
+    length = int(len(source) * min(1, decay) / speed)
+    length = max(1, min(length, len(source) * 2))
     positions = np.arange(length, dtype=np.float64) * speed
     out = np.interp(positions, _FRAMES[:len(source)], source).astype(np.float32)
     # Leave the recorded attack intact. Shorter settings damp the tail
@@ -689,6 +688,11 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     t = _t(length)
     tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "ride": 1.45}[kind]
     out *= np.exp(t * speed * (1 - 1 / decay) / tau)
+    # At high tune and minimum decay a closed hat can be only 9 ms.
+    # Give the shortened envelope a smooth landing before the final ms.
+    if decay < 1:
+        fade = min(length // 2, SR // 40)
+        out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32) ** 2
     return _trim(_norm(out, 0.54 + 0.28 * v))
 
 
@@ -891,6 +895,52 @@ def mallet(v: float, tune: float = 1, decay: float = 1, ratio: float = 3.99,
     return _trim(_norm(out, 0.58 + 0.25*v))
 
 
+# Preload the same way as the cymbals. No decoding, file access or
+# resampling libraries on the HID thread or audio thread.
+with np.load(Path(__file__).with_name("drums.npz")) as _bank:
+    _DRUMS = {key: _bank[key].astype(np.float64) / 32767 for key in _bank}
+
+
+def recorded(v: float, sample: str = "snare", tune: float = 1,
+             decay: float = 1, drive: float = 0, attack: float = 0.5,
+             soft: bool = False, **_: float) -> np.ndarray:
+    """VCSL drum hits. Four-take instruments alternate within each dynamic."""
+    loud = v >= 0.8 and not soft
+    if sample not in ("marimba", "high", "bell", "clave", "tamb"):
+        base = 2 if loud and sample + "2" in _DRUMS else 0
+        key = sample, base
+        take = _takes.get(key, 0)
+        _takes[key] = 1 - take
+        index = base + take
+    else:
+        index = int(loud)
+    source = _DRUMS[sample + str(index)]
+    scatter = 0.001 if sample in ("marimba", "high") else 0.006
+    speed = tune * _rng.uniform(1 - scatter, 1 + scatter)
+    n = int(len(source) * min(1, decay) / speed)
+    positions = np.arange(n, dtype=np.float64) * speed
+    out = np.interp(positions, _FRAMES[:len(source)], source).astype(np.float32)
+    if decay != 1:
+        out *= np.exp(positions * (1 - 1 / decay) * (4 / len(source)))
+    if attack != 0.5:
+        out *= 1 + (attack - 0.5) * exp_decay(n, 6)
+    if drive:
+        out = np.tanh(out * (1 + drive))
+    return _trim(_norm(out, 0.68 + 0.26 * v))
+
+
+def layered(v: float, sample: str = "bass", body=kick_808,
+            blend: float = 0.35, rate: float = 1, **kw) -> np.ndarray:
+    """Keep the tuned electronic body under a recorded attack."""
+    tone = body(v, **kw)
+    hit = recorded(v, sample, tune=rate * kw.get("tune", 1),
+                   decay=0.58 * kw.get("decay", 1))
+    out = np.zeros(max(len(hit), len(tone)), dtype=np.float32)
+    out[:len(tone)] = tone
+    out[:len(hit)] += hit * blend
+    return _trim(_norm(out, 0.71 + 0.25 * v))
+
+
 def dust(v: float, source=snare_acoustic, **kw) -> np.ndarray:
     """Sampler colour without vinyl clicks. Saturate, then roll off the top."""
     x = source(v, **kw)
@@ -900,6 +950,7 @@ def dust(v: float, source=snare_acoustic, **kw) -> np.ndarray:
 
 
 VOICES = {
+    "recorded": recorded, "layered": layered,
     "punch": punch, "backbeat": backbeat, "hand_drum": hand_drum,
     "mallet": mallet, "dust": dust,
     "kick_808": kick_808, "kick_909": kick_909,

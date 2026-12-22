@@ -619,6 +619,38 @@ class KitIntegrityTest(unittest.TestCase):
             self.assertIn("name", k)
             self.assertIn("color", k)
 
+    def test_every_pad_uses_a_bundled_recording(self):
+        for kit in kits.KITS:
+            for pad in kit["pads"]:
+                if pad["fn"] in (synth.cymbal_acoustic, synth.ride_acoustic,
+                                 synth.hat_acoustic):
+                    continue
+                self.assertIn(pad["fn"], (synth.recorded, synth.layered, synth.dust))
+                self.assertIn(pad["kw"]["sample"] + "0", synth._DRUMS)
+                if pad["fn"] is synth.dust:
+                    self.assertIs(pad["kw"]["source"], synth.recorded)
+
+    def test_ghost_pad_uses_soft_recordings_even_in_fixvel(self):
+        with mock.patch.object(synth, "_rng") as rng:
+            rng.uniform.return_value = 1
+            ghost = synth.recorded(1, "snare", soft=True)
+            alternate = synth.recorded(1, "snare", soft=True)
+            repeat = synth.recorded(1, "snare", soft=True)
+            accent = synth.recorded(1, "snare")
+        self.assertFalse(np.array_equal(ghost, alternate))
+        np.testing.assert_array_equal(ghost, repeat)
+        self.assertFalse(np.array_equal(ghost, accent))
+
+    def test_short_hats_fade_at_both_tuning_limits(self):
+        for kit in kits.KITS:
+            pad = kit["pads"][14]
+            if pad["fn"] is synth.hat_acoustic:
+                for factor in (0.25, 3):
+                    kw = pad["kw"]
+                    x = synth.hat_acoustic(1, tune=kw["tune"] * factor,
+                                           decay=kw["decay"] * 0.25)
+                    self.assertLess(np.max(np.abs(x[-48:])), 0.002, kit["name"])
+
     def test_preset_attacks_and_tails(self):
         for kit in kits.KITS:
             for i, pad in enumerate(kit["pads"]):
