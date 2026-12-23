@@ -325,7 +325,7 @@ headroom. If numpy is missing the mode simply drops out of the cycle.
 
 ## Games mode
 
-![MK2 setup and live screens for all five games](examples/games.png)
+![MK2 setup and live screens for all four games](examples/games.png)
 
 The fourth mode turns the controller into a **party-console**: the
 pads are the board, the group buttons are the game shelf, the screens
@@ -353,11 +353,6 @@ game only earns its slot by making great use of the hardware.
   is automatically back to empty-only rules. (Exhaustively verified:
   only 18 deadlock boards exist in 2-player, and every steal in them
   scores — the steal is always the kill move.)
-- **D · Starfall** lets 1–4 players catch falling stars. Tap any pad
-  to begin your turn. Follow the blue light down its column. When it
-  turns green, hit that bottom pad (1–4). Each star allows one bottom-row
-  attempt. Gold confirms a point, red shows a miss. All players get the
-  same 20 stars, speeding up from a 500 ms catch window to 280 ms.
 - **E · Deep Signal** is a two-player naval duel. Each captain hides two
   ships and gets one sonar scan. [Watch a simulated match with sound](examples/deep-signal.mp4).
 - **PLAY has one meaning everywhere**: in setup it starts the game;

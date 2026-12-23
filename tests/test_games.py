@@ -281,9 +281,13 @@ class GamesShellTest(unittest.TestCase):
 
     def test_unpopulated_group_is_inert(self):
         m = make_mode()
-        m.on_button("group_h", True)          # no game in H yet
-        self.assertEqual(m._state, "setup")   # nothing happened
-        self.assertEqual(m._slot, 0)
+        m.update_groups()
+        for slot in (3, 5, 6, 7):
+            with self.subTest(slot=slot):
+                self.assertEqual(m.dev.groups[slot], (0, 0, 0))
+                m.on_button("group_" + chr(97 + slot), True)
+                self.assertEqual(m._state, "setup")
+                self.assertEqual(m._slot, 0)
 
     def test_setup_board_is_clean_dark(self):
         # the palette parade was rejected on hardware — a game board
@@ -1265,69 +1269,3 @@ class HostTest(unittest.TestCase):
                     self.assertTrue(np.isfinite(buf).all())
                     self.assertGreater(np.max(np.abs(buf)), 0.1)
                     self.assertAlmostEqual(buf[-1], 0, places=4)
-
-
-class StarfallTest(unittest.TestCase):
-    def setUp(self):
-        from quant_pads.games.starfall import StarfallGame
-        self.clock = Clock()
-        self.g = StarfallGame(random.Random(4), self.clock)
-
-    def test_follow_lane_then_catch_between_ticks(self):
-        g = self.g
-        g.on_pad(0)
-        pad = 12 + g.lane
-        self.assertIsNone(g.on_pad(pad))  # start chord
-        for row in range(3):
-            now = g.top + (row + 0.5)*g.step
-            self.assertEqual(g.pad_color(row*4 + g.lane, now), (0, 90, 255))
-        self.clock.t = g.landing
-        self.assertEqual(g.pad_color(pad, self.clock()), (0, 230, 60))
-        self.assertEqual(g.on_pad(pad), "catch")
-        self.assertIsNone(g.on_pad(pad))
-        self.assertEqual(g.scores, [1])
-        self.assertEqual(g.events, ["drop", "catch"])
-
-    def test_misses_consume_one_attempt(self):
-        g = self.g
-        g.on_pad(0)
-        for event in ("early", "wrong", "late"):
-            self.clock.t = {"early": g.landing-0.1, "wrong": g.landing,
-                            "late": g.deadline}[event]
-            self.assertIsNone(g.on_pad(g.lane))
-            self.assertEqual(g.on_pad(12+(g.lane+1)%4), event)
-            self.assertIsNone(g.on_pad(12+g.lane))
-            self.clock.t = g.next_at
-            g.tick(self.clock())
-        self.assertEqual(g.scores, [0])
-
-    def test_same_course_accelerates_and_passes_to_next_player(self):
-        g = self.g
-        g.start(2)
-        courses = []
-        for player in range(2):
-            self.assertEqual(g.stage, "ready")
-            self.assertEqual(g.current, player)
-            g.on_pad(1)
-            course = []
-            for i in range(20):
-                course.append((g.lane, g.step))
-                self.clock.t = g.landing
-                g.tick(self.clock())
-                self.assertEqual(g.events[-1], "land")
-                if player == 0:
-                    g.on_pad(12+g.lane)
-                else:
-                    self.clock.t = g.deadline
-                    g.tick(self.clock())
-                    self.assertEqual(g.result, "late")
-                self.clock.t = g.next_at
-                g.tick(self.clock())
-            courses.append(course)
-        self.assertEqual(*courses)
-        self.assertLess(course[-1][1], course[0][1])
-        self.assertTrue(g.over)
-        self.assertIsNone(g.on_pad(12))
-        self.assertEqual(g.winner(), 0)
-        self.assertEqual(g.scores, [20, 0])
-        self.assertEqual(g.events.count("win"), 1)
