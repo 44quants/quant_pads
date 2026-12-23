@@ -282,7 +282,7 @@ class GamesShellTest(unittest.TestCase):
     def test_unpopulated_group_is_inert(self):
         m = make_mode()
         m.update_groups()
-        for slot in (3, 5, 6, 7):
+        for slot in (2, 3, 6, 7):
             with self.subTest(slot=slot):
                 self.assertEqual(m.dev.groups[slot], (0, 0, 0))
                 m.on_button("group_" + chr(97 + slot), True)
@@ -667,7 +667,7 @@ class TicTacToeTest(unittest.TestCase):
 
     def test_jog_respects_game_player_range(self):
         m = make_mode()
-        m.on_button("group_c", True)          # tic-tac-toe: 2-4 players
+        m.on_button("group_f", True)          # tic-tac-toe: 2-4 players
         for _ in range(3):
             m.on_encoder(0, -1)
         self.assertEqual(m._players, 2)       # cannot go below 2
@@ -677,7 +677,7 @@ class TicTacToeTest(unittest.TestCase):
 
     def test_knob1_tunes_target_only_in_setup(self):
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         m.on_encoder(1, 5)
         self.assertEqual(m._target, 10)       # default 5 + 5 steps
         m.on_button("play", True)
@@ -687,7 +687,7 @@ class TicTacToeTest(unittest.TestCase):
 
     def test_target_clamped_at_bounds(self):
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         m.on_encoder(1, 199)
         self.assertEqual(m._target, 99)
         m.on_encoder(1, -199)
@@ -714,13 +714,13 @@ class BreathingPairTest(unittest.TestCase):
         for mono in moments:
             with mock.patch("time.monotonic", return_value=mono):
                 m.update_groups()
-                vals.append(m.dev.groups[2])     # slot C orange
+                vals.append(m.dev.groups[5])     # slot F orange
         return vals
 
     def test_breathes_in_setup_and_over_not_running(self):
         import time as t
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         # moments must sit at least one press-flash window (0.25s)
         # past any real button press — the flash check compares
         # against real time.monotonic() even when we mock the clock
@@ -749,7 +749,7 @@ class BreathingPairTest(unittest.TestCase):
     def test_group_breathes_in_over(self):
         import time as t
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         m.on_button("play", True)
         base = t.monotonic() + 0.5
         moments = [base + i * 0.26 for i in range(8)]
@@ -768,7 +768,7 @@ class BreathingPairTest(unittest.TestCase):
     def test_pair_breathes_in_synchrony(self):
         # the whole point: PLAY's phase matches the group's phase
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         import time as t
         base = t.monotonic() + 0.5
         moments = [base + i * 0.2 for i in range(12)]
@@ -924,19 +924,19 @@ class PlayerClampOnSwitchTest(unittest.TestCase):
         for _ in range(3):
             m.on_encoder(0, -1)
         self.assertEqual(m._players, 1)
-        m.on_button("group_c", True)      # tic-tac-toe: minimum 2
+        m.on_button("group_f", True)      # tic-tac-toe: minimum 2
         self.assertEqual(m._players, 2)
 
     def test_count_within_range_untouched(self):
         m = make_mode()
         m.on_encoder(0, 1)                # 3 players
         self.assertEqual(m._players, 3)
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         self.assertEqual(m._players, 3)   # valid for both — unchanged
 
     def test_clamp_also_applies_switching_back(self):
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         for _ in range(5):
             m.on_encoder(0, 1)
         self.assertEqual(m._players, 4)
@@ -973,7 +973,7 @@ class SoundRoutingTest(unittest.TestCase):
     def test_pitch_routes_to_the_kwarg_the_voice_speaks(self):
         import quant_pads.games as gmod
         m = make_mode()
-        m.on_button("group_c", True)
+        m.on_button("group_f", True)
         m.on_button("play", True)
         calls, gmod, real = self._capture(m)
         try:

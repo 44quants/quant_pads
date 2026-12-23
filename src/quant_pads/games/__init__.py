@@ -30,8 +30,8 @@ except Exception:                   # pragma: no cover
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
-    2: (tictactoe.TicTacToeGame, (230, 90, 0)),  # C: tic-tac-toe — orange
     4: (deep_signal.DeepSignal, (0, 155, 255)),  # E: deep signal
+    5: (tictactoe.TicTacToeGame, (230, 90, 0)),  # F: tic-tac-toe — orange
 }
 
 
@@ -336,7 +336,7 @@ class GamesMode:
         game = self._game
         if self._state == "setup" or game is None:
             self._host(c, t, "wink" if t % 4 < 0.5 else "")
-            ui.label(c, 96, 2, 158, "A-C,E  Pick game", f, "center")
+            ui.label(c, 96, 2, 158, "AB,EF  Pick game", f, "center")
             fixed = getattr(cls, "PLAYERS_MIN", 1) == getattr(cls, "PLAYERS_MAX", 4)
             count = f"{cls.PLAYERS_MIN} players only" if fixed else f"JOG   Players  {self._players}"
             ui.label(c, 96, 16, 158, count, f, "center")
@@ -383,7 +383,7 @@ class GamesMode:
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
-                [("A-C,E", "Pick a game"), ("JOG", "Players / start"),
+                [("AB,EF", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
         if not half and self._state == "running":
             rows.insert(2, ("JOG", "System volume"))
