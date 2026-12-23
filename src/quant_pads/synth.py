@@ -990,3 +990,32 @@ VOICES = {
     "conga": conga, "shaker": shaker, "tambourine": tambourine,
     "zap": zap, "blip": blip,
 }
+
+
+def torpedo(v: float, pitch: float = 1.0) -> np.ndarray:
+    """Compressed-air launch into a rising, pulsing propeller whine."""
+    t = _t(int(SR * 1.15))
+    air = noise(len(t)) * (0.25 * np.exp(-t*18) + 0.025)
+    phase = 2*np.pi*pitch*(83*t + 72*t*t)
+    motor = np.sin(phase) + 0.35*np.sin(phase*2)
+    out = air + motor * (0.22 + 0.1*np.sin(phase/6))
+    return _trim(_norm(out * (1-np.exp(-t*850)), 0.77))
+
+
+def sea_spray(v: float, pitch: float = 1.0) -> np.ndarray:
+    """Splash with a scattering of pitched air bubbles."""
+    t = _t(int(SR * 0.69))
+    out = noise(len(t)) * np.exp(-t*6)
+    for i in range(5):
+        a = np.maximum(0, t-0.09*i)
+        out += 0.65*np.sin(2*np.pi*pitch*(320+89*i)*a*(1+a*3))*np.exp(-a*27)
+    return _trim(_norm(out * (1-np.exp(-t*230)), 0.91))
+
+
+def hull_burst(v: float, pitch: float = 1.0) -> np.ndarray:
+    """A low impact with a metallic ring and a short noisy crack."""
+    t = _t(int(SR * 0.79))
+    phase = 2*np.pi*pitch*(84*t + 4*(1-np.exp(-t*44)))
+    out = np.sin(phase)*np.exp(-t*5) + noise(len(t))*0.5*np.exp(-t*15)
+    out += 0.22*np.sin(2*np.pi*673*pitch*t)*np.exp(-t*9)
+    return _trim(_norm(out * (1-np.exp(-t*900)), 0.93))

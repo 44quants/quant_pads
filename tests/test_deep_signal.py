@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Drive the naval game through the shell, without hardware or sleeping."""
+import unittest
+from unittest.mock import patch
+
+from quant_pads.games import GamesMode, deep_signal as sea
+from test_games import FakeDev
+from test_screens import BIG, SMALL, CheckedCanvas
+
+
+class DeepSignalTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 100.0
+        self.mode = GamesMode(FakeDev(), SMALL, BIG)
+        self.mode._engine = None
+        self.mode.on_encoder(0, 2)
+        self.mode.on_button("group_E", True)
+        self.mode.on_encoder(0, -1)
+        self.assertEqual(self.mode._players, 2)
+        self.mode.on_button("play", True)
+        self.g = self.mode._game
+        self.g.clock = lambda: self.now
+
+    def button(self, i=8):
+        self.mode.on_button(f"display{i}", True)
+
+    def pad(self, i):
+        self.mode.on_pad(i, True, 1)
+
+    def render(self):
+        left, right = CheckedCanvas(), CheckedCanvas()
+        with patch("time.monotonic", return_value=self.now):
+            self.mode.tick(0)
+            self.mode.update_buttons()
+            self.mode.update_pads()
+            self.mode.draw_left(left, self.now)
+            self.mode.draw_right(right, self.now)
+        self.assertFalse(any("~" in s for s in left.labels + right.labels))
+        return left, right
+
+    def assert_water(self):
+        self.render()
+        self.assertEqual(set(self.mode.dev.pads.values()), {sea.SEA})
+
+    def deploy(self, a, b):
+        self.button()
+        self.pad(a)
+        self.button()
+        self.mode.on_encoder(1, 1)
+        self.pad(b)
+        self.button()
+        self.assert_water()
+
+    def battle(self):
+        self.deploy(0, 6)
+        self.deploy(2, 8)
+        self.assertEqual(self.g.stage, "pass")
+        self.button()
+        self.assert_water()
+
+    def test_blind_handoff_and_editing(self):
+        self.pad(0)
+        self.assert_water()
+        self.assertIsNone(self.g.anchor)
+        self.assertIn("P2 look away!", self.render()[0].labels)
+        self.assertTrue(self.mode.dev.buttons["display8"])
+        self.button()
+        self.pad(15)
+        self.assertEqual(self.g.preview(), {14, 15})
+        self.mode.on_encoder(1, 1)
+        self.assertEqual(self.g.preview(), {11, 15})
+        self.button()
+        self.pad(11)
+        self.render()
+        self.assertFalse(self.mode.dev.buttons["display8"])
+        self.assertTrue(self.mode.dev.buttons["display5"])
+        self.button()
+        self.assertEqual(len(self.g.fleets[0]), 1)
+        self.mode.on_encoder(1, -1)
+        self.button(5)
+        self.assertEqual(self.g.preview(), {11, 15})
+        self.button()
+        self.pad(0)
+        self.button()
+        self.assert_water()
+        self.assertIn("P1 look away!", self.render()[0].labels)
+        self.button()
+        self.assert_water()
+        self.pad(11)
+        self.render()
+        self.assertGreater(self.mode.dev.pads[11][0], 0)
+        self.assertFalse(self.g.overlaps())
+
+    def shoot(self, cell, expected):
+        p = self.g.current
+        self.pad(cell)
+        self.pad((cell+1) % 16)
+        self.button()
+        self.assertEqual(self.g.target, cell)
+        self.assertNotIn(cell, self.g.shots[p])
+        for frame in range(48):
+            self.now = self.g.launched + frame*0.05
+            self.render()
+            if frame < 23:
+                self.assertNotIn(cell, self.g.shots[p])
+        self.assertEqual(self.g.shots[p][cell], expected)
+        self.assertEqual(self.mode.dev.pads[cell], getattr(sea, expected.upper()))
+        self.now += 0.1
+        self.render()
+        if not self.g.over:
+            self.assertEqual(self.g.stage, "pass")
+            self.assert_water()
+            self.pad(0)
+            self.assertEqual(self.g.stage, "pass")
+            self.button()
+
+    def test_sonar_only_one_sector_and_no_shift_leak(self):
+        self.battle()
+        self.mode.on_encoder(5, 1)
+        self.button(5)
+        self.mode.on_encoder(5, 2)
+        self.button(5)
+        self.assertEqual(self.g.scans, [1, None])
+        self.assertIn("Unhit sections  2", self.render()[1].labels)
+        for half in (0, 1):
+            c = CheckedCanvas()
+            self.mode.draw_info(c, half)
+            self.assertFalse(any("Unhit" in s or "Top right" in s for s in c.labels))
+        self.shoot(2, "hit")
+        self.shoot(15, "miss")
+        self.assertIn("Unhit sections  1", self.render()[1].labels)
+
+    def test_animation_repeated_shot_and_victory(self):
+        self.battle()
+        self.shoot(3, "hit")
+        self.shoot(0, "hit")
+        self.pad(3)
+        self.assertEqual(self.g.stage, "aim")
+        self.assertIn("Already fired", self.render()[0].labels)
+        self.shoot(2, "sunk")
+        self.assertEqual(self.g.shots[0][3], "sunk")
+        self.shoot(1, "sunk")
+        self.shoot(12, "hit")
+        self.shoot(15, "miss")
+        self.shoot(8, "sunk")
+        self.assertEqual(self.mode._state, "over")
+        self.assertEqual(self.g.winner(), 0)
+        self.assertEqual(self.g.scores, [2, 1])
+        self.assertIn("P1 WINS!", self.render()[0].labels)
+        self.assertEqual(self.mode.dev.pads[12], sea.SUNK)

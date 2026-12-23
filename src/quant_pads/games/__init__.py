@@ -18,7 +18,7 @@ import threading
 import time
 
 from .. import lcd, robot, ui
-from . import gopher, memory, starfall, tictactoe
+from . import deep_signal, gopher, memory, starfall, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
     from .. import engine, synth    # no numpy -> silent games, not dead ones
@@ -32,6 +32,7 @@ GAMES = {
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
     2: (tictactoe.TicTacToeGame, (230, 90, 0)),  # C: tic-tac-toe — orange
     3: (starfall.StarfallGame, (0, 190, 155)),  # D: starfall — teal
+    4: (deep_signal.DeepSignal, (0, 155, 255)),  # E: deep signal
 }
 
 
@@ -128,6 +129,11 @@ class GamesMode:
         with self._lock:
             if not down:
                 return
+            if self._state == "running" and name.startswith("display"):
+                if hasattr(self._game, "on_button"):
+                    self._game.on_button(name)
+                    self._drain_events()
+                return
             if name.startswith("group_"):
                 gi = ord(name[-1].lower()) - ord("a")
                 if gi in GAMES:
@@ -158,8 +164,11 @@ class GamesMode:
                     self._game = None
 
     def on_encoder(self, idx: int, delta: int) -> None:
-        if self._state not in ("setup", "over"):
-            return
+        with self._lock:
+            if self._state == "running":
+                if hasattr(self._game, "on_encoder"):
+                    self._game.on_encoder(idx, delta)
+                return
         if idx == 0:
             # player count is jog-entered whenever no game is in
             # motion — clamped to what the selected game can host
@@ -254,10 +263,19 @@ class GamesMode:
         # whatever they last lit stays frozen unless we darken it
         for name in ("rec", "erase", "restart", "grid"):
             self.dev.set_button_led(name, 0)
+        game = self._game
+        left, right = game.controls() if hasattr(game, "controls") else ("", "")
         for i in range(1, 9):
-            self.dev.set_button_led(f"display{i}", 0)
+            lit = (i == 5 and left) or (i == 8 and right)
+            self.dev.set_button_led(f"display{i}", 100 if lit else 0)
 
     # -- screens ------------------------------------------------------------------
+
+    def _draw_panel(self, game, c, half):
+        if game.over or not hasattr(game, "draw_panel"):
+            return False
+        with self._lock:
+            return game.draw_panel(c, half, self.font_s, self.font)
 
     def _host(self, c, t, gesture=""):
         mode = gesture if gesture in ("active", "relief") else "idle"
@@ -280,6 +298,8 @@ class GamesMode:
                 ui.label(c, 4, 14 + i*10, 198, line, f)
             return
 
+        if self._draw_panel(game, c, 0):
+            return
         if game.over:
             title = game.name
             action = game.phase()[0] if game.players > 1 else "Round complete!"
@@ -301,15 +321,17 @@ class GamesMode:
         game = self._game
         if self._state == "setup" or game is None:
             self._host(c, t, "wink" if t % 4 < 0.5 else "")
-            ui.label(c, 96, 2, 158, "A-D  Pick game", f, "center")
-            ui.label(c, 96, 16, 158, f"JOG   Players  {self._players}", f, "center")
+            ui.label(c, 96, 2, 158, "A-E  Pick game", f, "center")
+            fixed = getattr(cls, "PLAYERS_MIN", 1) == getattr(cls, "PLAYERS_MAX", 4)
+            count = f"{cls.PLAYERS_MIN} players only" if fixed else f"JOG   Players  {self._players}"
+            ui.label(c, 96, 16, 158, count, f, "center")
             if getattr(cls, "WANTS_TARGET", False):
                 detail = f"KNOB 1  Win at {self._target}"
                 ui.label(c, 96, 30, 158, detail, f, "center")
             else:
                 for i in range(4):
                     x = 119 + 30*i
-                    if i < self._players:
+                    if i < (cls.PLAYERS_MIN if fixed else self._players):
                         c.fill_rect(x, 30, 20, 10)
                         for dx in (4, 13):
                             c.fill_rect(x+dx, 33, 3, 4, False)
@@ -318,6 +340,8 @@ class GamesMode:
             ui.badge(c, 96, 49, 158, "PLAY / ENTER  Go", f)
             return
 
+        if self._draw_panel(game, c, 1):
+            return
         if game.over:
             for x in (10, 238):
                 robot.stamp(c, x, 6, robot.STAR)
@@ -344,6 +368,9 @@ class GamesMode:
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
-                [("A-D", "Pick a game"), ("JOG", "Players / start"),
+                [("A-E", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
+        if half and hasattr(self._game_cls(), "controls"):
+            rows = [("KNOB 1", "Ship direction"), ("KNOB 5", "Aim sonar"),
+                    ("KEY 5", "Undo / ping"), ("KEY 8", "Confirm / next")]
         ui.keys(c, self.font_s, rows)
