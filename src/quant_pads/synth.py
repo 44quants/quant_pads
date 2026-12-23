@@ -829,6 +829,17 @@ def zap(v: float, tune: float = 1.0, pitch: float = 1.0,
     return _trim(_norm(out.astype(np.float32), 0.6 + 0.3 * v))
 
 
+def game_chime(v: float, pitch: float = 1.0) -> np.ndarray:
+    """Tuned wooden bar with a short, bright strike and a soft octave."""
+    t = _t(int(SR * 0.32))
+    phase = 2 * np.pi * 392 * pitch * t
+    tone = (np.sin(phase) * np.exp(-t / 0.085)
+            + 0.32 * np.sin(2 * phase) * np.exp(-t / 0.05)
+            + 0.24 * v * np.sin(4.17 * phase) * np.exp(-t / 0.016))
+    tone *= 1 - np.exp(-t / 0.001)
+    return _trim(_norm(tone.astype(np.float32), 0.72))
+
+
 def blip(v: float, tune: float = 1.0, pitch: float = 1.0,
          **_: float) -> np.ndarray:
     """Toybox: FM-ish percussive blip — carrier with a decaying

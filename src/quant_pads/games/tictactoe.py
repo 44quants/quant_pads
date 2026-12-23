@@ -28,6 +28,8 @@ signals it — opponent pads gently pulse, yours burn steady.
 import math
 import time
 
+from .host import Cue, FINISH, WELCOME, melody
+
 TARGET_DEFAULT = 5
 TARGET_MIN, TARGET_MAX = 1, 99
 CHORD_LOCK_S = 0.15   # two pads landing within this window are ONE
@@ -90,24 +92,34 @@ class TicTacToeGame:
     name = "4X4 TIC-TAC-TOE"
     ICON = ICON
     rules = (
-        "3 in a row = 1pt",
-        "Line vanishes!",
-        "Fork = 2pts at once",
-        "Block your rivals",
-        "Full board? STEAL!",
+        "Tap a pulsing pad",
+        "3 in a row = 1 point",
+        "Scored lines clear",
+        "Two lines? Score 2!",
+        "Full board? Steal!",
     )
     SOUNDS = {
-        "start":  [("blip", 1.8, 0.6, 0.0)],
-        "place":  [("blip", 1.2, 0.45, 0.0)],
+        "start": WELCOME, "win": FINISH,
+        "place": melody(0.75, level=0.49),
         "reject": [("blip", 0.6, 0.2, 0.0)],
-        "steal":  [("rimshot", 0.8, 0.55, 0.0)],
-        "locked": [("zap", 0.5, 0.6, 0.0)],
-        "score":  [("cowbell", 1.2, 0.7, 0.0), ("cowbell", 1.5, 0.7, 0.07)],
-        "fork":   [("cowbell", 1.2, 0.8, 0.0), ("cowbell", 1.5, 0.8, 0.06),
-                   ("cowbell", 1.9, 0.8, 0.12)],
-        "win":    [("blip", 1.0, 0.7, 0.0), ("blip", 1.26, 0.7, 0.1),
-                   ("blip", 1.5, 0.7, 0.2), ("blip", 2.0, 0.7, 0.3)],
+        "steal": [("rimshot", 0.8, 0.55, 0.0)],
+        "locked": melody(0.75, 1, 0.75),
+        "score": melody(1, 1.5),
+        "fork": melody(1, 1.25, 1.5, 2, step=0.07),
     }
+
+    def cue(self, mono):
+        color = ("Red", "Blue", "Yellow", "Green")[self.current]
+        action, hint = "Tap a pulsing pad", "Make a row of 3"
+        if self.overwrite_mode():
+            action, hint = "Steal any pad", "Full board!"
+        elif None not in self.board:
+            action, hint = "Wait for clear", "Lines vanish"
+        title, face = f"{color}   First to {self.target}", ""
+        if mono < self.score_until:
+            title, face = self.score_call, "relief"
+        return Cue(action, hint, title, max(self.scores) / self.target, face)
+
     WANTS_TARGET = True      # the shell offers knob-1 target tuning
     PLAYERS_MIN = 2          # solo tic-tac-toe is playing against
     PLAYERS_MAX = 4          # yourself — meaningless
@@ -118,6 +130,7 @@ class TicTacToeGame:
     def start(self, players: int, target: int = TARGET_DEFAULT) -> None:
         self.players = max(self.PLAYERS_MIN,
                            min(self.PLAYERS_MAX, players))
+        self.score_until = 0
         self.target = max(TARGET_MIN, min(TARGET_MAX, target))
         self.board = [None] * 16     # pad idx -> player num or None
         self.scores = [0] * self.players
@@ -166,6 +179,9 @@ class TicTacToeGame:
                 if idx in w and all(self.board[p] == self.current for p in w)]
         if hits:
             clear_at = mono + SCORE_BLINK_S
+            self.score_until = clear_at
+            play = "Fork!" if len(hits) > 1 else "Line!"
+            self.score_call = f"P{self.current+1}  {play}  +{len(hits)}"
             for w in hits:
                 for p in w:
                     self._scoring[p] = clear_at

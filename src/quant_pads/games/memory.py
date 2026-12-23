@@ -13,6 +13,8 @@ the shell drives: start/on_pad/tick/pad_color/phase/over/winner.
 import random
 import time
 
+from .host import Cue, FINISH, WELCOME, melody
+
 # 8 maximally distinct pair colors, hand-tuned for the MK2's RGB pads:
 # even hue spacing plus white as the odd-one-out. Neighbors must be
 # unmistakable mid-party — orange/yellow and cyan/white are the risky
@@ -78,22 +80,38 @@ class MemoryGame:
     # event -> (voice, pitch, velocity, delay) notes. The shell drains
     # game.events and looks them up here — sound is the game's design,
     # not the shell's hardcoding
-    SOUNDS = {
-        "start": [("blip", 1.8, 0.6, 0.0)],
-        "pick":  [("blip", 1.0, 0.5, 0.0)],
-        "match": [("blip", 1.3, 0.6, 0.0), ("blip", 1.7, 0.6, 0.08)],
-        "miss":  [("zap", 0.8, 0.45, 0.0)],
-        "win":   [("blip", 1.0, 0.7, 0.0), ("blip", 1.26, 0.7, 0.1),
-                  ("blip", 1.5, 0.7, 0.2), ("blip", 2.0, 0.7, 0.3)],
-    }
-    # 64px is six font_s lines under the title bar — every one counts
     rules = (
-        "16 pads, 8 color pairs",
-        "Pick two pads:",
-        "Match = 1pt, go again",
-        "Miss = next player",
+        "Flip two dark pads",
+        "Same color? +1",
+        "Match and go again",
+        "Miss passes the turn",
         "Most pairs wins",
     )
+    SOUNDS = {
+        "start": WELCOME, "win": FINISH,
+        "pick": melody(1, level=0.52),
+        "match": melody(1.25, 1.5, 2),
+        "miss": melody(1, 0.75, step=0.13, level=0.48),
+    }
+
+    @property
+    def summary(self):
+        return f"8 pairs in {self.tries} tries"
+
+    def cue(self, mono):
+        count = sum(self.scores)
+        title = f"{count} / 8 pairs    Tries {self.tries}"
+        if self.second is not None:
+            action, hint, face = "No match", "Remember these", "bonk"
+        elif self.first is not None:
+            color = ("red", "orange", "yellow", "green", "teal", "blue",
+                     "purple", "white")[self.board[self.first]]
+            action, hint, face = f"Find {color}", "Flip a dark pad", "look"
+        elif mono < self._blink_until:
+            action, hint, face = "Pair! +1", "Go again", "love"
+        else:
+            action, hint, face = "Flip a dark pad", "Match two colors", ""
+        return Cue(action, hint, title, count / 8, face)
 
     def __init__(self, rng=None):
         self._rng = rng or random.Random()
@@ -103,6 +121,7 @@ class MemoryGame:
         self.players = max(1, players)
         pair = list(range(8)) * 2
         self._rng.shuffle(pair)
+        self.tries = 0
         self.board = pair                     # pad idx -> color idx
         self.matched = [False] * 16
         self.first = None                     # first pick awaiting its pair
@@ -139,6 +158,7 @@ class MemoryGame:
             self.events.append("pick")
             return "pick"
         # second pick is on the table — judge the pair
+        self.tries += 1
         self.second = idx
         if self.board[self.first] == self.board[idx]:
             self.scores[self.current] += 1

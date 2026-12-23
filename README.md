@@ -355,26 +355,19 @@ game only earns its slot by making great use of the hardware.
   mid-game or at the score sheet it returns to player selection.
   A rematch is PLAY, PLAY — the count is re-confirmed every round,
   which matches party reality. ENTER and the jog click duplicate it.
-- **The jog wheel enters the player count** (1–4) whenever no game is
-  in motion; the arrows pulse beside the number on the setup screen.
-- **Left screen is the rules card, right screen is the moment** — the
-  active player is highlighted above their score. The Gopher timer
-  drains across the screen. Winners share the highlight in a tie.
-- **SHIFT peeks the controls** — never the board. Showing pad colors
-  in the peek would be cheating at memory; the peek is docs only.
-- **Sound feedback** comes from the jam engine's toybox: a blip per
-  pick, an ascending chirp per match, a descending zap per miss, and
-  a little arpeggio for the winner. No numpy means silent games —
-  never dead ones.
-
-Every game carries its own coat of arms: an icon standing right-
-center of the rules card (the memory circuit-head, the big-eyed
-gopher, the tic-tac-toe grid with its winning trio).
-
-A game is a small state machine behind a narrow interface
-(`start/on_pad/tick/pad_color/phase` + `ICON/SOUNDS/events`) in
-`games/` — adding one is a new module plus one registry line, no
-shell surgery.
+- **Turn the jog wheel** to choose 1–4 players in setup (2–4 for
+  Tic-Tac-Toe). The robot shows the settings beside the rules card.
+- **During play** the robot on the left calls the next move. The right
+  screen highlights the active player and tracks progress and scores.
+  Memory names the exposed color and counts attempts, so solo players
+  can try to beat their last run. Gopher shows consecutive successful
+  whacks until you hit a bomb or empty pad. Tic-Tac-Toe calls out
+  scoring lines, forks and when to steal. Tied leaders share the
+  highlight on the final scoreboard.
+- **Hold SHIFT** for controls only. It never reveals hidden pads.
+- **Sound** uses the Jam engine. Listen for rising chimes on a match,
+  a falling pair on a miss, and different sounds for green, blue and
+  gold gophers. Games also work silently without numpy.
 
 ## How it works
 

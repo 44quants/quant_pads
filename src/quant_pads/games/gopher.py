@@ -13,8 +13,11 @@ The clock is injectable (clock=time.monotonic default) — timing IS
 this game, so tests must drive it, not sleep through it.
 """
 
+import math
 import random
 import time
+
+from .host import Cue, FINISH, WELCOME, melody
 
 ROUND_S = 45.0          # one round per player — party turnover
 COUNTDOWN_S = 3.0       # beeps before the chaos
@@ -92,25 +95,37 @@ class GopherGame:
     )
     # every line must fit left of the icon — short and punchy
     rules = (
-        "Whack the gophers!",
-        "Green=1 blue=2",
-        "Gold=5 red=-2!",
-        "Dive blink = hurry",
+        "Hit the lit pads",
+        "Green +1    Blue +2",
+        "Gold  +5    Red  -2",
+        "Blinking? Hurry!",
         "45s per player",
     )
     SOUNDS = {
-        "start":     [("blip", 1.8, 0.6, 0.0)],
-        "hit":       [("rimshot", 1.1, 0.8, 0.0)],
-        "gold":      [("cowbell", 1.3, 0.8, 0.0),
-                      ("cowbell", 1.6, 0.8, 0.07)],
-        "bomb":      [("zap", 0.55, 0.8, 0.0)],
-        "whiff":     [("blip", 0.6, 0.2, 0.0)],
-        "countdown": [("claves", 1.0, 0.5, 0.0)],
-        "go":        [("blip", 2.0, 0.7, 0.0)],
-        "round_end": [("zap", 1.2, 0.5, 0.0)],
-        "win":       [("blip", 1.0, 0.7, 0.0), ("blip", 1.26, 0.7, 0.1),
-                      ("blip", 1.5, 0.7, 0.2), ("blip", 2.0, 0.7, 0.3)],
+        "start": WELCOME, "win": FINISH,
+        "hit": [("rimshot", 1.1, 0.75, 0.0)],
+        "blue": melody(1.5),
+        "gold": melody(1.5, 2, 2.5, step=0.065),
+        "bomb": [("zap", 0.55, 0.65, 0.0)],
+        "whiff": [("blip", 0.6, 0.2, 0.0)],
+        "countdown": melody(0.75, level=0.48),
+        "go": melody(2),
+        "round_end": melody(1.5, 1, step=0.14),
     }
+
+    def cue(self, mono):
+        if self.stage == "ready":
+            return Cue("Tap any pad", "When ready", "45 seconds each", 1, "wink")
+        if self.stage == "countdown":
+            left = max(0, COUNTDOWN_S - (mono - self._stage_at))
+            return Cue("Get ready", "Avoid red", f"Ready in {max(1, math.ceil(left))}",
+                       left / COUNTDOWN_S, "look")
+        left = self.remaining()
+        action, face = ("Hit the lights", "active")
+        if mono < self.feedback_until:
+            action, face = self.feedback
+        return Cue(action, "Avoid red (-2)", f"{math.ceil(left)}s    Streak {self.streak}",
+                   left / ROUND_S, face)
 
     def __init__(self, rng=None, clock=time.monotonic):
         self._rng = rng or random.Random()
@@ -141,6 +156,8 @@ class GopherGame:
         if self.stage == "ready":
             # any pad takes the hot seat — natural party interface:
             # the controller physically changes hands on this press
+            self.streak = 0
+            self.feedback_until = 0
             self.stage = "countdown"
             self._stage_at = mono
             self._beeps = 0
@@ -151,15 +168,20 @@ class GopherGame:
             ti, _dies = self._gophers.pop(idx)
             color, _life, pts, _w = CAST[ti]
             self.scores[self.current] += pts
+            self.feedback_until = mono + 0.5
+            self.streak = self.streak + 1 if pts > 0 else 0
+            self.feedback = (("Green +1", "wink"), ("Blue +2", "wink"),
+                             ("Gold +5!", "relief"), ("Bomb -2", "bonk"))[ti]
             if pts < 0:
                 self._bomb_until = mono + BOMB_FLASH_S
                 self.events.append("bomb")
                 return "bomb"
             self._hit_flash[idx] = mono + HIT_FLASH_S
-            ev = "gold" if ti == 2 else "hit"
+            ev = ("hit", "blue", "gold")[ti]
             self.events.append(ev)
             return ev
         # an empty hole — the whiff is never punished, just heard
+        self.streak = 0
         self.events.append("whiff")
         return "whiff"
 
@@ -252,13 +274,13 @@ class GopherGame:
         if self.stage == "countdown":
             left = COUNTDOWN_S - (self._clock() - self._stage_at)
             return (f"PLAYER {self.current + 1}",
-                    ["", "Ready...", str(max(1, int(left) + 1))])
+                    ["", "Ready...", str(max(1, math.ceil(left)))])
         # round in flight: score plus a text time-bar draining —
         # pressure you can read across the room
         remain = self.remaining()
         bars = int((remain / ROUND_S) * 20 + 0.5)
         return (f"P{self.current + 1}  {self.scores[self.current]}pts",
-                ["#" * bars, f"{int(remain)}s"])
+                ["#" * bars, f"{math.ceil(remain)}s"])
 
     def winner(self):
         if not self.over:

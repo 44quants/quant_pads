@@ -7,13 +7,13 @@ of the Hyprland machinery as Jam is.
 The shell owns the frame: group buttons pick the game (one per slot,
 quality over quantity — empty slots stay dark and inert rather than
 filler), PLAY starts and resets, jog enters the player count with
-jog-click/ENTER as confirm, left screen rules and right screen the
-live phase. The games themselves are small state machines behind a
-narrow interface (start/on_pad/tick/pad_color/phase) — adding one is
+jog-click/ENTER as confirm, a robot host and live scores. The games themselves are small state machines behind a
+narrow interface (start/on_pad/tick/pad_color/phase/cue) — adding one is
 a new module plus one registry line, no shell surgery.
 """
 
 import math
+import threading
 import time
 
 from .. import lcd, robot, ui
@@ -35,6 +35,7 @@ GAMES = {
 
 class GamesMode:
     def __init__(self, dev, font_s, font):
+        self._lock = threading.Lock()  # serialize HID actions with timed events
         self.dev = dev
         self.font_s = font_s
         self.font = font
@@ -115,42 +116,44 @@ class GamesMode:
     # -- input -------------------------------------------------------------------
 
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
-        if not down or self._state != "running" or self._game is None:
-            return
-        self._game.on_pad(idx)
-        self._drain_events()
+        with self._lock:
+            if not down or self._state != "running" or self._game is None:
+                return
+            self._game.on_pad(idx)
+            self._drain_events()
 
     def on_button(self, name: str, down: bool) -> None:
-        if not down:
-            return
-        if name.startswith("group_"):
-            gi = ord(name[-1].lower()) - ord("a")
-            if gi in GAMES:
-                self._slot = gi
-                # mid-game switch abandons without ceremony — the
-                # group buttons ARE the game picker, hesitation
-                # would be worse; setup state shows the new rules
-                self._state = "setup"
-                self._game = None
-                # the count belongs to the NEW game's range now:
-                # memory's solo round must not haunt tic-tac-toe
-                cls = GAMES[gi][0]
-                lo = getattr(cls, "PLAYERS_MIN", 1)
-                hi = getattr(cls, "PLAYERS_MAX", 4)
-                self._players = min(hi, max(lo, self._players))
-            return
-        if name in ("play", "enter", "main"):
-            # one uniform meaning everywhere: in setup, start the game;
-            # mid-game or at the score sheet, go BACK to player
-            # selection — parties change size between rounds, so the
-            # count is re-confirmed every time. Rematch is PLAY, PLAY.
-            if name == "play":
-                self._press_flash = time.monotonic()
-            if self._state == "setup":
-                self._start()
-            else:
-                self._state = "setup"
-                self._game = None
+        with self._lock:
+            if not down:
+                return
+            if name.startswith("group_"):
+                gi = ord(name[-1].lower()) - ord("a")
+                if gi in GAMES:
+                    self._slot = gi
+                    # mid-game switch abandons without ceremony — the
+                    # group buttons ARE the game picker, hesitation
+                    # would be worse; setup state shows the new rules
+                    self._state = "setup"
+                    self._game = None
+                    # the count belongs to the NEW game's range now:
+                    # memory's solo round must not haunt tic-tac-toe
+                    cls = GAMES[gi][0]
+                    lo = getattr(cls, "PLAYERS_MIN", 1)
+                    hi = getattr(cls, "PLAYERS_MAX", 4)
+                    self._players = min(hi, max(lo, self._players))
+                return
+            if name in ("play", "enter", "main"):
+                # one uniform meaning everywhere: in setup, start the game;
+                # mid-game or at the score sheet, go BACK to player
+                # selection — parties change size between rounds, so the
+                # count is re-confirmed every time. Rematch is PLAY, PLAY.
+                if name == "play":
+                    self._press_flash = time.monotonic()
+                if self._state == "setup":
+                    self._start()
+                else:
+                    self._state = "setup"
+                    self._game = None
 
     def on_encoder(self, idx: int, delta: int) -> None:
         if self._state not in ("setup", "over"):
@@ -172,11 +175,12 @@ class GamesMode:
     # -- frame -------------------------------------------------------------------
 
     def tick(self, now: float) -> None:
-        if self._game is not None:
-            self._game.tick(time.monotonic())
-            self._drain_events()
-            if self._state == "running" and self._game.over:
-                self._state = "over"
+        with self._lock:
+            if self._game is not None:
+                self._game.tick(time.monotonic())
+                self._drain_events()
+                if self._state == "running" and self._game.over:
+                    self._state = "over"
 
     def _drain_events(self) -> None:
         """Games append event names; the shell swaps the list out
@@ -252,99 +256,91 @@ class GamesMode:
 
     # -- screens ------------------------------------------------------------------
 
+    def _host(self, c, t, gesture=""):
+        mode = gesture if gesture in ("active", "relief") else "idle"
+        robot.draw(c, mode, t, gesture, t % 1, 3)
+
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
         cls = self._game_cls()
-        if cls is None:
-            return
         f = self.font_s
-        ui.header(c, f, f"{chr(65+self._slot)}  {cls.name}", "RULES")
-        icon = getattr(cls, "ICON", ())
-        width = 246
-        if icon:
+        game = self._game
+        if game is None or self._state == "setup":
+            ui.header(c, f, f"{chr(65+self._slot)}  {cls.name}", "RULES")
+            icon = cls.ICON
             scale = min(2, 50//max(len(icon), max(map(len, icon))))
-            width = 198
             for y, row in enumerate(icon):
                 for x, bit in enumerate(row):
                     if bit == "#":
                         c.fill_rect(230 - len(row)*scale//2 + x*scale,
                                     38 - len(icon)*scale//2 + y*scale, scale, scale)
-        for i, line in enumerate(cls.rules):
-            ui.label(c, 4, 14 + i*10, width, line, f)
+            for i, line in enumerate(cls.rules):
+                ui.label(c, 4, 14 + i*10, 198, line, f)
+            return
+
+        if game.over:
+            title = game.name
+            action = game.phase()[0] if game.players > 1 else "Round complete!"
+            hint = "PLAY for setup"
+            gesture = "shades" if t % 4 < 1 else "relief"
+        else:
+            with self._lock:
+                cue = game.cue(time.monotonic())
+            title = f"PLAYER {game.current + 1}"
+            action, hint, gesture = cue.action, cue.hint, cue.gesture
+        self._host(c, t, gesture)
+        ui.badge(c, 96, 3, 158, title, f)
+        ui.label(c, 96, 22, 158, action, self.font, "center")
+        ui.label(c, 96, 47, 158, hint, f, "center")
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         cls = self._game_cls()
         f = self.font_s
         game = self._game
-        if cls is None:
-            return
         if self._state == "setup" or game is None:
-            ui.header(c, f, "SETUP", "A-H  Pick game")
-            # Leave the selected player count steady. Only the arrows pulse.
-            c.text(4, 21, "JOG", f)
-            c.text(4, 33, "Players", f)
-            ui.label(c, 75, 23, 42, str(self._players), self.font, "center")
-            pulse = int(t*2) % 2
-            for side in (-1, 1):
-                for k in range(-4, 5):
-                    c.fill_rect(95+side*(17+pulse-abs(k)), 30+k, 2, 1)
-            c.fill_rect(127, 17, 1, 26)
+            self._host(c, t, "wink" if t % 4 < 0.5 else "")
+            ui.label(c, 96, 2, 158, "A-C  Pick game", f, "center")
+            ui.label(c, 96, 16, 158, f"JOG   Players  {self._players}", f, "center")
             if getattr(cls, "WANTS_TARGET", False):
-                c.text(136, 21, "KNOB 1", f)
-                c.text(136, 33, "Win at", f)
-                ui.label(c, 202, 23, 48, str(self._target), self.font, "center")
+                detail = f"KNOB 1  Win at {self._target}"
+                ui.label(c, 96, 30, 158, detail, f, "center")
             else:
                 for i in range(4):
-                    x = 145 + 27*i
+                    x = 119 + 30*i
                     if i < self._players:
-                        c.fill_rect(x, 20, 10, 9)
-                        for dx in (2, 6):
-                            c.fill_rect(x+dx, 23, 2, 3, False)
-                        c.fill_rect(x-3, 31, 16, 8)
+                        c.fill_rect(x, 30, 20, 10)
+                        for dx in (4, 13):
+                            c.fill_rect(x+dx, 33, 3, 4, False)
                     else:
-                        c.fill_rect(x-3, 38, 16, 1)
-            ui.badge(c, 2, 50, 252, "PLAY / ENTER   Start", f)
+                        c.frame_rect(x, 30, 20, 10)
+            ui.badge(c, 96, 49, 158, "PLAY / ENTER  Go", f)
             return
 
-        head, lines = game.phase()
-        flash = (not game.over and time.monotonic() - game.turn_at < 0.8
-                 and int(t*6) % 2)
-        if flash:
-            ui.badge(c, 2, 0, 252, head, self.font)
-        else:
-            ui.label(c, 3, 1, 250, head, self.font, "center")
         if game.over:
-            for x in (24, 224):
-                robot.stamp(c, x, 4, robot.STAR)
-            prompt = "PLAY   Back to setup"
-        elif isinstance(game, gopher.GopherGame) and game.stage == "round":
-            ui.meter(c, 6, 27, 244, 12, game.remaining()/gopher.ROUND_S)
-            ui.label(c, 2, 46, 252, lines[1], self.font, "center")
-            return
-        elif isinstance(game, gopher.GopherGame) and game.stage == "countdown":
-            ui.label(c, 2, 32, 252, "Ready...  " + lines[-1], self.font, "center")
-            return
-        elif isinstance(game, gopher.GopherGame):
-            prompt = "Hit any pad when ready"
-        elif isinstance(game, tictactoe.TicTacToeGame):
-            prompt = "  ".join(lines[1:])
+            for x in (10, 238):
+                robot.stamp(c, x, 6, robot.STAR)
+            final = getattr(game, "summary", "FINAL SCORES")
+            ui.label(c, 24, 2, 208, final, self.font, "center")
+            c.fill_rect(4, 23, 248, 1)
         else:
-            prompt = lines[0]
-        ui.label(c, 2, 23, 252, prompt, f, "center")
+            with self._lock:
+                cue = game.cue(time.monotonic())
+            ui.label(c, 2, 0, 252, cue.headline, self.font, "center")
+            ui.meter(c, 4, 19, 248, 6, cue.progress)
         width = 256//len(game.scores)
         for i, score in enumerate(game.scores):
             x = i*width
             marked = score == max(game.scores) if game.over else i == game.current
             if marked:
-                ui.badge(c, x+3, 36, width-6, f"P{i+1}", f)
+                ui.badge(c, x+3, 30, width-6, f"P{i+1}", f)
             else:
-                ui.label(c, x, 38, width, f"P{i+1}", f, "center")
-            ui.label(c, x, 48, width, str(score), self.font, "center")
+                ui.label(c, x, 32, width, f"P{i+1}", f, "center")
+            ui.label(c, x, 46, width, str(score), self.font, "center")
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         """Controls only. Never expose a memory board through SHIFT."""
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
-                [("A-H", "Pick a game"), ("JOG", "Players / start"),
+                [("A-C", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
         ui.keys(c, self.font_s, rows)

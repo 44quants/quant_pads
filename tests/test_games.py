@@ -1192,3 +1192,49 @@ class EndStateTest(unittest.TestCase):
             if g.current == 1:
                 break
         self.assertIn("round_end", events)   # handoff still whistles
+
+
+class HostTest(unittest.TestCase):
+    def test_memory_names_only_the_open_color_and_counts_attempts(self):
+        g = fresh_game()
+        a, b = pairs_of(g)[0]
+        self.assertNotIn("red", g.cue(1).action)
+        g.on_pad(a)
+        self.assertEqual(g.cue(1).action, "Find red")
+        g.on_pad(a)
+        self.assertEqual(g.tries, 0)
+        g.on_pad(b)
+        self.assertEqual(g.tries, 1)
+        self.assertEqual(g.cue(g._picked_at).gesture, "love")
+
+    def test_gopher_countdown_and_streak(self):
+        g, clk = make_gopher()
+        g.on_pad(0)
+        self.assertEqual(g.cue(clk()).headline, "Ready in 3")
+        drive(g, clk, 3.2)
+        g._gophers[0] = (1, clk()+1)
+        self.assertEqual(g.on_pad(0), "blue")
+        self.assertEqual(g.cue(clk()).action, "Blue +2")
+        self.assertEqual(g.streak, 1)
+        g.on_pad(0)
+        self.assertEqual(g.streak, 0)
+
+    def test_score_credits_previous_player(self):
+        g = make_ttt()
+        for i in [0, 4, 1, 5, 2]:
+            g.on_pad(i)
+        self.assertEqual(g.current, 1)
+        self.assertEqual(g.cue(g._placed_at).headline, "P1  Line!  +1")
+        self.assertIn("Blue", g.cue(g._placed_at+1).headline)
+
+    def test_sound_tables_render_cleanly(self):
+        import numpy as np
+        from quant_pads.games import GamesMode, GAMES, synth
+        for cls, _ in GAMES.values():
+            for notes in cls.SOUNDS.values():
+                for voice, pitch, vel, delay in notes:
+                    fn = getattr(synth, voice)
+                    buf = fn(vel, **{GamesMode._pitch_kw(voice, fn): pitch})
+                    self.assertTrue(np.isfinite(buf).all())
+                    self.assertGreater(np.max(np.abs(buf)), 0.1)
+                    self.assertAlmostEqual(buf[-1], 0, places=4)
