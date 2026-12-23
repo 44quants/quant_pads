@@ -1401,9 +1401,16 @@ class App:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(session_v2)")}
                 if {"time_busy", "time_idle", "time_updated"} <= columns:
                     filters = ["directory = ?"]
-                    for col in ("time_archived", "time_suspended"):
-                        if col in columns:
-                            filters.append(f"{col} IS NULL")
+                    if "time_archived" in columns:
+                        filters.append("time_archived IS NULL")
+                    if "time_suspended" in columns:
+                        # Headless run can stamp busy and suspended together
+                        # at launch, then keep working. Require later progress
+                        # for that tie. A newer suspension still wins.
+                        filters.append(
+                            "(time_suspended IS NULL OR time_busy > time_suspended"
+                            " OR (time_busy = time_suspended AND time_updated > time_suspended))"
+                        )
                     query = ("SELECT time_busy, time_idle, time_updated FROM session_v2 WHERE "
                              + " AND ".join(filters))
                     known = False

@@ -162,6 +162,38 @@ class ControlTest(unittest.TestCase):
             self.assertIs(self.a._opencode_live({10}), True)
 
     @patch("quant_pads.app.os.readlink", return_value="/repo")
+    def test_headless_opencode_progress_after_startup_suspension(self, _):
+        # Both run and its serve child are silent during a model wait.
+        self.m.agents = {10: (1, "opencode"), 20: (1, "opencode")}
+        now = int(time.time() * 1000)
+        start = now - 260_000
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                app, "OPENCODE_DB", tmp+"/db"):
+            db = sqlite3.connect(app.OPENCODE_DB)
+            try:
+                db.execute("CREATE TABLE session_v2(directory,time_busy,time_idle,"
+                           " time_updated,time_archived,time_suspended)")
+                db.executemany("INSERT INTO session_v2 VALUES (?,?,?,?,?,?)", [
+                    ("/repo", start-2000, start-1000, start-1000, None, None),
+                    ("/repo", start, None, now-44_000, None, start)])
+                db.commit()
+                self.assertEqual(self.poll(3), {11})
+                # A subsequent suspension or completion still ends activity.
+                db.execute("UPDATE session_v2 SET time_suspended=? WHERE time_idle IS NULL",
+                           (now-10_000,))
+                db.commit()
+                self.assertFalse(self.poll())
+                db.execute("UPDATE session_v2 SET time_busy=? WHERE time_idle IS NULL",
+                           (now-5000,))
+                db.commit()
+                self.assertEqual(self.poll(), {11})
+                db.execute("UPDATE session_v2 SET time_idle=?", (now,))
+                db.commit()
+                self.assertFalse(self.poll())
+            finally:
+                db.close()
+
+    @patch("quant_pads.app.os.readlink", return_value="/repo")
     def test_opencode_lifecycle(self, _):
         now = int(time.time()*1000)
         with tempfile.TemporaryDirectory() as tmp, patch.object(

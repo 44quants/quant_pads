@@ -579,6 +579,10 @@ transform cost several-fold (this mistake was made twice).
 - OpenCode's shared database changes even when the visible session is
   idle. Prefer time_busy/time_idle in milliseconds by directory. Historical
   running tool rows can survive a completed session.
+- Headless OpenCode can set time_suspended and time_busy to the same
+  millisecond at launch, then update the session while both run and
+  serve are quiet. Accept a tie only with later session progress.
+  A newer suspension or idle timestamp still ends the busy signal.
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
 
