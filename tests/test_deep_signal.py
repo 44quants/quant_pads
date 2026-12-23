@@ -40,7 +40,7 @@ class DeepSignalTest(unittest.TestCase):
 
     def assert_water(self):
         self.render()
-        self.assertEqual(set(self.mode.dev.pads.values()), {sea.SEA})
+        self.assertEqual(set(self.mode.dev.pads.values()), {sea.OCEANS[self.g.current]})
 
     def deploy(self, a, b):
         self.button()
@@ -125,6 +125,24 @@ class DeepSignalTest(unittest.TestCase):
             if expected != "miss":
                 self.assertEqual(self.mode.dev.pads, board)
 
+    def test_ocean_follows_turn_and_sonar_fades_to_player_blue(self):
+        self.battle()
+        self.assertEqual(self.mode.dev.pads[0], (0, 27, 105))
+        self.shoot(15, "miss")
+        dark = self.mode.dev.pads[0]
+        self.assertEqual(dark, sea.OCEANS[1])
+        self.assertLess(dark[2], sea.OCEANS[0][2])
+        self.assertGreater(dark[2], sea.MISS[2])
+        self.mode.on_encoder(5, 1)
+        self.assertEqual(self.g.pad_color(2, self.now), sea.SONAR)
+        self.assertLess(self.g.pad_color(2, self.now+2.39)[2], sea.OCEANS[0][2])
+        self.assertEqual(self.g.pad_color(2, self.now+2.5), dark)
+        self.shoot(0, "hit")
+        self.assertEqual(self.mode.dev.pads[2], dark)
+        self.shoot(14, "miss")
+        self.assertEqual(self.mode.dev.pads[2], sea.OCEANS[0])
+        self.assertEqual(self.mode.dev.pads[15], sea.MISS)
+
     def test_sonar_only_one_sector_and_no_shift_leak(self):
         self.battle()
         self.mode.on_encoder(5, 1)
@@ -159,7 +177,7 @@ class DeepSignalTest(unittest.TestCase):
         self.assertIn("ECHO", actual[1].labels)
         self.assertEqual(actual[1].labels.count("?"), 4)
         pads = self.mode.dev.pads.copy()
-        self.assertEqual({i for i, rgb in pads.items() if rgb != sea.SEA}, {2, 3, 6, 7})
+        self.assertEqual({i for i, rgb in pads.items() if rgb != sea.OCEANS[self.g.current]}, {2, 3, 6, 7})
         # Same echo for one section in another position or two sections.
         self.g.fleets[1] = [{6, 10}, {8, 12}]
         self.g.scans[0] = None

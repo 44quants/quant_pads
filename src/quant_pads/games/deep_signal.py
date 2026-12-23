@@ -9,7 +9,8 @@ from . import seascape
 from . import icons
 from .host import Cue, FINISH, melody
 
-SEA = (0, 27, 105)
+OCEANS = ((0, 27, 105), (0, 7, 54))
+SONAR = (0, 112, 200)
 FLEET = ((0, 235, 88), (235, 0, 195))
 HIT = (255, 105, 0)
 SUNK = (240, 0, 0)
@@ -179,15 +180,16 @@ class DeepSignal:
 
     def pad_color(self, idx, mono):
         p = self.current
+        ocean = OCEANS[p]
         if self.stage == "privacy":
-            return SEA
+            return ocean
         if self.stage == "place":
             if idx in self.preview():
                 if self.overlaps():
                     return SUNK
                 pulse = 0.7 + 0.28 * math.sin(7 * mono)
                 return tuple(int(v*pulse) for v in FLEET[p])
-            return FLEET[p] if any(idx in s for s in self.fleets[p]) else SEA
+            return FLEET[p] if any(idx in s for s in self.fleets[p]) else ocean
         if self.stage == "flight" and idx == self.target:
             return (180, 190, 210)
         if idx in self.shots[p]:
@@ -197,8 +199,9 @@ class DeepSignal:
             age = mono - self.highlight_at
             if 0 <= age < 2.4:
                 strength = min(1, (2.4-age)*2)
-                return (0, 27 + round(85*strength), 105 + round(95*strength))
-        return SEA
+                return tuple(base + round((peak-base)*strength)
+                             for base, peak in zip(ocean, SONAR))
+        return ocean
 
     def _untried(self):
         return {i for i in range(16)

@@ -390,7 +390,8 @@ lit keys above the right screen for the actions shown directly below them.
    ship back for editing. **LOCK** saves both ships and clears the pads to
    blue. Pass the controller. Player 1 places green ships, player 2 pink.
 3. Once both fleets are locked, both players can watch. Press **NEXT**
-   to see your own firing history. Turn **knob 5** to frame a 2×2 area.
+   to see your own firing history. Player 1 has bright blue water and
+   player 2 has dark blue water. Turn **knob 5** to frame a 2×2 area.
    The question marks and brighter blue pads show all untried squares
    in that area. Press **PING** above the right screen once per player
    per match. You still get to shoot.
