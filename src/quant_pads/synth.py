@@ -1013,9 +1013,33 @@ def sea_spray(v: float, pitch: float = 1.0) -> np.ndarray:
 
 
 def hull_burst(v: float, pitch: float = 1.0) -> np.ndarray:
-    """A low impact with a metallic ring and a short noisy crack."""
-    t = _t(int(SR * 0.79))
-    phase = 2*np.pi*pitch*(84*t + 4*(1-np.exp(-t*44)))
-    out = np.sin(phase)*np.exp(-t*5) + noise(len(t))*0.5*np.exp(-t*15)
-    out += 0.22*np.sin(2*np.pi*673*pitch*t)*np.exp(-t*9)
-    return _trim(_norm(out * (1-np.exp(-t*900)), 0.93))
+    """Short detonation. The sharp crack dies before the low rolling blast."""
+    n = _fast_n(int(SR * 0.32))
+    t = _t(n)
+    blast = shape_noise(n, [(0, 0), (40, 0.1), (105*pitch, 1),
+                            (260*pitch, 0.48), (800, 0.16), (4000, 0.02), (9000, 0)])
+    shock = _damped_sine(n, 68*pitch, 62, f0_ratio=3.6, sigh_ms=15)
+    out = (1.7*blast*np.exp(-t*10) + 0.48*shock
+           + 0.23*noise(n)*np.exp(-t*48))
+    # A saturated pressure front keeps the body audible after the first peak.
+    return _trim(_norm(np.tanh(1.7*out) * (1-np.exp(-t*2200)), 0.92))
+
+
+def foundering(v: float, pitch: float = 1.0) -> np.ndarray:
+    """Steel buckles downward under a rush of water, leaving bubbles."""
+    n = _fast_n(int(SR * 0.90))
+    t = _t(n)
+    wash = shape_noise(n, [(0, 0), (95, 0.4), (360, 1), (1200, 0.34),
+                           (3800, 0.08), (7500, 0)])
+    out = wash * (1-np.exp(-t*16)) * np.exp(-t*3.4)
+    phase = 2*np.pi*pitch*(208*t - 101*t*t)
+    groan = np.sin(phase) + 0.46*np.sin(phase*1.52) + 0.19*np.sin(phase*3.07)
+    out += 0.24*groan*(1 + 0.22*np.sin(phase/12))*np.exp(-t*4.5)
+    # Individual bubbles chirp upward as the overall pitch falls.
+    b = _t(int(SR * 0.10))
+    for i in range(19):
+        at = int(SR * (0.12 + i*0.036 + _rng.uniform(0, 0.025)))
+        freq = pitch * (720-25*i) * _rng.uniform(0.65, 1.4)
+        bubble = np.sin(2*np.pi*freq*b*(1+5*b)) * np.exp(-b*46)
+        out[at:at+len(b)] += (0.19-0.007*i)*bubble
+    return _trim(_norm(out * (1-np.exp(-t*180)), 0.76))

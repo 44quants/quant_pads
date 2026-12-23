@@ -148,3 +148,24 @@ class DeepSignalTest(unittest.TestCase):
         self.assertEqual(self.g.scores, [2, 1])
         self.assertIn("P1 WINS!", self.render()[0].labels)
         self.assertEqual(self.mode.dev.pads[12], sea.SUNK)
+
+    def test_short_explosion_and_audible_sinking_tail(self):
+        import numpy as np
+        from quant_pads import synth
+
+        def render(event):
+            audio = np.zeros(round(synth.SR * sea.AFTERMATH))
+            for voice, pitch, velocity, delay in self.g.SOUNDS[event]:
+                start = round(delay * synth.SR)
+                buf = getattr(synth, voice)(velocity, pitch=pitch)
+                # Game voices share a choke group. Each cue replaces the last.
+                audio[start:] = 0
+                audio[start:start+len(buf)] = buf * velocity**1.5
+            return audio
+
+        hit, sunk = render("hit"), render("sunk")
+        for audio in (hit, sunk):
+            self.assertGreater(audio[:synth.SR//10].std(), 0.08)
+            self.assertFalse(audio[round(1.23*synth.SR):].any())
+        self.assertFalse(hit[round(0.35*synth.SR):].any())
+        self.assertGreater(sunk[round(0.8*synth.SR):synth.SR].std(), 0.01)

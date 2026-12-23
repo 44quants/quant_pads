@@ -42,7 +42,7 @@ class DeepSignal:
         "fire": [("torpedo", 1, 0.78, 0)],
         "miss": [("sea_spray", 1, 0.74, 0)],
         "hit": [("hull_burst", 1, 0.81, 0)],
-        "sunk": [("hull_burst", 0.72, 0.88, 0), ("sea_spray", 1, 0.63, 0.53)],
+        "sunk": [("hull_burst", 0.72, 0.88, 0), ("foundering", 1, 0.78, 0.32)],
         "win": FINISH,
     }
     summary = "SHIPS SUNK"
