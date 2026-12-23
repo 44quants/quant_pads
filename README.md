@@ -354,14 +354,14 @@ game only earns its slot by making great use of the hardware.
   is automatically back to empty-only rules. (Exhaustively verified:
   only 18 deadlock boards exist in 2-player, and every steal in them
   scores — the steal is always the kill move.)
-- **E · Deep Signal** is a two-player naval duel. Each captain hides two
-  ships and gets one sonar scan. [Watch a simulated match with sound](examples/deep-signal.mp4).
+- **E · SHIPS** is a two-player naval duel. Each captain hides two
+  ships and gets one sonar scan.
 - **PLAY has one meaning everywhere**: in setup it starts the game;
   mid-game or at the score sheet it returns to player selection.
   A rematch is PLAY, PLAY — the count is re-confirmed every round,
   which matches party reality. ENTER and the jog click duplicate it.
 - **Turn the jog wheel** to choose 1–4 players in setup (2–4 for
-  Tic-Tac-Toe, exactly 2 for Deep Signal). During a game, turning
+  Tic-Tac-Toe, exactly 2 for SHIPS). During a game, turning
   the jog adjusts system volume at the same sensitivity as Audio and Jam.
   Clicking the jog still acts like PLAY.
 - **During play** the robot on the left calls the next move. The right
@@ -376,22 +376,24 @@ game only earns its slot by making great use of the hardware.
   a falling pair on a miss, and different sounds for green, blue and
   gold gophers. Games also work silently without numpy.
 
-### Deep Signal · Group E
+### SHIPS · Group E
 
 Press **PLAY**. The robot tells the other player to look away. Use the
 lit keys above the right screen for the actions shown directly below them.
-Whenever **NEXT** is available, the **STEP >** transport key lights up
-and does the same thing. It stays off during fleet placement.
+Player 1 owns the **orange** fleet and player 2 owns the **cyan** fleet.
+Both boards use dark blue water.
 
 1. Press **READY**. Tap a blue pad to preview a two-pad ship. Turn **knob 1**
    left for horizontal or right for vertical. Tap again anywhere to move
    the preview. At an edge it extends back onto the board. Red means overlap.
 2. Press **PLACE**, then position the second ship. **UNDO** brings the first
    ship back for editing. **LOCK** saves both ships and clears the pads to
-   blue. Pass the controller. Player 1 places green ships, player 2 pink.
-3. Once both fleets are locked, both players can watch. Press **NEXT**
-   to see your own firing history. Player 1 has bright blue water and
-   player 2 has dark blue water. Turn **knob 5** to frame a 2×2 area.
+   blue for the next captain.
+3. After the second **LOCK**, both players can watch. Player 1 fires first.
+   At the start of each turn, two ships circle the pads in the enemy color
+   and fade into your firing history. Their path gives away no positions.
+   Player 1 hunts cyan ships and player 2 hunts orange ships.
+4. For an optional sonar scan, turn **knob 5** to frame a 2×2 area.
    The question marks and brighter blue pads show all untried squares
    in that area. Press **PING** above the right screen once per player
    per match. You still get to shoot.
@@ -399,11 +401,10 @@ and does the same thing. It stays off during fleet placement.
      scanned. **NO ECHO** means there were none. The result stays fixed.
    - Sonar needs at least two untried pads in the area so it can't
      pinpoint a lone target. Choose another area if needed.
-4. Tap a blue pad to launch. Grey marks a miss, orange a damaged section.
-   Hit the other half to sink the ship and turn both pads red. The board
-   stays visible until **NEXT**. Every hit, including a sinking, earns
-   another shot. Only a miss passes the turn. Repeated shots don't count.
-   Sink both ships to win.
+5. Tap a blue pad to fire. A hit blinks between the enemy color and red.
+   Hit the other half to sink the ship. Both halves flash, then stay red.
+   Every hit earns another shot. A grey miss automatically passes the turn.
+   Repeated shots don't count. Sink both ships to win.
 
 ## How it works
 

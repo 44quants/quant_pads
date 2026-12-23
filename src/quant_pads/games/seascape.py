@@ -79,7 +79,7 @@ def draw(c, half, elapsed, flight, contact, result, font):
             c.fill_rect(8+11*i, 21, 1, 5 if i%5 == 0 else 2)
         c.fill_rect(6+round(231*progress), 18, 5, 3)
         if result:
-            note = {"hit": "Orange = damaged", "sunk": "Red = sunk",
+            note = {"hit": "Hit! Fire again", "sunk": "Both halves sunk",
                     "miss": "Grey = miss"}[result]
             c.fill_rect(24, 38, 208, 21, False)
             ui.label(c, 24, 44, 208, note, font, "center")

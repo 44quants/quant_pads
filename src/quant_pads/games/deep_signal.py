@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Deep Signal — two captains, two private fleets, one shared ocean."""
+"""SHIPS — two captains, two private fleets, one shared ocean."""
 
 import math
 import time
@@ -9,14 +9,20 @@ from . import seascape
 from . import icons
 from .host import Cue, FINISH, melody
 
-OCEANS = ((0, 27, 105), (0, 7, 54))
-SONAR = (0, 112, 200)
-FLEET = ((0, 235, 88), (235, 0, 195))
-HIT = (255, 105, 0)
-SUNK = (240, 0, 0)
+OCEAN = (0, 7, 54)
+SONAR = (36, 54, 127)
+# Keep channels within the MK2's 7-bit range so the fade starts immediately.
+FLEET = ((127, 48, 0), (0, 127, 127))
+COLORS = ("Orange", "Cyan")
+SUNK = (127, 0, 0)
 MISS = (20, 25, 30)
-FLIGHT = 1.15
-AFTERMATH = 1.25
+FLIGHT = 0.32
+AFTERMATH = {"miss": 0.42, "hit": 0.60, "sunk": 1.25}
+SWARM = 0.80
+FADE = 0.24
+BLINK = 0.20
+# Two opposite two-pad silhouettes circle the rim. Never sample real ships.
+RIM = (0, 1, 2, 3, 7, 11, 15, 14)
 SECTORS = ("Top left", "Top right", "Bottom left", "Bottom right")
 
 
@@ -25,7 +31,7 @@ def sector(i):
 
 
 class DeepSignal:
-    name = "DEEP SIGNAL"
+    name = "SHIPS"
     PLAYERS_MIN = PLAYERS_MAX = 2
     ICON = icons.DEEP_SIGNAL
     rules = (
@@ -91,8 +97,6 @@ class DeepSignal:
         if self.stage == "aim" and self.scans[self.current] is None:
             # With one untried pad, an echo would identify the exact target.
             return ("PING" if len(self._untried()) >= 2 else ""), ""
-        if self.stage == "pass":
-            return "", "NEXT"
         return "", ""
 
     def on_encoder(self, idx, delta):
@@ -126,16 +130,20 @@ class DeepSignal:
                     self.events.append("place")
                 else:
                     self.events.append("lock")
-                    self.current = 1-p
                     self.vertical = False
-                    self.stage = "privacy" if p == 0 else "pass"
-            elif self.stage == "pass":
-                # Keep the shooter's board on the pads until NEXT.
-                if self.result == "miss":
-                    self.current = 1-p
-                    self.zone = 0
-                self.stage = "aim"
-                self.warning = ""
+                    if p == 0:
+                        self.current = 1
+                        self.stage = "privacy"
+                    else:
+                        self._begin_turn(self.clock())
+
+    def _begin_turn(self, mono):
+        self.current = 1 - self.current
+        self.stage = "swarm"
+        self.turn_at = mono
+        self.zone = 0
+        self.highlight_at = None
+        self.warning = ""
 
     def on_pad(self, idx):
         if self.stage == "place":
@@ -145,6 +153,7 @@ class DeepSignal:
                 self.warning = "Already fired"
                 return
             self.highlight_at = None
+            self.warning = ""
             self.target = idx
             self.launched = self.clock()
             self.stage = "flight"
@@ -155,6 +164,8 @@ class DeepSignal:
         return next((s for s in self.fleets[1-self.current] if self.target in s), None)
 
     def tick(self, mono):
+        if self.stage == "swarm" and mono - self.turn_at >= SWARM:
+            self.stage = "aim"
         if self.stage not in ("flight", "impact"):
             return
         elapsed = mono - self.launched
@@ -170,38 +181,63 @@ class DeepSignal:
                     shots[cell] = "sunk"
             self.events.append(self.result)
             self.stage = "impact"
-        if elapsed >= FLIGHT + AFTERMATH:
+        if self.stage == "impact" and elapsed >= FLIGHT + AFTERMATH[self.result]:
             if self.scores[self.current] == 2:
                 self.stage = "over"
                 self.over = True
                 self.events.append("win")
+            elif self.result == "miss":
+                self._begin_turn(mono)
             else:
-                self.stage = "pass"
+                self.stage = "aim"
 
     def pad_color(self, idx, mono):
         p = self.current
-        ocean = OCEANS[p]
         if self.stage == "privacy":
-            return ocean
+            return OCEAN
         if self.stage == "place":
             if idx in self.preview():
                 if self.overlaps():
                     return SUNK
                 pulse = 0.7 + 0.28 * math.sin(7 * mono)
                 return tuple(int(v*pulse) for v in FLEET[p])
-            return FLEET[p] if any(idx in s for s in self.fleets[p]) else ocean
+            return FLEET[p] if any(idx in s for s in self.fleets[p]) else OCEAN
         if self.stage == "flight" and idx == self.target:
             return (180, 190, 210)
+        # Blend the incoming fleet into this shooter's own history.
+        history = self._history_color(idx, mono)
+        if self.stage == "swarm":
+            age = max(0, mono - self.turn_at)
+            head = min(len(RIM)-2, int(age * 10))
+            pair = (RIM[head], RIM[head+1])
+            moving = idx in pair or 15-idx in pair
+            color = FLEET[1-p] if moving else OCEAN
+            strength = max(0, min(1, (SWARM - age) / FADE))
+            return tuple(round(b + (v-b)*strength) for b, v in zip(history, color))
         if idx in self.shots[p]:
-            return {"miss": MISS, "hit": HIT, "sunk": SUNK}[self.shots[p][idx]]
+            return history
         # Light every untargeted pad in the sector equally, including empty sea.
         if self.stage == "aim" and self.highlight_at is not None and sector(idx) == self.zone:
             age = mono - self.highlight_at
             if 0 <= age < 2.4:
                 strength = min(1, (2.4-age)*2)
                 return tuple(base + round((peak-base)*strength)
-                             for base, peak in zip(ocean, SONAR))
-        return ocean
+                             for base, peak in zip(OCEAN, SONAR))
+        return OCEAN
+
+    def _history_color(self, idx, mono):
+        result = self.shots[self.current].get(idx)
+        if result is None:
+            return OCEAN
+        if result == "miss":
+            return MISS
+        # A damaged half keeps blinking. On sinking, flash both halves
+        # together before leaving them solid red. Never light an unhit half.
+        if result == "sunk" and not (self.stage == "impact" and
+                                     self.result == "sunk" and idx in self._ship()):
+            return SUNK
+        age = max(0, mono - self.launched - FLIGHT)
+        return FLEET[1-self.current] if int(age / BLINK) % 2 == 0 else SUNK
 
     def _untried(self):
         return {i for i in range(16)
@@ -212,21 +248,18 @@ class DeepSignal:
         if self.stage == "privacy":
             return Cue(f"P{2-p} look away!", f"P{1+p} press READY", "Private setup", 0, "doze")
         if self.stage == "place":
-            color = ("Green", "Pink")[p]
+            color = COLORS[p]
             if self.overlaps():
                 return Cue("Ships overlap", "Move or rotate", "", 0, "bonk")
             if self.anchor is None:
                 return Cue("Tap a blue pad", f"{color} fleet", "", 0, "look")
             return Cue("Tap to move", "LOCK hides fleet" if self.fleets[p] else "PLACE to confirm",
                        "", 0)
-        if self.stage == "pass":
-            if self.result in ("hit", "sunk"):
-                return Cue("Shoot again!", "NEXT or STEP >", "", 0, "relief")
-            recipient = 2-p if self.result == "miss" else p+1
-            return Cue(f"Pass to P{recipient}", "NEXT or STEP >", "", 0, "wink")
+        if self.stage == "swarm":
+            return Cue(f"Hunt {COLORS[1-p]}!", "Watch the pads", "", 0, "wink")
         if self.warning:
             return Cue(self.warning, "Tap a blue pad", "", 0, "bonk")
-        hint = "PING keeps turn" if self.scans[p] is None else "Sonar used"
+        hint = f"Hunt {COLORS[1-p]}"
         return Cue("Tap blue to fire", hint, "", 0, "look")
 
     def winner(self):
@@ -250,14 +283,14 @@ class DeepSignal:
             if label:
                 ui.badge(c, x+2, 0, 60, label, small)
         p = self.current
-        if self.stage in ("privacy", "pass"):
-            message = "Hide your fleet"
-            if self.stage == "pass":
-                message = {None: "Both can look now", "hit": "Direct hit!",
-                           "miss": "Miss", "sunk": "Ship sunk!"}[self.result]
+        if self.stage in ("privacy", "swarm"):
+            if self.stage == "privacy":
+                message, detail = "Hide your fleet", "Two ships, two pads each"
+            else:
+                message = f"P{p+1} to fire"
+                detail = f"Sunk   P1 {self.scores[0]}    P2 {self.scores[1]}"
             ui.label(c, 0, 16, 256, message, big, "center")
-            ui.label(c, 0, 38, 256, "Two ships, two pads each" if self.stage == "privacy"
-                     else f"Sunk   P1 {self.scores[0]}    P2 {self.scores[1]}", small, "center")
+            ui.label(c, 0, 38, 256, detail, small, "center")
             seascape.waves(c, 0, 57, self.clock())
         elif self.stage == "place":
             ui.label(c, 64, 2, 128, f"Ship {len(self.fleets[p])+1} of 2", small, "center")

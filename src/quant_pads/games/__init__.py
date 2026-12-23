@@ -30,7 +30,7 @@ except Exception:                   # pragma: no cover
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
-    4: (deep_signal.DeepSignal, (0, 155, 255)),  # E: deep signal
+    4: (deep_signal.DeepSignal, (0, 155, 255)),  # E: SHIPS
     5: (tictactoe.TicTacToeGame, (230, 90, 0)),  # F: tic-tac-toe — orange
 }
 
@@ -131,10 +131,6 @@ class GamesMode:
         with self._lock:
             if not down:
                 return
-            if name == "transport_right":  # STEP > beside the transport keys
-                if self._display_actions()[1] != "NEXT":
-                    return
-                name = "display8"
             if self._state == "running" and name.startswith("display"):
                 if hasattr(self._game, "on_button"):
                     self._game.on_button(name)
@@ -285,7 +281,7 @@ class GamesMode:
         for name in ("rec", "erase", "restart", "grid"):
             self.dev.set_button_led(name, 0)
         left, right = self._display_actions()
-        self.dev.set_button_led("transport_right", 100 if right == "NEXT" else 0)
+        self.dev.set_button_led("transport_right", 0)
         for i in range(1, 9):
             lit = (i == 5 and left) or (i == 8 and right)
             self.dev.set_button_led(f"display{i}", 100 if lit else 0)
@@ -389,6 +385,6 @@ class GamesMode:
             rows.insert(2, ("JOG", "System volume"))
         if half and hasattr(self._game_cls(), "controls"):
             rows = [("KNOB 1", "Ship direction"), ("KNOB 5", "Aim sonar"),
-                    ("KEY 5", "Undo / ping"), ("KEY 8", "Confirm / next"),
-                    ("STEP >", "Next only")]
+                    ("KEY 5", "Undo / ping"), ("KEY 8", "Ready / confirm"),
+                    ("PADS", "Place / fire")]
         ui.keys(c, self.font_s, rows)
