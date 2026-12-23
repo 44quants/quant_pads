@@ -124,10 +124,11 @@ def _trim(x: np.ndarray, floor: float = 1e-4) -> np.ndarray:
     voices were not). A raised cosine over the final 15ms is inaudible
     as truncation — the level there is already tens of dB down — and
     decisive as cleanup."""
-    idx = np.nonzero(np.abs(x) > floor)[0]
-    if len(idx) == 0:
+    tail = np.abs(x[::-1]) > floor
+    if not tail.any():
         return x[:256]
-    end = min(len(x), idx[-1] + int(0.01 * SR))
+    last = len(x) - 1 - int(tail.argmax())
+    end = min(len(x), last + int(0.01 * SR))
     x = x[:end].copy()
     nf = min(int(0.015 * SR), len(x) // 2)
     if nf > 1:
@@ -139,7 +140,9 @@ def _trim(x: np.ndarray, floor: float = 1e-4) -> np.ndarray:
 def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
     m = np.max(np.abs(x))
     if m > 0:
-        x = x / m * peak
+        x = x * (peak / m)
+    else:
+        x = x.copy()
     # anti-click: a drum's attack is fast but never discontinuous —
     # noise voices especially start at arbitrary amplitude, and a
     # sample-zero step is a cheap digital click on every hit.
@@ -147,11 +150,10 @@ def _norm(x: np.ndarray, peak: float = 0.95) -> np.ndarray:
     # decisive as cleanup
     n = min(16, len(x))
     if n > 1:
-        x = x.copy()
         ramp = (0.5 - 0.5 * np.cos(np.pi * np.arange(n) / n)
                 ).astype(np.float32)
         x[:n] *= ramp
-    return x.astype(np.float32)
+    return x.astype(np.float32, copy=False)
 
 
 # -- naturalness infrastructure ----------------------------------------------
@@ -700,9 +702,9 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     out = np.interp(positions, _FRAMES[:len(source)], source).astype(np.float32)
     # Leave the recorded attack intact. Shorter settings damp the tail
     # progressively, longer settings restore sustain from the recording.
-    t = _t(length)
-    tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "ride": 1.45}[kind]
-    out *= np.exp(t * speed * (1 - 1 / decay) / tau)
+    if decay != 1:
+        tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "ride": 1.45}[kind]
+        out *= np.exp(_t(length) * speed * (1 - 1 / decay) / tau)
     # At high tune and minimum decay a closed hat can be only 9 ms.
     # Give the shortened envelope a smooth landing before the final ms.
     if decay < 1:

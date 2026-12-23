@@ -4,24 +4,19 @@
 """Jam's audio engine: voice mixing into a low-latency PipeWire
 playback stream.
 
-Output is pw-cat reading a streamable WAV on stdin — `--latency 128`
-requantizes the whole PipeWire graph to 2.7ms while we stream
-(verified live; it restores when the stream closes). Voices render
-as arrays at trigger time on the mixer thread and mix in vectorized
-blocks, so steady-state CPU is trivial and a hit costs ~1ms once.
-
-Trigger timing is frame-accurate: the HID thread enqueues the
-strike's monotonic timestamp; the mixer maps it into the output
-timeline at a fixed pipeline delay — hits keep their exact relative
-timing, which is most of what makes software drums feel tight.
+pw-cat consumes stereo blocks at a 64-frame PipeWire quantum. A
+separate worker renders voices. Jam uses the first available frame,
+while scheduled game sounds retain a fixed lookahead for arpeggios.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import fcntl
 import os
 import struct
 import subprocess
+import termios
 import threading
 import time
 
@@ -29,16 +24,15 @@ import numpy as np
 
 SR = 48000
 BLOCK = 64                      # frames per mix block (1.3ms)
-PREFILL = 3                     # blocks of standing buffer ahead
+PREFILL = 3                     # startup fill and ceiling in blocks
 MAX_VOICES = 32
 CHOKE_MS = 4.0                  # fade applied to choked voices
 MASTER_GAIN = 1.0     # tanh can't rail at any gain — drive for loudness
-# strike-to-ear estimate used to place hits in the output timeline:
-# prefill + one quantum of stream buffering. Measured against the
-# Yamaha monitor during tuning (see tests/jam_latency.py).
+# Game audio schedules future notes against this common render budget.
 PIPELINE_DELAY = (PREFILL + 1) * BLOCK / SR
-
-_PW_CAT = ["pw-cat", "--playback", "--latency", "64", "-"]
+BLOCK_BYTES = BLOCK * 2 * 4
+_PW_CAT = ["pw-cat", "--playback", "--latency", str(BLOCK),
+           "--properties", "{ node.name = quant-pads.drums }", "-"]
 
 
 def _wav_header() -> bytes:
@@ -72,7 +66,8 @@ class Voice:
 
 
 class Engine:
-    def __init__(self):
+    def __init__(self, *, lookahead=PIPELINE_DELAY):
+        self._lookahead = lookahead
         self._voices: list[Voice] = []
         self._trig_q: list[tuple] = []
         self._ready: list[tuple] = []   # rendered, awaiting scheduling
@@ -163,6 +158,7 @@ class Engine:
         with self._lock:
             self._voices.clear()
             self._trig_q.clear()
+            self._ready.clear()
 
     # -- triggering (HID thread) ------------------------------------------------
 
@@ -180,13 +176,8 @@ class Engine:
         self.hits += 1
 
     def _render_loop(self) -> None:
-        """Synthesis happens HERE — never on the mixer thread: a long
-        cymbal costs ~10ms of numpy, six times the block budget, and
-        paying it mid-mix is a dropout exactly on the hit. Rendered
-        buffers go to _ready; the mixer only schedules. A voice whose
-        render outlives its pipeline-delay target simply starts a few
-        ms late — imperceptible on slow-attack metal, and the kick and
-        snare (fast renders) are never late."""
+        """Render off the mixer thread. Long cymbal tails can take
+        several quanta, while the mixer must keep feeding pw-cat."""
         while not self._stop.is_set():
             with self._lock:
                 due, self._trig_q = self._trig_q, []
@@ -201,26 +192,17 @@ class Engine:
                     if callable(vel):
                         vel = vel()
                     buf = factory(vel)
-                    # render cost scales with tail length, and the deep
-                    # tail is inaudible in a jam: cut 20ms after the
-                    # voice falls 50dB under its own peak, with a short
-                    # fade so the cut itself can't click. At extreme
-                    # decay-knob settings this halves the render time —
-                    # the difference between a hit landing inside the
-                    # pipeline-delay budget and audibly late metal.
-                    peak = float(np.max(np.abs(buf)))
+                    # Find just the last loud sample. Materializing every
+                    # matching index costs time on long cymbal tails.
+                    mag = np.abs(buf)
+                    peak = float(np.max(mag))
                     if peak > 0:
-                        hot = np.nonzero(
-                            np.abs(buf) > peak * 0.003)[0]
-                        if len(hot):
-                            end = min(len(buf),
-                                      int(hot[-1]) + int(0.02 * SR))
-                            if end < len(buf):
-                                fade = min(int(0.005 * SR), end)
-                                if fade:
-                                    buf = buf[:end].copy()
-                                    buf[end - fade:] *= \
-                                        np.linspace(1.0, 0.0, fade)
+                        last = len(buf) - 1 - int(np.argmax(mag[::-1] > peak * 0.003))
+                        end = last + int(0.02 * SR)
+                        if end < len(buf):
+                            fade = int(0.005 * SR)
+                            buf = buf[:end].copy()
+                            buf[-fade:] *= np.linspace(1.0, 0.0, fade)
                 except Exception as e:
                     print(f"jam voice render failed: {e}", flush=True)
                     continue
@@ -237,12 +219,12 @@ class Engine:
         # the pipe stays nearly empty: what you hit is what you hear
         for _ in range(PREFILL):
             self._write_block()
-        ahead = time.monotonic() + blk_s
+        ahead = time.monotonic()
         while not self._stop.is_set():
             if self._proc is None or self._proc.poll() is not None:
                 if not self._restart_stream():
                     break
-            self._write_block()
+            self._feed_pipe()
             ahead += blk_s
             delay = ahead - time.monotonic()
             if delay > 0:
@@ -259,6 +241,24 @@ class Engine:
             # production ran ~1% slow, the pipe drained in ~20s and
             # the stream starved into underrun noise. Carrying the
             # schedule makes the next sleeps shorter: rate locks exact.
+
+    def _feed_pipe(self) -> None:
+        """Pace at one block per quantum with feedback from the real pipe.
+
+        At startup pw-cat can take several quanta to begin reading. Let
+        excess drain before mixing more. If the device catches up, feed
+        an extra block immediately to recover the jitter margin.
+        """
+        try:
+            raw = fcntl.ioctl(self._proc.stdin, termios.FIONREAD, bytes(4))
+            queued = struct.unpack("I", raw)[0] // BLOCK_BYTES
+        except OSError:
+            queued = 1  # fall back to one block per clock tick
+        if queued >= PREFILL:
+            return
+        self._write_block()
+        if queued == 0:
+            self._write_block()
 
     def _restart_stream(self) -> bool:
         """Reopen the process from inside the mix loop — spawning a
@@ -348,10 +348,9 @@ class Engine:
         now = time.monotonic()
         with self._lock:
             for buf, vel, pad, group, pan, gain, when in ready:
-                # map the strike timestamp into the output timeline at
-                # the fixed pipeline delay; older than the current
-                # block means we fell behind — start at the next frame
-                target = f0 + int((when + PIPELINE_DELAY - now) * SR)
+                # Live strikes start at the first uncommitted frame.
+                # Preserve offsets for future game notes.
+                target = f0 + int((when + self._lookahead - now) * SR)
                 frame = max(f0, target)
                 if group >= 0:
                     for v in self._voices:

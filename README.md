@@ -267,6 +267,9 @@ include [Roland on 808 and 909 design](https://articles.roland.com/designing-cus
 [Native Instruments on boom bap](https://blog.native-instruments.com/6-iconic-sounds-of-the-90s/)
 and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/service/downloads/catalog-archive/catalogs/2020_MPE_Catalog.pdf#page=141).
 
+- Press **PLAY** to pause or resume your backing track in Jam. The green
+  LED pulses during playback and stays dim when the player is paused.
+  Drums keep working either way.
 - Jam starts in **DynVel** with **PAD MODE** unlit. Try a snare roll from a
   whisper to a full accent. Each hit responds continuously to how far
   the pad moves above your resting finger (75%) and how fast the
@@ -294,10 +297,10 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   oscilloscope of the master bus with auto-gain (you *see* the kick
   waveform you just struck) plus a stereo peak strip.
 
-Sound engine notes: voices render as arrays at trigger time (numpy,
-~96× realtime headroom) into a mixer with frame-accurate hit placement,
-a 4 ms fade on the oldest voice above 32 simultaneous voices, and a tanh soft-clipper on
-the master bus. Output is a streaming WAV pipe into `pw-cat`, which
+Jam mixes each hit into the first available audio block after rendering.
+It checks how much audio is waiting in the pipe every 64 frames and
+refills when the buffer runs low. Above 32 simultaneous voices, the
+oldest fades out over 4 ms. A tanh soft clipper protects the master bus. Output is a streaming WAV pipe into `pw-cat`, which
 requantizes the PipeWire graph to 64 frames while jamming and restores
 it when you leave the mode.
 

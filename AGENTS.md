@@ -141,9 +141,13 @@ Architecture and traps, in decreasing order of pain caused:
   REQUANTIZES THE WHOLE PIPEWIRE GRAPH while the stream lives (measured
   1024→64 frames) and restores it on close. Other audio (mpv etc.) copes
   fine, but know that jamming affects the graph globally.
-- Latency budget: measured 7.7ms strike-to-monitor at BLOCK=64/PREFILL=3
-  including the monitor's own capture latency; strike-to-ear is less.
-  The driver accepts quantum 64 — that's the USB hardware floor.
+- The Yamaha accepts quantum 64. Use FIONREAD to check the actual
+  pw-cat pipe backlog. PREFILL alone did not constrain it (6 blocks
+  median, up to 11 measured). Cap at three blocks and write a second
+  block on empty. A cap without refill caused repeated PipeWire errors.
+- The always-uncorked drum stream needs node.name=quant-pads.drums
+  and the matching exclusion in mpris._sink_inputs or PLAY can
+  select the drums instead of the backing track.
 - The mix loop paces writes against `time.monotonic()` and keeps the
   pipe nearly empty. `_restart_stream()` must NOT spawn a new mix
   thread (it's called from inside the loop) — reopen the process only.
@@ -179,10 +183,9 @@ Architecture and traps, in decreasing order of pain caused:
   them silently corrupts expiry logic (this bug shipped once).
 
 ### Threading
-- HID reader thread feeds on_pressure; the mixer thread renders voices
-  OUTSIDE the lock (render inside lock = audio underruns).
-  engine.trigger() only appends to a queue. Voice hit placement is
-  frame-accurate from the strike timestamp + PIPELINE_DELAY.
+- The HID reader queues hits. A separate render worker resolves
+  pressure and synthesizes outside the lock. Jam mixes ready hits at
+  the first available frame. Games keep PIPELINE_DELAY for sequencing.
 - The mode switch worker exists because enter/exit can block ~1s
   (spectrum thread join) and running that on the HID reader eats pad
   presses. Jam's engine.start() is fast but goes through the same path.
@@ -362,9 +365,8 @@ simulator tests, don't just eyeball it:
     cluster 3-19/s, intentional presses populate 40+ (journal
     histogram). Config key fixvel_min_slope. Sparse in-window
     history gets benefit-of-doubt (a fast strike by construction).
-- Jam owns NO transport LEDs: play/rec/erase are control/audio
-  hardware-colored LEDs whose last state persists across a mode
-  switch unless jam explicitly darkens them in update_buttons.
+- App drives the same PLAY LED for Jam and Control. Jam darkens
+  unused transport LEDs, leaving PLAY alone.
 - **Crosstalk suppression is ratio-based, never a floor** (XTALK_MS/
   XTALK_RATIO in jam.py): board shake edges within milliseconds of
   the strike that caused it, at a fraction of its force. Intentional

@@ -5,6 +5,7 @@
 kit integrity. Engine tests run without audio hardware: the engine is
 never started, so pw-cat is never spawned."""
 
+import struct
 import sys
 import time
 import unittest
@@ -462,18 +463,13 @@ class PadModeTest(unittest.TestCase):
             dev.set_button_led.assert_any_call("pad_mode", expected)
             j.on_button("pad_mode", True)
 
-    def test_transport_leds_dark_in_jam(self):
-        # play/rec/erase belong to control/audio — in jam they must
-        # not stay frozen at whatever the last mode lit (the green
-        # PLAY glow the user reported)
-        dev = mock.MagicMock()
-        j = jam.JamMode(dev, None, None)
+    def test_jam_does_not_override_media_led(self):
+        j = make_jam()
         j.update_buttons()
-        for name in ("play", "rec", "erase"):
-            dev.set_button_led.assert_any_call(name, 0)
-        for call in dev.set_button_led.call_args_list:
-            if call.args[0] in ("play", "rec", "erase"):
-                self.assertEqual(call.args[1], 0)
+        for name in ("rec", "erase", "restart", "grid"):
+            j.dev.set_button_led.assert_any_call(name, 0)
+        self.assertFalse(any(c.args[0] == "play"
+                             for c in j.dev.set_button_led.call_args_list))
 
     def test_fixvel_every_hit_full_level(self):
         for _ in range(6):
@@ -908,6 +904,37 @@ def pump_render(eng):
 
 
 class EngineLogicTest(unittest.TestCase):
+    @mock.patch.object(engine.time, "monotonic", return_value=100.0)
+    def test_jam_uses_first_available_frame_games_keep_lookahead(self, clock):
+        for eng, offset in ((make_jam().engine, 0),
+                            (engine.Engine(), round(engine.PIPELINE_DELAY * engine.SR))):
+            eng.trigger(lambda v: np.ones(512), 1, 0, -1, .5, when=100)
+            pump_render(eng)
+            eng._spawn_due(1000)
+            self.assertAlmostEqual(eng._voices[0].start_frame, 1000 + offset, delta=1)
+            self.assertEqual(len(eng._voices), 1)
+
+    @mock.patch.object(engine.fcntl, "ioctl")
+    def test_pipe_replenishes_without_accumulating_latency(self, ioctl):
+        eng = make_jam().engine
+        eng._proc = mock.Mock()
+        for queued, expected in ((0, 2), (1, 1), (2, 1), (3, 0), (12, 0)):
+            ioctl.return_value = struct.pack("I", queued * engine.BLOCK_BYTES)
+            before = eng._frame
+            eng._feed_pipe()
+            self.assertEqual(eng._frame - before, expected * engine.BLOCK)
+        ioctl.side_effect = OSError()
+        before = eng._frame
+        eng._feed_pipe()
+        self.assertEqual(eng._frame - before, engine.BLOCK)
+
+    def test_no_stale_voice_after_mode_switch(self):
+        eng = make_jam().engine
+        eng.trigger(lambda v: np.ones(512), 1, 0, -1, .5)
+        pump_render(eng)
+        eng.stop()
+        self.assertFalse(eng._ready)
+
     def test_dense_mix_matches_continuous_reference(self):
         # Stagger hits across block boundaries. Compare every frame to
         # a single offline sum, with the open hat ringing over the closed hat.

@@ -43,6 +43,7 @@ knobs, spectrum pads, cassette screen, transport on arrows + jog).
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import glob
 import math
 import os
@@ -336,6 +337,7 @@ class App:
         self._dict_check_at = 0.0                # last voxtype status poll
         self._dict_flash_until = 0.0             # green Enter flash until
         self._dict_enter_pending = False         # Enter waiter in flight
+        self._play_requests = deque()
         self._play_flash_at = 0.0                # PLAY button press flash
         self._erase_last = 0.0                   # last erase press
         self._erase_count = 0                    # triple-click counter
@@ -659,6 +661,16 @@ class App:
         # Never block the HID reader on audio processes or screen teardown.
         self._mode_changed.set()
 
+    def _process_play(self):
+        if self._play_requests:
+            self._play_requests.popleft()
+            try:
+                hypr.send_media_play()
+                # Allow the stream to cork before refreshing the LED.
+                self._media_at = time.time() - 1.0
+            except Exception as e:
+                print(f"play failed: {e}", file=sys.stderr, flush=True)
+
     def _on_button(self, name: str, down: bool) -> None:
         if self._screens_off:
             return                      # locked: only the dimmer works
@@ -669,30 +681,21 @@ class App:
                 # lags at most one report behind that press.
                 self._switch_mode(-1 if self.dev.shift_held() else 1)
             return
-        if self._mode == "jam":
-            # jam owns every other button in its mode — including PLAY,
-            # which is sequencer transport there, not MPRIS
-            self._jam.on_button(name, down)
-            return
         if self._mode == "games":
             # games owns every other button too — PLAY is start/reset
             # there, groups are the game picker, ENTER is confirm
             self._games.on_button(name, down)
             return
         if name == "play":
-            # dedicated transport button — play/pause in both modes
             if down:
                 self._play_flash_at = time.time() + 0.4
                 self._audio._play_flash_at = self._play_flash_at
-                try:
-                    # MPRIS PlayPause — or a space key into a bare
-                    # streamer's window (mpv has no bus name)
-                    hypr.send_media_play()
-                    print("play: play/pause",
-                          file=sys.stderr, flush=True)
-                except Exception as e:
-                    print(f"play failed: {e}",
-                          file=sys.stderr, flush=True)
+                # One toggle per down edge. Never wait for D-Bus or mpv
+                # on the HID thread while pressure reports are arriving.
+                self._play_requests.append(name)
+            return
+        if self._mode == "jam":
+            self._jam.on_button(name, down)
             return
         if self._mode == "audio":
             self._audio.on_button(name, down)
@@ -1568,6 +1571,20 @@ class App:
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
 
+    def _play_led(self, now):
+        # PLAY: breathing pulse while playing, solid dim when a
+        # player exists but is paused/stopped
+        if now < self._play_flash_at:
+            led = 127
+        elif self._player_playing:
+            led = int(PLAY_LED_LIVE *
+                      (0.4 + 0.6 * (0.5 + 0.5 * math.sin(now * 3.0))))
+        elif self._has_player:
+            led = PLAY_LED_IDLE
+        else:
+            led = 0
+        self.dev.set_button_led("play", led)
+
     def update_buttons(self) -> None:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
@@ -1576,6 +1593,8 @@ class App:
         if self._mode == "audio":
             self._audio.update_buttons()
             return
+        if self._mode in ("control", "jam"):
+            self._play_led(time.time())
         if self._mode == "jam":
             self._jam.update_buttons()
             return
@@ -1602,18 +1621,6 @@ class App:
                     name, 18 if self._port_state.get(spec["port"]) else 0)
             else:
                 self.dev.set_button_led(name, 0)
-        # PLAY: breathing pulse while playing, solid dim when a
-        # player exists but is paused/stopped
-        if now < self._play_flash_at:
-            led = 127
-        elif self._player_playing:
-            led = int(PLAY_LED_LIVE *
-                      (0.4 + 0.6 * (0.5 + 0.5 * math.sin(now * 3.0))))
-        elif self._has_player:
-            led = PLAY_LED_IDLE
-        else:
-            led = 0
-        self.dev.set_button_led("play", led)
         # REC: record blink while dictation is live; dark at rest —
         # voxtype can self-stop (max_duration_secs), _watch_dictation
         # keeps the flag honest
@@ -1920,6 +1927,7 @@ class App:
             if self.sleeping:
                 time.sleep(self.cfg["tick"])
                 continue
+            self._process_play()
             if now - self._media_at > 2.0:
                 self._media_at = now
                 try:

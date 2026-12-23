@@ -104,7 +104,9 @@ def _sink_inputs() -> tuple:
         inputs = []
         for i in json.loads(out):
             p = i.get("properties") or {}
-            if p.get("node.virtual") == "true":
+            # The drum engine is always uncorked, even between strikes.
+            # Exclude only our tagged stream, preserving other pw-cat users.
+            if p.get("node.virtual") == "true" or p.get("node.name") == "quant-pads.drums":
                 continue
             toks = {_norm(p[k]) for k in
                     ("application.id", "application.name", "node.name")

@@ -126,7 +126,7 @@ class JamMode:
         self.font_s = font_s
         self.font = font
         self._switch_interval = None
-        self.engine = engine.Engine()
+        self.engine = engine.Engine(lookahead=0.0)
         self._kit = kits.DEFAULT_KIT
         self._pst = [_PadState() for _ in range(16)]
         self._flash = [0.0] * 16
@@ -511,9 +511,6 @@ class JamMode:
             self._padmode = "dyn" if self._padmode == "fix" else "fix"
             print(f"jam: pad mode {self._padmode.upper()}VEL",
                   flush=True)
-        elif name == "play":
-            # reserved: sequencer transport (phase 3) — flash for now
-            self._flash = [0.5] * 16
 
     def on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:
@@ -636,11 +633,8 @@ class JamMode:
         # but unobtrusive indicator.
         self.dev.set_button_led("pad_mode",
                                 35 if self._padmode == "fix" else 0)
-        # transport/display LEDs belong to the control and audio
-        # modes — whatever they last lit would otherwise stay frozen
-        # on the unit for the whole jam session (the green PLAY glow
-        # was exactly that). Jam doesn't use them: dark.
-        for name in ("play", "rec", "erase", "restart", "grid"):
+        # App shares the active player's PLAY LED with Control.
+        for name in ("rec", "erase", "restart", "grid"):
             self.dev.set_button_led(name, 0)
         for i in range(1, 9):
             self.dev.set_button_led(f"display{i}", 0)

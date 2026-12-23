@@ -31,6 +31,50 @@ def switch(st, direction=1):
     return st._mode
 
 
+class PlayTransportTest(unittest.TestCase):
+    def setUp(self):
+        a = self.a = app_mod.App.__new__(app_mod.App)
+        a._mode = "jam"
+        a._screens_off = False
+        a._audio, a._jam, a._games = mock.Mock(), mock.Mock(), mock.Mock()
+        a._play_requests = app_mod.deque()
+        a.dev = mock.Mock()
+
+    @mock.patch.object(app_mod.hypr, "send_media_play")
+    def test_one_toggle_per_press_off_the_reader(self, toggle):
+        a = self.a
+        for mode in ("jam", "audio", "control"):
+            a._mode = mode
+            a._on_button("play", True)
+            a._on_button("play", False)
+        toggle.assert_not_called()
+        a._jam.on_button.assert_not_called()
+        for _ in range(4):
+            a._process_play()
+        self.assertEqual(toggle.call_count, 3)
+
+    def test_game_and_locked_controls(self):
+        a = self.a
+        a._screens_off = True
+        a._on_button("play", True)
+        a._screens_off = False
+        a._mode = "games"
+        a._on_button("play", True)
+        a._games.on_button.assert_called_once_with("play", True)
+        self.assertFalse(a._play_requests)
+
+    def test_jam_play_led(self):
+        a = self.a
+        a._play_flash_at = 0
+        a._has_player = True
+        a._player_playing = False
+        a.update_buttons()
+        a.dev.set_button_led.assert_any_call("play", app_mod.PLAY_LED_IDLE)
+        a._on_button("play", True)
+        a.update_buttons()
+        a.dev.set_button_led.assert_any_call("play", 127)
+
+
 class ModeCycleDirectionTest(unittest.TestCase):
     def test_forward_cycle_order(self):
         st = make_stub()

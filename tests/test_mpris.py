@@ -78,6 +78,19 @@ def fake_mpv(props):
                 os.unlink(path)
 
 
+class DrumStreamTest(unittest.TestCase):
+    def test_only_our_pw_cat_stream_is_excluded(self):
+        rows = [{"properties": {"application.name": "pw-cat", "node.name": name}}
+                for name in ("quant-pads.drums", "pw-cat")]
+        with mock.patch.object(mpris, "_stream_at", 0), \
+                mock.patch.object(mpris, "_stream_cache", ()), \
+                mock.patch.object(mpris.subprocess, "run", side_effect=[
+                    mock.Mock(stdout="[]"), mock.Mock(stdout=json.dumps(rows))]):
+            inputs = mpris._sink_inputs()
+            self.assertEqual(len(inputs), 1)
+            self.assertEqual(inputs[0][0], {"pwcat"})
+
+
 class PickPlayerTest(unittest.TestCase):
     def setUp(self):
         mpris._last_player = None
