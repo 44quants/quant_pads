@@ -589,3 +589,12 @@ transform cost several-fold (this mistake was made twice).
   across audible polls. Keep A/B independent of reel position.
 - Select the player once per LCD poll. Several sink inputs can share
   an app name, so prefer the uncorked input for both media and PID.
+
+## LCD delivery
+
+- Each panel takes eight HID reports. Losing the final 0xE1 report
+  leaves the bottom eight rows of the right LCD stale. This was
+  reproduced by fault injection, not confirmed on the physical panel.
+  A short write invalidates the whole cached frame. Even successful
+  writes lack a panel acknowledgement, so repaint a settled screen
+  once after 600 ms. Stagger the two repaints and keep the 33 ms cap.

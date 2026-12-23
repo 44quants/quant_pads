@@ -133,6 +133,7 @@ KNOB_INFO = [
     "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
+LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
 RELIEF_SECS = 3.5         # "phew" gesture after a ws drops to idle
 DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # last sign of life — the pty heartbeat
@@ -296,6 +297,7 @@ class App:
         self._look_dir = 0          # -1/0/+1 where the hands are
         self._look_until = 0.0
         self._screen_hash = [None, None]
+        self._lcd_repaint_pending = [False, False]
         self._disp_at = [0.0, 0.0]      # last display upload per screen (fps cap)
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
@@ -1837,22 +1839,26 @@ class App:
         else:
             self.draw_stats(left)
             self.draw_right(right, t)
+        # hidraw acknowledges writes, not the pixels on the panel. Repeat
+        # a settled frame once in case the last strip of a burst was lost.
+        # Stagger the two safety repaints and never add traffic to animation.
+        now = time.monotonic()
+        repainted = False
         for disp, canv in ((0, left), (1, right)):
             h = hash(bytes(canv.buf))
-            if h != self._screen_hash[disp]:
-                # rate-limit uploads: audio mode ticks at ~30Hz and a
-                # screen write is 8 HID chunks — uncapped, animations
-                # flood the MK2's input side and stall the firmware
-                if t - self._disp_at[disp] < 0.033:
-                    continue            # drop frame, keep stale hash
-                self._disp_at[disp] = t
-                try:
-                    self.dev.send_display(disp, canv.buf)
-                except OSError as e:
-                    print(f"display {disp} write failed: {e}", file=sys.stderr)
-                    self.use_screens = False
-                    break
-                self._screen_hash[disp] = h
+            changed = h != self._screen_hash[disp]
+            age = now - self._disp_at[disp]
+            if age < 0.033:  # eight reports per screen, keep the firmware responsive
+                continue
+            if not changed and not force:
+                if repainted or not self._lcd_repaint_pending[disp] or age < LCD_SETTLE_S:
+                    continue
+                repainted = True
+            self._disp_at[disp] = now
+            sent = self.dev.send_display(disp, canv.buf)
+            # Even the previous hash is unsafe after a partial upload.
+            self._screen_hash[disp] = h if sent else None
+            self._lcd_repaint_pending[disp] = changed and sent
 
     # -- run --------------------------------------------------------------------
 

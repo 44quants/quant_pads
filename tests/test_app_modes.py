@@ -167,7 +167,7 @@ class SplashPrecedenceTest(unittest.TestCase):
         calls = []
         dev = types.SimpleNamespace(
             shift_held=lambda: shift,
-            send_display=lambda disp, buf: None)
+            send_display=lambda disp, buf: True)
         st = types.SimpleNamespace(
             use_screens=True, _screens_off=False,
             _splash_until=(_time.time() + 1.5) if splash_active else 0.0,
@@ -176,6 +176,7 @@ class SplashPrecedenceTest(unittest.TestCase):
             draw_info=lambda l, s: calls.append("peek"),
             draw_stats=lambda l: calls.append("stats"),
             draw_right=lambda r, t: calls.append("right"),
+            _lcd_repaint_pending=[False, False],
             _screen_hash={0: None, 1: None}, _disp_at={0: 0.0, 1: 0.0},
             _audio=None, _jam=None)
         return st, calls

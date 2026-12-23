@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from quant_pads import maschine
+from quant_pads import app, maschine
 
 
 def make_dev():
@@ -118,13 +118,93 @@ class DisplayTest(unittest.TestCase):
     def test_chunk_writes(self):
         dev = make_dev()
         writes = []
-        with patch("quant_pads.maschine.os.write", lambda fd, d: writes.append(d)):
-            dev.send_display(1, bytes(2048))
+
+        def write(fd, data):
+            writes.append(data)
+            return len(data)
+
+        with patch("quant_pads.maschine.os.write", write):
+            self.assertTrue(dev.send_display(1, bytes(2048)))
         self.assertEqual(len(writes), 8)
         for i, w in enumerate(writes):
             self.assertEqual(len(w), 265)
             self.assertEqual(w[0], 0xE1)
             self.assertEqual(w[3], i * 8)
+
+
+class DisplayRecoveryTest(unittest.TestCase):
+    """Simulate the panel RAM, including a lost final strip after a clear."""
+
+    def setUp(self):
+        a = self.a = app.App.__new__(app.App)
+        a.dev = make_dev()
+        a._mode = "control"
+        a.use_screens = True
+        a._screens_off = False
+        a._splash_until = 0
+        a._screen_hash = [None, None]
+        a._lcd_repaint_pending = [False, False]
+        a._disp_at = [0., 0.]
+        a.draw_stats = lambda c: None
+        a.draw_right = lambda c, t: c.fill_rect(15, 57, 156, 6)
+        self.ram = [bytearray(2048), bytearray(2048)]
+        self.counts = [0, 0]
+        self.drop = None
+
+    def write(self, fd, data):
+        display = data[0] - 0xe0
+        offset = data[3] * 32
+        self.counts[display] += 1
+        if display == 1 and offset == 1792 and self.drop:
+            # The panel may miss a report even if the host accepted it.
+            result, self.drop = self.drop, None
+            return result
+        self.ram[display][offset:offset+256] = data[9:]
+        return len(data)
+
+    def tick(self, elapsed):
+        with patch.object(app.time, "monotonic", return_value=100 + elapsed), \
+                patch("quant_pads.maschine.os.write", self.write):
+            self.a.update_screens()
+
+    def test_silent_loss_repairs_once_then_stops(self):
+        self.tick(0)
+        self.a.draw_right = lambda c, t: None
+        self.drop = 265
+        self.tick(.1)
+        self.assertTrue(any(self.ram[1][-256:]))
+        self.tick(.2)
+        self.assertEqual(self.counts, [8, 16])
+        self.tick(1)
+        self.assertEqual(self.counts, [16, 16])  # stagger quiet screens
+        self.tick(1.1)
+        self.assertFalse(any(self.ram[1]))
+        self.tick(5)
+        self.tick(10)
+        self.assertEqual(self.counts, [16, 24])
+
+    def test_short_write_retries_at_next_allowed_frame(self):
+        self.tick(0)
+        self.a.draw_right = lambda c, t: None
+        self.drop = 12
+        self.tick(.1)
+        self.assertIsNone(self.a._screen_hash[1])
+        self.tick(.11)
+        self.assertEqual(self.counts, [8, 16])
+        self.tick(.15)
+        self.assertEqual(self.counts, [8, 24])
+        self.assertFalse(any(self.ram[1]))
+        self.assertFalse(self.a.dev.dead)
+
+    def test_no_extra_reports_during_animation_or_lock(self):
+        for i in range(20):
+            self.a.draw_stats = lambda c: c.set(i, 0)
+            self.a.draw_right = lambda c, t: c.set(i, 63)
+            self.tick(i / 10)
+            self.tick(i / 10 + .05)
+        self.a._screens_off = True
+        self.tick(5)
+        self.assertEqual(self.counts, [160, 160])
 
 
 if __name__ == "__main__":

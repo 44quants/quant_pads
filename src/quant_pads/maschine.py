@@ -278,11 +278,12 @@ class MaschineMK2:
             self._group_leds[off:off + 6] = vals
             self._group_leds_dirty = True
 
-    def _write(self, data: bytes) -> None:
+    def _write(self, data: bytes) -> bool:
         try:
-            os.write(self.fd, data)
+            return os.write(self.fd, data) == len(data)
         except OSError:
             self.dead = True
+            return False
 
     def flush_leds(self) -> None:
         if self.dead:
@@ -310,15 +311,19 @@ class MaschineMK2:
 
     # -- displays ------------------------------------------------------------
 
-    def send_display(self, display: int, buf: bytes | bytearray) -> None:
-        """Upload a 2048-byte 1bpp framebuffer to display 0 or 1."""
+    def send_display(self, display: int, buf: bytes | bytearray) -> bool:
+        """True only if hidraw accepted all eight complete LCD reports."""
         if len(buf) != 2048:
             raise ValueError("framebuffer must be 2048 bytes (256x64 1bpp)")
         rid = 0xE0 | display
         with self._wlock:
             for chunk in range(8):
                 hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
-                self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256]))
+                # HID reports are indivisible. A short write needs a fresh
+                # frame on a later tick, never a headerless remainder.
+                if not self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256])):
+                    return False
+        return True
 
     def _display_cfg(self) -> tuple[int, int]:
         """The unit's own contrast/brightness (feature report 0xF8).

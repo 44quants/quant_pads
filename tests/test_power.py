@@ -74,7 +74,11 @@ class PowerTest(unittest.TestCase):
         with patch.object(maschine.os, "open", return_value=123), \
                 patch.object(maschine.MaschineMK2, "_display_cfg", return_value=(25, 35)):
             a.dev = maschine.MaschineMK2("dummy")
-        a.dev._write = reports.append
+        def capture(data):
+            reports.append(data)
+            return True
+
+        a.dev._write = capture
         a.dev.close = Mock()
         a.dev.set_button_led("play", 90)
         a.dev.set_group_rgb(1, 50, 20, 10)
