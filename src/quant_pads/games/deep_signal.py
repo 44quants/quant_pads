@@ -30,7 +30,7 @@ class DeepSignal:
     rules = (
         "Hide 2 ships each",
         "2 pads per ship",
-        "Take turns firing",
+        "Hit? Shoot again!",
         "One sonar scan each",
         "Sink both to win",
     )
@@ -123,8 +123,11 @@ class DeepSignal:
                     self.vertical = False
                     self.stage = "privacy" if p == 0 else "pass"
             elif self.stage == "pass":
+                # Keep the shooter's board on the pads until NEXT.
+                if self.result == "miss":
+                    self.current = 1-p
+                    self.zone = 0
                 self.stage = "aim"
-                self.zone = 0
                 self.warning = ""
 
     def on_pad(self, idx):
@@ -165,12 +168,11 @@ class DeepSignal:
                 self.over = True
                 self.events.append("win")
             else:
-                self.current = 1-self.current
                 self.stage = "pass"
 
     def pad_color(self, idx, mono):
         p = self.current
-        if self.stage in ("privacy", "pass"):
+        if self.stage == "privacy":
             return SEA
         if self.stage == "place":
             if idx in self.preview():
@@ -196,7 +198,10 @@ class DeepSignal:
             return Cue("Tap to move", "LOCK hides fleet" if self.fleets[p] else "PLACE to confirm",
                        "", 0)
         if self.stage == "pass":
-            return Cue(f"Pass to P{p+1}", "Press NEXT", "", 0, "wink")
+            if self.result in ("hit", "sunk"):
+                return Cue("Shoot again!", "Press NEXT", "", 0, "relief")
+            recipient = 2-p if self.result == "miss" else p+1
+            return Cue(f"Pass to P{recipient}", "Press NEXT", "", 0, "wink")
         if self.warning:
             return Cue(self.warning, "Tap a blue pad", "", 0, "bonk")
         return Cue("Tap blue to fire", "Orange = hit", "", 0, "look")

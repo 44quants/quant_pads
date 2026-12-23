@@ -394,8 +394,10 @@ lit keys above the right screen for the actions shown directly below them.
    and press **PING** once per match per player. The reading tracks unhit
    enemy sections in that area. Scanning leaves you free to fire.
 4. Tap a blue pad to launch. Grey marks a miss, orange a damaged section.
-   Hit the other half to sink the ship and turn both pads red. Take one
-   shot each turn. Repeated shots don't count. Sink both ships to win.
+   Hit the other half to sink the ship and turn both pads red. The board
+   stays visible until **NEXT**. Every hit, including a sinking, earns
+   another shot. Only a miss passes the turn. Repeated shots don't count.
+   Sink both ships to win.
 
 ## How it works
 

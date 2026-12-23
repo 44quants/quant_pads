@@ -105,14 +105,25 @@ class DeepSignalTest(unittest.TestCase):
                 self.assertNotIn(cell, self.g.shots[p])
         self.assertEqual(self.g.shots[p][cell], expected)
         self.assertEqual(self.mode.dev.pads[cell], getattr(sea, expected.upper()))
+        board = self.mode.dev.pads.copy()
         self.now += 0.1
         self.render()
         if not self.g.over:
             self.assertEqual(self.g.stage, "pass")
-            self.assert_water()
             self.pad(0)
-            self.assertEqual(self.g.stage, "pass")
+            self.now += 30
+            left, right = self.render()
+            self.assertEqual(self.mode.dev.pads, board)
+            self.assertEqual(self.g.current, p)
+            self.assertIn("NEXT", right.labels)
+            prompt = f"Pass to P{2-p}" if expected == "miss" else "Shoot again!"
+            self.assertIn(prompt, left.labels)
             self.button()
+            self.assertEqual(self.g.current, 1-p if expected == "miss" else p)
+            self.assertEqual(self.g.stage, "aim")
+            self.render()
+            if expected != "miss":
+                self.assertEqual(self.mode.dev.pads, board)
 
     def test_sonar_only_one_sector_and_no_shift_leak(self):
         self.battle()
@@ -127,20 +138,26 @@ class DeepSignalTest(unittest.TestCase):
             self.mode.draw_info(c, half)
             self.assertFalse(any("Unhit" in s or "Top right" in s for s in c.labels))
         self.shoot(2, "hit")
+        self.assertIn("Unhit sections  1", self.render()[1].labels)
+        self.shoot(14, "miss")
+        self.assert_water()
         self.shoot(15, "miss")
+        self.assertEqual(self.mode.dev.pads[2], sea.HIT)
+        self.assertEqual(self.mode.dev.pads[14], sea.MISS)
         self.assertIn("Unhit sections  1", self.render()[1].labels)
 
     def test_animation_repeated_shot_and_victory(self):
         self.battle()
         self.shoot(3, "hit")
-        self.shoot(0, "hit")
         self.pad(3)
         self.assertEqual(self.g.stage, "aim")
         self.assertIn("Already fired", self.render()[0].labels)
         self.shoot(2, "sunk")
         self.assertEqual(self.g.shots[0][3], "sunk")
-        self.shoot(1, "sunk")
         self.shoot(12, "hit")
+        self.shoot(15, "miss")
+        self.shoot(0, "hit")
+        self.shoot(1, "sunk")
         self.shoot(15, "miss")
         self.shoot(8, "sunk")
         self.assertEqual(self.mode._state, "over")
