@@ -277,8 +277,8 @@ include [Roland on 808 and 909 design](https://articles.roland.com/designing-cus
 and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/service/downloads/catalog-archive/catalogs/2020_MPE_Catalog.pdf#page=141).
 
 - Press **PLAY** to pause or resume your backing track in Jam. The green
-  LED pulses during playback and stays dim when the player is paused.
-  Drums keep working either way.
+  LED stays bright during playback, dims on pause and flashes on a
+  press. Drums keep working either way.
 - Jam starts in **DynVel** with **PAD MODE** unlit. Try a snare roll from a
   whisper to a full accent. Each hit responds continuously to how far
   the pad moves above your resting finger (75%) and how fast the

@@ -108,6 +108,33 @@ class LedBufferTest(unittest.TestCase):
         self.assertEqual(dev._group_leds[52], 50)
         self.assertEqual(dev._button_leds[16], 60)
 
+    def test_jam_play_does_not_stream_group_reports_with_pad_fades(self):
+        a = app.App.__new__(app.App)
+        a.dev = make_dev()
+        a._mode = "jam"
+        a._play_flash_at = 0
+        a._player_playing = a._has_player = True
+        reports = []
+        a.dev._write = reports.append
+        for tick in range(400):
+            a.dev.set_pad_rgb(12, 100 - tick % 20 * 5, 0, 0)
+            a._play_led(100 + tick * .025)
+            a.dev.flush_leds()
+        self.assertEqual(sum(r[0] == 0x80 for r in reports), 400)
+        groups = [r for r in reports if r[0] == 0x81]
+        self.assertEqual(len(groups), 1)
+        play = 1 + maschine.MISC_LED_INDEX["play"]
+        self.assertEqual(groups[0][play], app.PLAY_LED_LIVE)
+
+        # Press feedback, pause and player disappearance still reach the MK2.
+        a._play_flash_at = 111
+        a._player_playing = False
+        for now, expected in ((110, 127), (111, app.PLAY_LED_IDLE), (112, 0)):
+            a._has_player = now < 112
+            a._play_led(now)
+            a.dev.flush_leds()
+            self.assertEqual(reports[-1][play], expected)
+
     def test_group_rgb_six_bytes(self):
         dev = make_dev()
         dev.set_group_rgb(0, 1, 2, 3)  # group A

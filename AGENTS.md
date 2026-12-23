@@ -365,8 +365,11 @@ simulator tests, don't just eyeball it:
     cluster 3-19/s, intentional presses populate 40+ (journal
     histogram). Config key fixvel_min_slope. Sparse in-window
     history gets benefit-of-doubt (a fast strike by construction).
-- App drives the same PLAY LED for Jam and Control. Jam darkens
-  unused transport LEDs, leaving PLAY alone.
+- Keep PLAY steady in Jam. Pulsing it updates the entire 0x81 group
+  report alongside 0x80 pad fades. With live LCDs and mpv we measured
+  a 5.1 s MK2 input stall while the mixer stayed at 750 blocks/s.
+  A mock device misses this. Check live input report gaps while the
+  pad and group LEDs are both in use. Control keeps its pulse.
 - **Crosstalk suppression is ratio-based, never a floor** (XTALK_MS/
   XTALK_RATIO in jam.py): board shake edges within milliseconds of
   the strike that caused it, at a fraction of its force. Intentional

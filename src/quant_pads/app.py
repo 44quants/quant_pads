@@ -1591,10 +1591,13 @@ class App:
             self.dev.set_group_rgb(gi, 0, 0, 0)
 
     def _play_led(self, now):
-        # PLAY: breathing pulse while playing, solid dim when a
-        # player exists but is paused/stopped
+        # PLAY shares report 0x81 with the kit LEDs. Streaming it on
+        # every Jam tick alongside the pad fades can stall MK2 input
+        # for five seconds. Only send state changes while drumming.
         if now < self._play_flash_at:
             led = 127
+        elif self._player_playing and self._mode == "jam":
+            led = PLAY_LED_LIVE
         elif self._player_playing:
             led = int(PLAY_LED_LIVE *
                       (0.4 + 0.6 * (0.5 + 0.5 * math.sin(now * 3.0))))
