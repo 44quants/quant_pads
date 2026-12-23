@@ -240,13 +240,9 @@ Architecture and traps, in decreasing order of pain caused:
   because of the queue — don't bypass it.
 - Games carry `ICON` (pixel rows) standing right-center of the
   rules card; rules text must fit LEFT of it (~20 chars at font_s).
-  Use native 50x50 rows in games/icons.py. Icons are solid silhouettes with carved features — at 1bpp small
-  scale, thin-line detail reads as noise, and even carve detail has
-  a hard budget: the memory head holds exactly 3 spokes + 3 nodes +
-  1 hub before noise. Facial contours need 2-3px steps (1px whispers
-  vanish — the first head read as a lightbulb). Symmetric squiggles
-  never read as brain despite two attempts; the user picked a
-  profile-head-with-circuit-mind reference instead.
+  Use native 50x50 rows in games/icons.py with bold silhouettes
+  and simple cutouts. Keep Memory face-free. The user rejected the
+  profile head even after the expression was softened.
 - The setup pad board stays DARK always — the palette parade
   (dimmed pair colors on the pads in setup) was rejected on
   hardware as too bright. Don't resurrect it; a board looks like
