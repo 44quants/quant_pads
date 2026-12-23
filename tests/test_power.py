@@ -4,7 +4,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from quant_pads import app, maschine, power
+from quant_pads import app, lcd, maschine, power, robot
 
 
 class PowerTest(unittest.TestCase):
@@ -30,11 +30,23 @@ class PowerTest(unittest.TestCase):
                 self.assertTrue(all(0 <= v <= 127 for rgb in pads for v in rgb))
         for i in range(16):
             self.assertGreater(max(max(p[i]) for _, _, p in self.a._arrival), 80)
-        # Right of the helmet, the wave should swing out and back.
-        def glove(frame):
-            buf = self.a._farewell[frame][1]
-            return sum(buf[y*32+23:y*32+25].count(0) for y in range(10, 40))
-        self.assertLess(glove(2), glove(6))
+
+    def test_wave_only_moves_the_right_mitt(self):
+        for f in range(17):
+            still = lcd.Canvas()
+            robot.draw(still, "idle", 1 + f/power.FPS, "", 0, 0, offset=82)
+            actual = self.a._farewell[f][1]
+            changed = {(8*(i%32)+x, i//32)
+                       for i, (a, b) in enumerate(zip(still.buf, actual))
+                       if a != b for x in range(8) if (a ^ b) & (128 >> x)}
+            if f in (0, 16):
+                self.assertFalse(changed)
+            else:
+                self.assertTrue(changed)
+                self.assertTrue(all(141 <= x < 188 and 26 <= y <= 56
+                                    for x, y in changed))
+            if 4 <= f <= 12:
+                self.assertTrue(any(x > 165 and y < 31 for x, y in changed))
 
     @patch.object(app.time, "monotonic")
     def test_clock_skips_stale_frames_and_reconnect_restarts(self, clock):

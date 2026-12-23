@@ -55,33 +55,11 @@ def _badge(c, f, bye):
             c.fill_rect(x + (f*5 if side > 0 else -f*5) % 70, y-1, 8, 3)
 
 
-def _wave(c, f, x, y):
-    """Pivot the forearm about the elbow, with a second hinge at the wrist."""
-    swing = math.sin(f * math.pi / 4)
-    elbow = (x + 45, y + 42)
-    wrist = (x + 63 + round(7*swing), y + 25 + round(2*swing))
-    for a, b in (((x+17, y+39), elbow), (elbow, wrist)):
-        _line(c, a[0]-2, a[1]-2, b[0]-2, b[1]-2, 5)
-    _disc(c, *elbow, 5)
-    _disc(c, *elbow, 2, False)
-    angle = swing * 0.62
-
-    def point(dx, dy):
-        return (wrist[0] + round(dx*math.cos(angle) - dy*math.sin(angle)),
-                wrist[1] + round(dx*math.sin(angle) + dy*math.cos(angle)))
-
-    _disc(c, *point(0, -6), 8)
-    for i in (-1, 0, 1):
-        a, b = point(i*5, -9), point(i*7, -21 + abs(i)*3)
-        _line(c, a[0]-2, a[1]-2, b[0]-2, b[1]-2, 5)
-        _disc(c, *b, 2)
-    _line(c, *point(-6, -6), *point(-13, -12), 5)
-    _disc(c, *point(0, -6), 3, False)
-    _disc(c, *point(0, -6), 1)
-
-
 def _agent(c, f, bye):
-    x = 108 if bye else 128
+    if bye:
+        robot.draw(c, "idle", 1 + f/FPS, "wave", f/16, 0, offset=82)
+        return
+    x = 128
     y = 12 + round(1.5 * math.sin(f * 0.5))
     # Small armoured torso with an inset power light.
     c.fill_rect(x-18, y+36, 37, 14)
@@ -89,15 +67,12 @@ def _agent(c, f, bye):
     c.fill_rect(x-13, y+38, 27, 10, False)
     c.fill_rect(x-7, y+41, 15, 4)
     for side in (-1, 1):
-        if bye and side == 1:
-            _wave(c, f, x, y)
-            continue
         hx = x + side * 31
         _line(c, x+side*20, y+40, hx, y+44, 4)
         _disc(c, hx, y+44, 6)
         c.fill_rect(hx-3, y+43, 7, 2, False)
-    gesture = "wink" if (bye and 9 <= f <= 14) or (not bye and 22 <= f <= 25) else ""
-    robot.head(c, x, y, "idle", 1 + f/FPS, gesture, f/BOOT, 2 if bye else 0)
+    gesture = "wink" if 22 <= f <= 25 else ""
+    robot.head(c, x, y, "idle", 1 + f/FPS, gesture, f/BOOT, 0)
     # Pairs of stars wink in sequence as the last bits settle.
     for side in (-1, 1):
         for i in range(4):

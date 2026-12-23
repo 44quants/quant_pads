@@ -22,8 +22,8 @@ STAR = ("...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#.
 ZED = ("######", "######", "...##.", "..##..", ".##...", "######", "######")
 
 
-def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
-    """Draw the robot in the first 96 columns. Phase runs from 0 to 1."""
+def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
+    """Draw the robot at a desk starting at offset. Phase runs from 0 to 1."""
     fill = c.fill_rect
     active = mode == "active"
     cheer = mode == "relief"
@@ -31,7 +31,8 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
     asleep = gesture == "doze"
     tick = int(t * 10)
     # Head follows the keystrokes with a smaller, slower bounce.
-    x = 46 + (gaze if looking else 0)
+    center = offset + 46
+    x = center + (gaze if looking else 0)
     y = 12 + round(math.sin(t * (8 if active else 2)))
     if cheer:
         y = 13 - round(4 * abs(math.sin(phase * math.pi * 3)) * (1 - phase))
@@ -43,31 +44,42 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze):
     head(c, x, y, mode, t, gesture, phase, gaze)
 
     # Keyboard, space bar and two little three-fingered mitts.
-    fill(12, 53, 69, 9)
-    fill(10, 56, 73, 5)
+    fill(offset + 12, 53, 69, 9)
+    fill(offset + 10, 56, 73, 5)
     for i in range(11):
-        fill(15 + i * 6, 55, 3, 2, False)
+        fill(offset + 15 + i * 6, 55, 3, 2, False)
         if i < 3 or i > 7:
-            fill(15 + i * 6, 58, 3, 2, False)
-    fill(33, 58, 27, 2, False)
+            fill(offset + 15 + i * 6, 58, 3, 2, False)
+    fill(offset + 33, 58, 27, 2, False)
     for side in (-1, 1):
-        hand = 46 + side * 21
+        hand = center + side * 21
         hy = 48
+        reach = 0
+        sway = 0
         if active:
             beat = (tick + side) % 4
             hy += (3, 0, -4, 0)[beat]
             hand += (tick // 4 % 3 - 1) * 4
             if beat == 0:
-                stamp(c, 3 if side < 0 else 83, 44, STAR)
+                stamp(c, offset + (3 if side < 0 else 83), 44, STAR)
         elif cheer:
             lift = min(1, phase * 7, (1 - phase) * 6)
             hand += side * round(17 * lift)
             hy -= round((18 + 4 * math.sin(phase * 24)) * lift)
+        elif gesture == "wave" and side == 1:
+            # Slide clear of the cheek before lifting the same little mitt.
+            lift = min(1, phase * 4, (1 - phase) * 4)
+            sway = math.sin((phase - 0.25) * 6 * math.pi) * lift
+            hand += round(27 * min(1, lift * 1.45) + 2 * sway)
+            hy -= round(17 * lift**2)
+            reach = round(4 * lift)
         fill(hand - 8, hy - 1, 17, 10, False)
         fill(hand - 7, hy + 2, 15, 5)
         for i in (-5, 0, 5):
             fill(hand + i - 1, hy, 3, 8)
             fill(hand + i - 2, hy + 5, 1, 3, False)
+            for dy in range(1, reach + 1):
+                fill(hand + i - 1 + round(sway * dy / 2), hy - dy, 3, 1)
 
 
 def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
