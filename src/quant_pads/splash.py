@@ -84,8 +84,8 @@ def _control(c, f):
             fill(x, y+16, 5, 8)
         fill(211, y+29, 13, 3)
     else:
-        for x in (201, 221):
-            robot.stamp(c, x, y+14, robot.HEART)
+        for x in (207, 227):
+            robot.smiling_eye(c, x, y+19)
         fill(211, y+32, 13, 2)
         for x in (209, 224):
             fill(x, y+29, 2, 4)
@@ -128,7 +128,7 @@ def _audio(c, f):
 def _jam(c, f):
     # Alternate stick arcs, then crash both cymbals on the last beat.
     robot.head(c, 128, 11 + f%3, "idle", 1 + f/FPS,
-               "love" if f >= 12 else "look", gaze=0)
+               "grin" if f >= 12 else "look", gaze=0)
     fill = c.fill_rect
     for side in (-1, 1):
         x = 128 + side*94

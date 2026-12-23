@@ -1236,7 +1236,7 @@ class HostTest(unittest.TestCase):
         self.assertEqual(g.tries, 0)
         g.on_pad(b)
         self.assertEqual(g.tries, 1)
-        self.assertEqual(g.cue(g._picked_at).gesture, "love")
+        self.assertEqual(g.cue(g._picked_at).gesture, "grin")
 
     def test_gopher_countdown_and_streak(self):
         g, clk = make_gopher()

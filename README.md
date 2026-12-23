@@ -143,8 +143,9 @@ everything else is dimmed.
   get network and disk rates. Their bars scale to recent peaks.
 - **Right LCD** — the workspace robot types while an agent works
   and throws its hands up when work ends. While idle it follows the
-  controls you touch, winks, tries on sunglasses, makes heart eyes or
-  takes a nap. A single agent gets a status, name and punchline.
+  controls you touch, winks, tries on sunglasses or takes a nap. Its
+  visor can also type a command, stream binary digits or draw a Git
+  branch merging into main. A single agent gets a status, name and caption.
   Multiple agents share the space as a list. Other workspaces show
   window titles. The robot naps on an empty workspace.
 

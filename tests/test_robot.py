@@ -24,6 +24,20 @@ class RobotTest(unittest.TestCase):
                 frames.add(bytes(c.buf))
             self.assertGreater(len(frames), 2, gesture or mode)
 
+    def test_visor_sequences_animate_then_smile(self):
+        # Freeze the clock so blinking and the aerial can't supply motion.
+        def frame(gesture, phase):
+            c = lcd.Canvas()
+            robot.head(c, 46, 12, "idle", 1, gesture, phase)
+            return bytes(c.buf)
+
+        for gesture in ("shell", "binary", "merge"):
+            with self.subTest(gesture=gesture):
+                self.assertIn(gesture, app.ROBOT_ANIMS)
+                frames = {frame(gesture, step / 30) for step in range(27)}
+                self.assertGreaterEqual(len(frames), 5)
+                self.assertEqual(frame(gesture, 1), frame("grin", 1))
+
     def test_control_gaze_overrides_gesture_only_while_idle(self):
         a = app.App.__new__(app.App)
         a._look_until, a._anim_next, a._pupil_until = 20, 40, 30
@@ -46,7 +60,7 @@ class RobotTest(unittest.TestCase):
         a.ws_agents = {4: {"codex"}}
         a._relief_until = {4: 14}
         a.draw_robot = Mock(return_value="")
-        for state, now, label in (("active", 12, "WORKING"), ("idle", 13, "PHEW!"),
+        for state, now, label in (("active", 12, "WORKING"), ("idle", 13, "READY"),
                                   ("idle", 14, "IDLE")):
             a.ws_state = {4: state}
             c = Mock()

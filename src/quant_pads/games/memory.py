@@ -79,7 +79,7 @@ class MemoryGame:
                      "purple", "white")[self.board[self.first]]
             action, hint, face = f"Find {color}", "Flip a dark pad", "look"
         elif mono < self._blink_until:
-            action, hint, face = "Pair! +1", "Go again", "love"
+            action, hint, face = "Pair! +1", "Go again", "grin"
         else:
             action, hint, face = "Flip a dark pad", "Match two colors", ""
         return Cue(action, hint, title, count / 8, face)

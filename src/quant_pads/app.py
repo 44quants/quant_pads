@@ -140,7 +140,9 @@ DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # bridges the long silent thinks, the hold
                           # just absorbs a stutter in either signal
 ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
-    "love": (1.6, 2.4),
+    "shell": (2.6, 3.2),
+    "binary": (2.8, 3.6),
+    "merge": (2.6, 3.2),
     "wink": (0.6, 0.9),
     "shades": (2.4, 3.2),
     "doze": (2.5, 3.5),

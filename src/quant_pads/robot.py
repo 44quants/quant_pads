@@ -22,6 +22,64 @@ STAR = ("...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#.
 ZED = ("######", "######", "...##.", "..##..", ".##...", "######", "######")
 
 
+def smiling_eye(c, x, y):
+    for i in range(-6, 7):
+        c.fill_rect(x + i, y - 2 + abs(i) * 2 // 3, 1, 3)
+
+
+def _shell(c, x, y, phase):
+    # Type RUN after the prompt, then blink the cursor.
+    for i in range(-5, 6):
+        c.fill_rect(x - 18 - abs(i), y + i, 3, 2)
+    count = min(3, int(phase * 6))
+    for j, ch in enumerate("RUN"[:count]):
+        for row, bits in enumerate(lcd.LOGO_FONT[ch]):
+            for col, bit in enumerate(bits):
+                if bit == "1":
+                    c.fill_rect(x - 12 + j*11 + col*2, y - 7 + row*2, 2, 2)
+    if count < 3 or int(phase * 8) % 2 == 0:
+        c.fill_rect(x - 12 + count*11, y + 5, 5, 2)
+
+
+def _binary(c, x, y, phase):
+    # Stagger the streams and clip partial digits at both visor edges.
+    for i in range(8):
+        left = x - 23 + i*6
+        shift = int(phase * (28 + 7*(i % 3))) + i*5
+        for row in range(14):
+            digit, line = divmod(row - shift, 7)
+            if line >= 5:
+                continue
+            top = y - 7 + row
+            if (digit + i) % 3 == 0:
+                if line == 1:
+                    c.set(left, top)
+                elif line == 4:
+                    c.fill_rect(left, top, 4, 1)
+                c.fill_rect(left + 1, top, 2, 1)
+            elif line in (0, 4):
+                c.fill_rect(left, top, 4, 1)
+            else:
+                c.set(left, top)
+                c.set(left + 3, top)
+
+
+def _merge(c, x, y, phase):
+    # Draw the commit graph from left to right, holding the merge at the end.
+    end = min(40, int(phase * 50))
+    for i in range(end + 1):
+        c.fill_rect(x - 20 + i, y + 4, 1, 2)
+        if 5 <= i <= 35:
+            c.fill_rect(x - 20 + i, y + 4 - min(i - 5, 9, 35 - i), 1, 2)
+    for i, dy in ((5, 4), (20, -5), (35, 4)):
+        if i <= end:
+            c.fill_rect(x - 23 + i, y + dy - 2, 7, 6)
+            c.fill_rect(x - 21 + i, y + dy, 3, 2, False)
+
+
+_VISORS = {"shell": _shell, "binary": _binary, "merge": _merge}
+
+
 def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
     """Draw the robot at a desk starting at offset. Phase runs from 0 to 1."""
     fill = c.fill_rect
@@ -56,7 +114,7 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
         hy = 48
         reach = 0
         sway = 0
-        if active:
+        if active or (gesture == "shell" and phase < 0.55):
             beat = (tick + side) % 4
             hy += (3, 0, -4, 0)[beat]
             hand += (tick // 4 % 3 - 1) * 4
@@ -117,6 +175,8 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
     rounded(x - 29, y, 59, 35)
     rounded(x - 26, y + 4, 53, 27, False)
     # Visor, cheeks and a tiny mouth.
+    if gesture in _VISORS and phase >= 0.9:
+        gesture = "grin"
     for side in (-1, 1):
         for i in (-2, 1):
             fill(x + side * 20 + i, y + 23, 2, 3)
@@ -127,8 +187,12 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
         fill(x - 4, y + 24, 9, 2)
         for side in (-1, 1):
             fill(x + 5 * side - 1, y + 22, 3, 3)
-        if cheer or gesture == "love":
+        if cheer or gesture == "grin":
             fill(x - 3, y + 22, 7, 6)
+
+    if gesture in _VISORS:
+        _VISORS[gesture](c, x, y + 13, phase / 0.9)
+        return
 
     shades = gesture == "shades"
     for side in (-1, 1):
@@ -137,11 +201,8 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
             for i in range(-5, 6):
                 fill(ex + i, ey + i - 1, 2, 3)
                 fill(ex + i, ey - i - 1, 2, 3)
-        elif cheer or (gesture == "wink" and side == 1):
-            for i in range(-6, 7):
-                fill(ex + i, ey - 2 + abs(i) * 2 // 3, 1, 3)
-        elif gesture == "love":
-            stamp(c, ex - 6, ey - 4, HEART)
+        elif cheer or gesture == "grin" or (gesture == "wink" and side == 1):
+            smiling_eye(c, ex, ey)
         elif asleep or (t % 3.7 < 0.14 and not looking):
             fill(ex - 6, ey + 2, 13, 2)
         else:
@@ -168,7 +229,7 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
         for i in range(2):
             drift = (phase * 2 + i * 0.5) % 1
             stamp(c, x + 30 + round(drift * 11), 16 - round(drift * 15), ZED)
-    elif cheer or gesture in ("love", "wink", "shades"):
+    elif cheer or gesture in ("grin", "wink", "shades"):
         for i, sx in enumerate((3, 14, 72, 84)):
             if (tick // 2 + i) % 3:
                 stamp(c, x - 46 + sx, 3 + (i * 13 + int(phase * 23)) % 15, STAR)
@@ -185,7 +246,7 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
 
 
 def caption(c, names, mode, gesture, t, font, small):
-    """Use spare rows for the punchline only on single-agent workspaces."""
+    """Use spare rows for a caption only on single-agent workspaces."""
     x = 99
     width = lcd.WIDTH - x - 3
     if len(names) > 1:
@@ -196,18 +257,25 @@ def caption(c, names, mode, gesture, t, font, small):
             c.text(x, (2*i+1)*32//rows - small.height//2,
                    name[:width//(small.width+1)], small)
         return
-    state = {"active": "WORKING", "relief": "PHEW!", "idle": "IDLE"}[mode]
+    state = {"active": "WORKING", "relief": "READY", "idle": "IDLE"}[mode]
     w = (small.width + 1) * len(state) + 7
     c.fill_rect(x, 4, w, small.height + 4)
     c.text(x + 4, 6, state, small, on=False)
     c.fill_rect(x + w + 4, 6 + small.height//2, width - w - 4, 1)
     c.text(x, 31 - font.height//2, names[0][:width//(font.width+1)], font)
     if mode == "active":
-        jokes = ("Clack clack!", "More coffee.", "One more tab...", "Beep boop.")
-        line = jokes[int(t // 7) % len(jokes)]
+        lines = ("Think in diffs", "Follow the stack", "Keep it Unix", "Find the signal")
+        line = lines[int(t // 7) % len(lines)]
     elif mode == "relief":
-        line = "Nailed it?"
+        line = "Prompt is yours"
     else:
-        line = {"wink": "Who, me?", "love": "I <3 knobs", "shades": "Deal with it.",
-                "doze": "Zzz...", "look": "I saw that."}.get(gesture, "Feed me tasks.")
+        line = {
+            "shell": "$ ./run",
+            "binary": "Fluent in bits",
+            "merge": "Meet on main",
+            "wink": "Nice shortcut",
+            "shades": "Dark mode on",
+            "doze": "$ sleep 3",
+            "look": "Input received",
+        }.get(gesture, "Ready for input")
     c.text(x, 54 - small.height//2, line[:width//(small.width+1)], small)
