@@ -27,6 +27,15 @@ start playing or switch again while the robot is still on stage.
 
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
 
+On startup or USB reconnect, falling bits build the Agent while blue
+lights run down the pads and ripple back out from the center. A pad,
+button or encoder takes over immediately. On a normal service stop,
+the Agent waves goodbye, the pads pulse red and both displays shrink
+to a dot. The controller clears the screens and LEDs and switches off
+both backlights before closing the device.
+
+![The Agent arrives and waves goodbye on both LCDs, alongside the 16 pads](examples/power.gif)
+
 ## Motivation
 
 The Maschine MK2 is excellent hardware — 16 velocity pads, a jog wheel,

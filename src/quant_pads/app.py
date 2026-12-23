@@ -58,7 +58,7 @@ import threading
 import time
 import tomllib
 
-from . import activity, audio, dashboard, eq, games, hypr, lcd, maschine, mpris, robot, splash, stats, ui, usage
+from . import activity, audio, dashboard, eq, games, hypr, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -322,6 +322,10 @@ class App:
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
         self._splashes = splash.prepare()
+        self._arrival = power.frames()
+        self._farewell = power.frames(bye=True)
+        self._boot_at = None
+        self._boot_index = -1
         self._mode_changed = threading.Event()
         threading.Thread(target=self._mode_worker,
                          daemon=True).start()
@@ -358,7 +362,6 @@ class App:
         except (OSError, ValueError):
             pass
         self._screens_off = dev.brightness <= 0.0
-        dev.set_display_backlight(not self._screens_off)
 
         dev.on_pad = self._on_pad
         dev.on_pad_pressure = self._on_pad_pressure
@@ -402,6 +405,8 @@ class App:
             self._jam.on_pressure(idx, pressure)
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
+        if down:
+            self._boot_at = None
         if self._screens_off:
             return                      # locked: only the dimmer works
         if self._mode == "audio":
@@ -672,6 +677,8 @@ class App:
                 print(f"play failed: {e}", file=sys.stderr, flush=True)
 
     def _on_button(self, name: str, down: bool) -> None:
+        if down:
+            self._boot_at = None
         if self._screens_off:
             return                      # locked: only the dimmer works
         if name == "control":
@@ -963,6 +970,7 @@ class App:
             self._btn_starting.discard(name)
 
     def _on_encoder(self, idx: int, delta: int) -> None:
+        self._boot_at = None
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
         # the idle robot looks at the control under your hand: jog is
@@ -984,7 +992,8 @@ class App:
                 # lcd hysteresis: off at 0%, back on only at 100%
                 if b <= 0.0 and not self._screens_off:
                     self._screens_off = True
-                    self.dev.set_display_backlight(False)
+                    if self.use_screens:
+                        self.dev.set_display_backlight(False)
                     # drop any in-flight press state so unlocking into a
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
@@ -997,7 +1006,8 @@ class App:
                             pass
                 elif b >= 1.0 and self._screens_off:
                     self._screens_off = False
-                    self.dev.set_display_backlight(True)
+                    if self.use_screens:
+                        self.dev.set_display_backlight(True)
                     self._screen_hash = [None, None]  # repaint tick
                 self._b_pending = True
             if self._mode == "audio":
@@ -1846,12 +1856,52 @@ class App:
 
     # -- run --------------------------------------------------------------------
 
-    def splash(self) -> None:
-        palette = [COLORS[k] for k in PRIORITY]
-        for i in range(16):
-            self.dev.set_pad_rgb(i, *palette[i % len(palette)])
-            self.dev.flush_leds()
-            time.sleep(0.03)
+    def _power_frame(self, frame):
+        left, right, pads = frame
+        if self.use_screens:
+            self.dev.send_display(0, left)
+            self.dev.send_display(1, right)
+        for i, rgb in enumerate(pads):
+            self.dev.set_pad_rgb(i, *rgb)
+        self.dev.flush_leds()
+
+    def _begin_boot(self):
+        self._screen_hash = [None, None]
+        self._splash_until = 0.0
+        self.dev.blackout()
+        self._boot_index = -1
+        self._boot_at = None
+        if not self._screens_off and not self.sleeping:
+            self._boot_at = time.monotonic()
+            self._boot_frame()
+        # Upload the first frame before lighting up a reconnected display.
+        if self.use_screens:
+            self.dev.set_display_backlight(not self._screens_off and not self.sleeping)
+
+    def _boot_frame(self):
+        """Keep normal polling and input running throughout the greeting."""
+        start = self._boot_at
+        if start is None:
+            return False
+        index = int((time.monotonic() - start) * power.FPS)
+        if index >= len(self._arrival) or self._screens_off or self.sleeping:
+            self._boot_at = None
+            return False
+        if index != self._boot_index:
+            self._power_frame(self._arrival[index])
+            self._boot_index = index
+        return True
+
+    def _goodbye(self):
+        if self.dev.dead or self._screens_off or self.sleeping:
+            return
+        self.dev.blackout()
+        start = time.monotonic()
+        for i, frame in enumerate(self._farewell, 1):
+            if self.dev.dead:
+                break
+            self._power_frame(frame)
+            time.sleep(max(0, start + i / power.FPS - time.monotonic()))
 
     def _sleep_watch(self) -> None:
         """Black out on suspend, repaint on resume (logind PrepareForSleep)."""
@@ -1872,10 +1922,12 @@ class App:
             sig = p.stdout.read() if p.stdout else ""
             if "true" in sig:
                 self.sleeping = True
+                self._boot_at = None
                 self.dev.blackout()
-                self.dev.set_display_backlight(False)
+                if self.use_screens:
+                    self.dev.set_display_backlight(False)
             elif "false" in sig:
-                if not self._screens_off:
+                if self.use_screens and not self._screens_off:
                     self.dev.set_display_backlight(True)
                 self.dev.mark_leds_dirty()
                 self._screen_hash = [None, None]
@@ -1887,12 +1939,9 @@ class App:
         reader = threading.Thread(
             target=maschine.reader_loop, args=(self.dev, self.stop), daemon=True
         )
+        self._begin_boot()
         reader.start()
         threading.Thread(target=self._sleep_watch, daemon=True).start()
-        self.splash()
-        # boot greeting: the same HYPR CONTROL splash a mode switch
-        # plays — the pads say 'ready' the way they do everywhere else
-        self._splash_until = time.time() + splash.DURATION
         last_poll = 0.0
 
         while not self.stop.is_set():
@@ -1903,10 +1952,7 @@ class App:
                 if self.stop.is_set():
                     break
                 print(f"reconnected on {self.dev.path}", flush=True)
-                self._screen_hash = [None, None]
-                # a re-plugged unit is the same user-facing moment as
-                # a boot: blank screens, pads back — greet like it
-                self._splash_until = time.time() + splash.DURATION
+                self._begin_boot()
 
             now = time.time()
             if self._follow_at and now >= self._follow_at:
@@ -1971,6 +2017,9 @@ class App:
                           file=sys.stderr, flush=True)
             if self._b_pending and now - self._bwrite_at > 1.0:
                 self._save_brightness()
+            if self._boot_frame():
+                time.sleep(0.025)
+                continue
             self.update_pads()
             self.update_groups()
             self._buttons()          # pick up buttons.toml edits
@@ -1996,6 +2045,23 @@ class App:
 
     def shutdown(self) -> None:
         self.stop.set()
+        # Let the existing lifecycle worker stop the mixer during the wave.
+        if self._mode in ("jam", "games"):
+            self._mode = "control"
+            self._mode_changed.set()
+        try:
+            self._goodbye()
+        except OSError as e:
+            print(f"goodbye interrupted: {e}", file=sys.stderr)
+        finally:
+            try:
+                self.dev.blackout()
+                if self.use_screens and not self.dev.dead:
+                    self.dev.send_display(0, power.BLANK)
+                    self.dev.send_display(1, power.BLANK)
+                    self.dev.set_display_backlight(False)
+            finally:
+                self.dev.close()
         self._audio.exit()
         if self._dictation:
             try:
@@ -2004,9 +2070,6 @@ class App:
                 pass
         if self._b_pending:
             self._save_brightness()
-        self.dev.blackout()
-        self.dev.set_display_backlight(False)
-        self.dev.close()
 
 
 def main() -> None:
