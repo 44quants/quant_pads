@@ -13,6 +13,7 @@ the shell drives: start/on_pad/tick/pad_color/phase/over/winner.
 import random
 import time
 
+from . import icons
 from .host import Cue, FINISH, WELCOME, melody
 
 # 8 maximally distinct pair colors, hand-tuned for the MK2's RGB pads:
@@ -44,39 +45,9 @@ CHORD_LOCK_S = 0.15  # two pads within this window are one hand's
                      # accident, not two picks (it does happen)
 
 
-# the mind: profile head with a circuit fan carved into the cranium —
-# the user's reference pick. At this scale the head silhouette does
-# the reading work; the interior is discipline: three spokes, three
-# node rings, one hub, nothing more or it turns to noise
-BRAIN_ICON = (
-    "........#######......",
-    "......###########....",
-    ".....#######...###...",
-    "....########.#.####..",
-    "....#######...######.",
-    "...######..#########.",
-    "...#####...#####...#.",
-    "...#####.........#.#.",
-    "...#####...#####...#.",
-    "..########..########.",
-    "..##..######...#####.",
-    ".###########.#.####..",
-    "############...####..",
-    "##################...",
-    "..###############....",
-    "...#############.....",
-    "..##############.....",
-    "...#############.....",
-    "...#############.....",
-    ".......##########....",
-    ".......##########....",
-    ".......###########...",
-)
-
-
 class MemoryGame:
     name = "MEMORY"
-    ICON = BRAIN_ICON
+    ICON = icons.MEMORY
     # event -> (voice, pitch, velocity, delay) notes. The shell drains
     # game.events and looks them up here — sound is the game's design,
     # not the shell's hardcoding

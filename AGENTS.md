@@ -240,7 +240,7 @@ Architecture and traps, in decreasing order of pain caused:
   because of the queue — don't bypass it.
 - Games carry `ICON` (pixel rows) standing right-center of the
   rules card; rules text must fit LEFT of it (~20 chars at font_s).
-  Icons are solid silhouettes with carved features — at 1bpp small
+  Use native 50x50 rows in games/icons.py. Icons are solid silhouettes with carved features — at 1bpp small
   scale, thin-line detail reads as noise, and even carve detail has
   a hard budget: the memory head holds exactly 3 spokes + 3 nodes +
   1 hub before noise. Facial contours need 2-3px steps (1px whispers

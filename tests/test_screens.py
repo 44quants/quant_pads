@@ -125,6 +125,10 @@ class PanelTest(unittest.TestCase):
             m._state = "setup"
             c = CheckedCanvas()
             m.draw_left(c, 12)
+            icon = m._game_cls().ICON
+            self.assertEqual(len(icon), 50)
+            self.assertTrue(all(len(row) == 50 and set(row) <= {".", "#"}
+                                for row in icon))
             for line in m._game_cls().rules:
                 self.assertIn(line, c.labels)
             m.draw_right(CheckedCanvas(), 12)

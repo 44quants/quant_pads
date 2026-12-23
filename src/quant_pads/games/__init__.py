@@ -287,13 +287,7 @@ class GamesMode:
         game = self._game
         if game is None or self._state == "setup":
             ui.header(c, f, f"{chr(65+self._slot)}  {cls.name}", "RULES")
-            icon = cls.ICON
-            scale = min(2, 50//max(len(icon), max(map(len, icon))))
-            for y, row in enumerate(icon):
-                for x, bit in enumerate(row):
-                    if bit == "#":
-                        c.fill_rect(230 - len(row)*scale//2 + x*scale,
-                                    38 - len(icon)*scale//2 + y*scale, scale, scale)
+            robot.stamp(c, 205, 13, cls.ICON)
             for i, line in enumerate(cls.rules):
                 ui.label(c, 4, 14 + i*10, 198, line, f)
             return

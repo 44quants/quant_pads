@@ -17,6 +17,7 @@ import math
 import random
 import time
 
+from . import icons
 from .host import Cue, FINISH, WELCOME, melody
 
 ROUND_S = 45.0          # one round per player — party turnover
@@ -69,31 +70,7 @@ GOPHER_ICON = (
 class GopherGame:
     name = "GOPHER"
     # The rules badge has room for a pair of paws and two buck teeth.
-    ICON = (
-        "....###........###....",
-        "...#####......#####...",
-        "...##.##########.##...",
-        "....##############....",
-        "...################...",
-        "..###...######...###..",
-        "..##.....####.....##..",
-        ".##.......##.......##.",
-        ".##...##..##...##..##.",
-        ".##...##..##...##..##.",
-        ".###.....####.....###.",
-        ".####...######...####.",
-        ".########....########.",
-        ".#########..#########.",
-        "..#####........#####..",
-        "..######..##..######..",
-        "...#####..##..#####...",
-        "...################...",
-        ".###.###.####.###.###.",
-        ".##.#.##.####.##.#.##.",
-        "......................",
-        "######################",
-    )
-    # every line must fit left of the icon — short and punchy
+    ICON = icons.GOPHER
     rules = (
         "Hit the lit pads",
         "Green +1    Blue +2",

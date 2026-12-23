@@ -28,6 +28,7 @@ signals it — opponent pads gently pulse, yours burn steady.
 import math
 import time
 
+from . import icons
 from .host import Cue, FINISH, WELCOME, melody
 
 TARGET_DEFAULT = 5
@@ -45,26 +46,6 @@ PLAYER_COLORS = (
     (255, 200, 0),       # P3 yellow
     (0, 200, 0),         # P4 green
 )
-
-
-def _build_icon():
-    """A four-by-four game in miniature with a winning diagonal."""
-    tiles = {
-        "X": ("#..#", ".##.", ".##.", "#..#"),
-        "O": (".##.", "#..#", "#..#", ".##."),
-        " ": ("....",)*4,
-    }
-    rows = []
-    gap = ".#.".join(["...."]*4)
-    for line in ("X O ", " XO ", "O X ", "   O"):
-        if rows:
-            rows.extend((gap, "#"*25, gap))
-        for y in range(4):
-            rows.append(".#.".join(tiles[ch][y] for ch in line))
-    return tuple(rows)
-
-
-ICON = _build_icon()
 
 
 # all 24 three-cell windows on a 4x4: 8 horizontal + 8 vertical + 8 diagonal
@@ -90,7 +71,7 @@ assert len(set(WINDOWS)) == 24
 
 class TicTacToeGame:
     name = "4X4 TIC-TAC-TOE"
-    ICON = ICON
+    ICON = icons.GRID
     rules = (
         "Tap a pulsing pad",
         "3 in a row = 1 point",

@@ -325,7 +325,7 @@ headroom. If numpy is missing the mode simply drops out of the cycle.
 
 ## Games mode
 
-![MK2 setup and live screens for Memory, Gopher, Tic-Tac-Toe and Starfall](examples/games.png)
+![MK2 setup and live screens for all five games](examples/games.png)
 
 The fourth mode turns the controller into a **party-console**: the
 pads are the board, the group buttons are the game shelf, the screens
