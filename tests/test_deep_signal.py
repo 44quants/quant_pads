@@ -58,6 +58,43 @@ class DeepSignalTest(unittest.TestCase):
         self.button()
         self.assert_water()
 
+    def test_step_forward_only_duplicates_next(self):
+        def step():
+            self.mode.on_button("transport_right", True)
+            self.mode.on_button("transport_right", False)
+
+        self.render()
+        self.assertFalse(self.mode.dev.buttons["transport_right"])
+        step()
+        self.assertEqual(self.g.stage, "privacy")
+        self.deploy(0, 6)
+        self.button()
+        for cell in (2, 8):
+            self.pad(cell)
+            self.render()
+            self.assertTrue(self.mode.dev.buttons["display8"])
+            self.assertFalse(self.mode.dev.buttons["transport_right"])
+            step()
+            self.assertEqual(self.g.anchor, cell)
+            self.button()
+        for cell in (2, 15, 0):
+            left, _ = self.render()
+            self.assertIn("NEXT or STEP >", left.labels)
+            self.assertTrue(self.mode.dev.buttons["transport_right"])
+            step()
+            self.render()
+            self.assertEqual(self.g.stage, "aim")
+            self.assertFalse(self.mode.dev.buttons["transport_right"])
+            self.pad(cell)
+            step()
+            self.assertEqual(self.g.stage, "flight")
+            self.now += 3
+        self.render()
+        self.assertTrue(self.mode.dev.buttons["transport_right"])
+        self.mode.on_button("play", True)
+        self.render()
+        self.assertFalse(self.mode.dev.buttons["transport_right"])
+
     def test_blind_handoff_and_editing(self):
         self.pad(0)
         self.assert_water()

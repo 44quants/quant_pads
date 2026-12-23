@@ -17,7 +17,7 @@ import math
 import threading
 import time
 
-from .. import lcd, robot, ui
+from .. import hypr, lcd, robot, ui
 from . import deep_signal, gopher, memory, starfall, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
@@ -47,6 +47,7 @@ class GamesMode:
         self._target = tictactoe.TARGET_DEFAULT  # knob-1, games that want it
         self._state = "setup"             # setup | running | over
         self._game = None                 # live instance while running/over
+        self._vol_acc = 0.0
         self._press_flash = 0.0           # PLAY press feedback
         self._entered_at = 0.0
         self._engine = engine.Engine() if engine is not None else None
@@ -59,6 +60,8 @@ class GamesMode:
             self._engine.start()
 
     def exit(self) -> None:
+        with self._lock:
+            self._vol_acc = 0.0
         if self._engine is not None:
             self._engine.stop()
 
@@ -129,6 +132,10 @@ class GamesMode:
         with self._lock:
             if not down:
                 return
+            if name == "transport_right":  # STEP > beside the transport keys
+                if self._display_actions()[1] != "NEXT":
+                    return
+                name = "display8"
             if self._state == "running" and name.startswith("display"):
                 if hasattr(self._game, "on_button"):
                     self._game.on_button(name)
@@ -166,7 +173,9 @@ class GamesMode:
     def on_encoder(self, idx: int, delta: int) -> None:
         with self._lock:
             if self._state == "running":
-                if hasattr(self._game, "on_encoder"):
+                if idx == 0:
+                    self._vol_acc += delta * 0.6  # match Audio and Jam
+                elif hasattr(self._game, "on_encoder"):
                     self._game.on_encoder(idx, delta)
                 return
         if idx == 0:
@@ -192,6 +201,13 @@ class GamesMode:
                 self._drain_events()
                 if self._state == "running" and self._game.over:
                     self._state = "over"
+            volume, self._vol_acc = round(self._vol_acc), 0.0
+        # The volume helper may block. Keep it off the HID thread and lock.
+        if volume:
+            try:
+                hypr.output_volume(volume)
+            except Exception as e:
+                print(f"games volume failed: {e}", flush=True)
 
     def _drain_events(self) -> None:
         """Games append event names; the shell swaps the list out
@@ -245,6 +261,12 @@ class GamesMode:
             else:
                 self.dev.set_group_rgb(gi, 0, 0, 0)
 
+    def _display_actions(self):
+        game = self._game
+        if self._state == "running" and hasattr(game, "controls"):
+            return game.controls()
+        return "", ""
+
     def update_buttons(self) -> None:
         # PLAY is THE action here: it breathes in phase with the
         # selected group's color wherever pressing it moves the party
@@ -263,8 +285,8 @@ class GamesMode:
         # whatever they last lit stays frozen unless we darken it
         for name in ("rec", "erase", "restart", "grid"):
             self.dev.set_button_led(name, 0)
-        game = self._game
-        left, right = game.controls() if hasattr(game, "controls") else ("", "")
+        left, right = self._display_actions()
+        self.dev.set_button_led("transport_right", 100 if right == "NEXT" else 0)
         for i in range(1, 9):
             lit = (i == 5 and left) or (i == 8 and right)
             self.dev.set_button_led(f"display{i}", 100 if lit else 0)
@@ -364,7 +386,10 @@ class GamesMode:
                  ("CONTROL", "Next mode")] if half == 0 else
                 [("A-E", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
+        if not half and self._state == "running":
+            rows.insert(2, ("JOG", "System volume"))
         if half and hasattr(self._game_cls(), "controls"):
             rows = [("KNOB 1", "Ship direction"), ("KNOB 5", "Aim sonar"),
-                    ("KEY 5", "Undo / ping"), ("KEY 8", "Confirm / next")]
+                    ("KEY 5", "Undo / ping"), ("KEY 8", "Confirm / next"),
+                    ("STEP >", "Next only")]
         ui.keys(c, self.font_s, rows)

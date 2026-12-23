@@ -1612,6 +1612,8 @@ class App:
         server's port is up, blink while a serve is starting."""
         # CONTROL is the mode key — keep it lit white in both modes
         self.dev.set_button_led("control", 30)
+        if self._mode != "games":
+            self.dev.set_button_led("transport_right", 0)  # clear Games NEXT
         if self._mode == "audio":
             self._audio.update_buttons()
             return

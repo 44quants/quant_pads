@@ -221,9 +221,9 @@ class DeepSignal:
                        "", 0)
         if self.stage == "pass":
             if self.result in ("hit", "sunk"):
-                return Cue("Shoot again!", "Press NEXT", "", 0, "relief")
+                return Cue("Shoot again!", "NEXT or STEP >", "", 0, "relief")
             recipient = 2-p if self.result == "miss" else p+1
-            return Cue(f"Pass to P{recipient}", "Press NEXT", "", 0, "wink")
+            return Cue(f"Pass to P{recipient}", "NEXT or STEP >", "", 0, "wink")
         if self.warning:
             return Cue(self.warning, "Tap a blue pad", "", 0, "bonk")
         hint = "PING keeps turn" if self.scans[p] is None else "Sonar used"

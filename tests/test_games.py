@@ -242,8 +242,35 @@ class GamesShellTest(unittest.TestCase):
         m.on_encoder(0, 1)
         m.on_button("play", True)
         self.assertEqual(m._game.players, 2)
-        m.on_encoder(0, 1)                    # running: no effect
+        m.on_encoder(0, 1)                    # running: count stays fixed
         self.assertEqual(m._players, 2)
+
+    @mock.patch("quant_pads.games.hypr.output_volume")
+    def test_jog_volume_only_during_play(self, volume):
+        from quant_pads.games import GAMES
+        for slot in GAMES:
+            with self.subTest(slot=slot):
+                volume.reset_mock()
+                m = make_mode()
+                m._engine = None
+                m.on_button("group_" + chr(65+slot), True)
+                m.on_encoder(0, 1)
+                m.tick(0)
+                volume.assert_not_called()
+                players = m._players
+                m.on_button("play", True)
+                m.on_encoder(0, 2)
+                m.on_encoder(0, 1)
+                volume.assert_not_called()
+                m.tick(0)
+                m.on_encoder(0, -1)
+                m.tick(0)
+                self.assertEqual(m._players, players)
+                m.on_button("play", True)
+                m.on_encoder(0, -1)
+                m.tick(0)
+                self.assertEqual(volume.call_args_list, [mock.call(2), mock.call(-1)])
+                self.assertEqual(m._players, 2)
 
     def test_group_switches_game_and_drops_to_setup(self):
         m = make_mode()
@@ -651,7 +678,7 @@ class TicTacToeTest(unittest.TestCase):
         self.assertEqual(m._target, 10)       # default 5 + 5 steps
         m.on_button("play", True)
         self.assertEqual(m._game.target, 10)
-        m.on_encoder(1, 5)                    # running: no effect
+        m.on_encoder(1, 5)                    # running: count stays fixed
         self.assertEqual(m._target, 10)
 
     def test_target_clamped_at_bounds(self):

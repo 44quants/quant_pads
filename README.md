@@ -365,7 +365,9 @@ game only earns its slot by making great use of the hardware.
   A rematch is PLAY, PLAY — the count is re-confirmed every round,
   which matches party reality. ENTER and the jog click duplicate it.
 - **Turn the jog wheel** to choose 1–4 players in setup (2–4 for
-  Tic-Tac-Toe, exactly 2 for Deep Signal). The robot shows the settings beside the rules card.
+  Tic-Tac-Toe, exactly 2 for Deep Signal). During a game, turning
+  the jog adjusts system volume at the same sensitivity as Audio and Jam.
+  Clicking the jog still acts like PLAY.
 - **During play** the robot on the left calls the next move. The right
   screen highlights the active player and tracks progress and scores.
   Memory names the exposed color and counts attempts, so solo players
@@ -382,6 +384,8 @@ game only earns its slot by making great use of the hardware.
 
 Press **PLAY**. The robot tells the other player to look away. Use the
 lit keys above the right screen for the actions shown directly below them.
+Whenever **NEXT** is available, the **STEP >** transport key lights up
+and does the same thing. It stays off during fleet placement.
 
 1. Press **READY**. Tap a blue pad to preview a two-pad ship. Turn **knob 1**
    left for horizontal or right for vertical. Tap again anywhere to move
