@@ -59,8 +59,9 @@ class DeepSignal:
         self.shots = [{}, {}]  # public outcomes, indexed by shooter
         self.scores = [0, 0]
         self.result = None
-        self.scans = [None, None]
+        self.scans = [None, None]  # (sector, echo at ping time) per player
         self.zone = 0
+        self.highlight_at = None
         self.anchor = None
         self.vertical = False
         self.warning = ""
@@ -87,7 +88,8 @@ class DeepSignal:
             ok = self.anchor is not None and not self.overlaps()
             return undo, ("LOCK" if undo else "PLACE") if ok else ""
         if self.stage == "aim" and self.scans[self.current] is None:
-            return "PING", ""
+            # With one untried pad, an echo would identify the exact target.
+            return ("PING" if len(self._untried()) >= 2 else ""), ""
         if self.stage == "pass":
             return "", "NEXT"
         return "", ""
@@ -97,6 +99,7 @@ class DeepSignal:
             self.vertical = delta > 0
         if self.stage == "aim" and idx == 5 and self.scans[self.current] is None:
             self.zone = (self.zone + delta) % 4
+            self.highlight_at = self.clock()
 
     def on_button(self, name):
         left, right = self.controls()
@@ -106,7 +109,10 @@ class DeepSignal:
             self.anchor = min(previous)
             self.vertical = max(previous) - self.anchor == 4
         elif name == "display5" and left == "PING":
-            self.scans[p] = self.zone
+            area = self._untried()
+            echo = any(ship & area for ship in self.fleets[1-p])
+            self.scans[p] = (self.zone, echo)
+            self.highlight_at = self.clock()
             self.events.append("scan")
             self.warning = ""
         elif name == "display8" and right:
@@ -137,6 +143,7 @@ class DeepSignal:
             if idx in self.shots[self.current]:
                 self.warning = "Already fired"
                 return
+            self.highlight_at = None
             self.target = idx
             self.launched = self.clock()
             self.stage = "flight"
@@ -183,7 +190,19 @@ class DeepSignal:
             return FLEET[p] if any(idx in s for s in self.fleets[p]) else SEA
         if self.stage == "flight" and idx == self.target:
             return (180, 190, 210)
-        return {"miss": MISS, "hit": HIT, "sunk": SUNK}.get(self.shots[p].get(idx), SEA)
+        if idx in self.shots[p]:
+            return {"miss": MISS, "hit": HIT, "sunk": SUNK}[self.shots[p][idx]]
+        # Light every untargeted pad in the sector equally, including empty sea.
+        if self.stage == "aim" and self.highlight_at is not None and sector(idx) == self.zone:
+            age = mono - self.highlight_at
+            if 0 <= age < 2.4:
+                strength = min(1, (2.4-age)*2)
+                return (0, 27 + round(85*strength), 105 + round(95*strength))
+        return SEA
+
+    def _untried(self):
+        return {i for i in range(16)
+                if sector(i) == self.zone and i not in self.shots[self.current]}
 
     def cue(self, mono):
         p = self.current
@@ -204,7 +223,8 @@ class DeepSignal:
             return Cue(f"Pass to P{recipient}", "Press NEXT", "", 0, "wink")
         if self.warning:
             return Cue(self.warning, "Tap a blue pad", "", 0, "bonk")
-        return Cue("Tap blue to fire", "Orange = hit", "", 0, "look")
+        hint = "PING keeps turn" if self.scans[p] is None else "Sonar used"
+        return Cue("Tap blue to fire", hint, "", 0, "look")
 
     def winner(self):
         return self.current if self.over else None
@@ -242,23 +262,44 @@ class DeepSignal:
             ui.label(c, 0, 42, 256, "Knob 1   Left = across", small, "center")
             ui.label(c, 0, 54, 256, "Right = down", small, "center")
         else:
-            scanned = self.scans[p]
-            zone = self.zone if scanned is None else scanned
-            ui.label(c, 68, 2, 186, f"Ships sunk  {self.scores[p]}/2", small, "right")
-            for i in range(16):
-                x, y = 6 + 12*(i%4), 16 + 12*(i//4)
-                c.frame_rect(x, y, 10, 10)
-                if sector(i) == zone:
-                    c.fill_rect(x+2, y+2, 6, 6)
-            if scanned is None:
-                label = "Knob 5 aims sonar"
-                detail = "PING once per game"
-            else:
-                intact = set().union(*self.fleets[1-p]).difference(self.shots[p])
-                count = sum(sector(i) == zone for i in intact)
-                label = "Sonar"
-                detail = f"Unhit sections  {count}"
-            ui.label(c, 57, 17, 198, label, small, "center")
-            ui.label(c, 57, 29, 198, SECTORS[zone], big, "center")
-            ui.label(c, 57, 50, 198, detail, small, "center")
+            self._draw_sonar(c, small, big)
         return True
+
+    def _draw_sonar(self, c, small, big):
+        p = self.current
+        scan = self.scans[p]
+        if scan is None:
+            zone = self.zone
+            ready = len(self._untried()) >= 2
+            ui.label(c, 66, 2, 92, "SONAR x1", small)
+            title = SECTORS[zone]
+            lines = ("Knob 5 picks area", "PING checks for ships" if ready
+                     else "Need 2+ blue pads")
+        else:
+            zone, echo = scan
+            ui.badge(c, 2, 0, 116, "LAST PING", small)
+            title = "ECHO" if echo else "NO ECHO"
+            lines = (SECTORS[zone], "Unhit part detected" if echo
+                     else "No unhit parts found")
+        ui.label(c, 158, 2, 96, f"Sunk {self.scores[p]}/2", small, "right")
+        ui.label(c, 56, 15, 198, lines[0], small, "center")
+        ui.label(c, 56, 26, 198, title, big, "center")
+        ui.label(c, 56, 48, 198, lines[1], small, "center")
+
+        # A question mark means untried, never a hint at a ship's position.
+        c.frame_rect(2 + 25*(zone%2), 14 + 25*(zone//2), 24, 24)
+        for i in range(16):
+            col, row = i%4, i//4
+            x, y = 4 + 11*col + 3*(col//2), 16 + 11*row + 3*(row//2)
+            if i in self.shots[p]:
+                if self.shots[p][i] == "miss":
+                    c.fill_rect(x+3, y+3, 3, 3)
+                else:
+                    for k in range(7):
+                        c.fill_rect(x+k, y+k, 2, 2)
+                        c.fill_rect(x+6-k, y+k, 2, 2)
+            elif sector(i) == zone:
+                c.fill_rect(x, y, 9, 9)
+                c.text(x+1, y+1, "?", small, on=False)
+            else:
+                c.frame_rect(x, y, 9, 9)

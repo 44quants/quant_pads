@@ -390,9 +390,14 @@ lit keys above the right screen for the actions shown directly below them.
    ship back for editing. **LOCK** saves both ships and clears the pads to
    blue. Pass the controller. Player 1 places green ships, player 2 pink.
 3. Once both fleets are locked, both players can watch. Press **NEXT**
-   to see your own firing history. Turn **knob 5** to select a 2×2 area
-   and press **PING** once per match per player. The reading tracks unhit
-   enemy sections in that area. Scanning leaves you free to fire.
+   to see your own firing history. Turn **knob 5** to frame a 2×2 area.
+   The question marks and brighter blue pads show all untried squares
+   in that area. Press **PING** above the right screen once per player
+   per match. You still get to shoot.
+   - **ECHO** means at least one unhit ship section was there when you
+     scanned. **NO ECHO** means there were none. The result stays fixed.
+   - Sonar needs at least two untried pads in the area so it can't
+     pinpoint a lone target. Choose another area if needed.
 4. Tap a blue pad to launch. Grey marks a miss, orange a damaged section.
    Hit the other half to sink the ship and turn both pads red. The board
    stays visible until **NEXT**. Every hit, including a sinking, earns

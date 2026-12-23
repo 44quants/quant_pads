@@ -131,20 +131,57 @@ class DeepSignalTest(unittest.TestCase):
         self.button(5)
         self.mode.on_encoder(5, 2)
         self.button(5)
-        self.assertEqual(self.g.scans, [1, None])
-        self.assertIn("Unhit sections  2", self.render()[1].labels)
+        self.assertEqual(self.g.scans, [(1, True), None])
+        self.assertIn("ECHO", self.render()[1].labels)
         for half in (0, 1):
             c = CheckedCanvas()
             self.mode.draw_info(c, half)
-            self.assertFalse(any("Unhit" in s or "Top right" in s for s in c.labels))
+            self.assertFalse(any("ECHO" in s or "Top right" in s for s in c.labels))
         self.shoot(2, "hit")
-        self.assertIn("Unhit sections  1", self.render()[1].labels)
+        self.assertIn("ECHO", self.render()[1].labels)
         self.shoot(14, "miss")
         self.assert_water()
         self.shoot(15, "miss")
         self.assertEqual(self.mode.dev.pads[2], sea.HIT)
         self.assertEqual(self.mode.dev.pads[14], sea.MISS)
-        self.assertIn("Unhit sections  1", self.render()[1].labels)
+        self.assertIn("ECHO", self.render()[1].labels)
+
+    def test_sonar_is_a_snapshot_without_positions_or_counts(self):
+        self.battle()
+        self.mode.on_encoder(5, 1)
+        self.now += 0.3
+        self.assertIn("PING", self.render()[1].labels)
+        self.button(5)
+        self.now += 0.3
+        actual = self.render()
+        self.assertEqual(self.g.stage, "aim")
+        self.assertNotIn("PING", actual[1].labels)
+        self.assertIn("ECHO", actual[1].labels)
+        self.assertEqual(actual[1].labels.count("?"), 4)
+        pads = self.mode.dev.pads.copy()
+        self.assertEqual({i for i, rgb in pads.items() if rgb != sea.SEA}, {2, 3, 6, 7})
+        # Same echo for one section in another position or two sections.
+        self.g.fleets[1] = [{6, 10}, {8, 12}]
+        self.g.scans[0] = None
+        self.now -= 0.3  # compare the same frame of the desk animation
+        self.button(5)
+        self.now += 0.3
+        other = self.render()
+        self.assertEqual([c.buf for c in actual], [c.buf for c in other])
+        self.assertEqual(pads, self.mode.dev.pads)
+        self.shoot(6, "hit")
+        self.assertIn("ECHO", self.render()[1].labels)
+
+    def test_empty_sector_and_last_unknown_pad(self):
+        self.battle()
+        self.g.shots[0] = {0: "miss", 1: "miss", 4: "miss"}
+        self.assertIn("Need 2+ blue pads", self.render()[1].labels)
+        self.button(5)
+        self.assertIsNone(self.g.scans[0])
+        self.mode.on_encoder(5, -1)
+        self.button(5)
+        self.assertIn("NO ECHO", self.render()[1].labels)
+        self.assertEqual(self.g.shots[0][0], "miss")
 
     def test_animation_repeated_shot_and_victory(self):
         self.battle()
