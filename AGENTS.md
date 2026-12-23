@@ -601,3 +601,11 @@ transform cost several-fold (this mistake was made twice).
   A short write invalidates the whole cached frame. Even successful
   writes lack a panel acknowledgement, so repaint a settled screen
   once after 600 ms. Stagger the two repaints and keep the 33 ms cap.
+
+- The journal recorded a 16 s input gap about 6 s after Jam → Games
+  while the reader was still running. The cause remains unconfirmed.
+  Pace writes across panel and LED boundaries. With 1 ms spacing,
+  499 dual-panel frames plus all three LED reports per frame over 20 s
+  had a maximum observed input gap of 1.91 ms. Pause writes after
+  50 ms of silence and invalidate both panels and all LEDs on recovery.
+  The farewell still needs writes after the reader stops.

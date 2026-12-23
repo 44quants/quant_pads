@@ -300,6 +300,7 @@ class App:
         self._look_until = 0.0
         self._screen_hash = [None, None]
         self._lcd_repaint_pending = [False, False]
+        self._input_gaps = dev.input_gaps
         self._disp_at = [0.0, 0.0]      # last display upload per screen (fps cap)
         self.sleeping = False
         self._jog_down = False        # jog wheel currently pressed
@@ -1876,6 +1877,15 @@ class App:
 
     # -- run --------------------------------------------------------------------
 
+    def _recover_output(self):
+        # A stalled unit can lose even fully acknowledged reports.
+        # Replay only the current state, including unchanged panels.
+        gaps = self.dev.input_gaps
+        if gaps != self._input_gaps:
+            self._input_gaps = gaps
+            self._screen_hash = [None, None]
+            self.dev.mark_leds_dirty()
+
     def _power_frame(self, frame):
         left, right, pads = frame
         if self.use_screens:
@@ -2037,6 +2047,7 @@ class App:
                           file=sys.stderr, flush=True)
             if self._b_pending and now - self._bwrite_at > 1.0:
                 self._save_brightness()
+            self._recover_output()
             if self._boot_frame():
                 time.sleep(0.025)
                 continue

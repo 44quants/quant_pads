@@ -115,7 +115,7 @@ class LedBufferTest(unittest.TestCase):
         a._play_flash_at = 0
         a._player_playing = a._has_player = True
         reports = []
-        a.dev._write = reports.append
+        a.dev._write = lambda data: reports.append(data) or True
         for tick in range(400):
             a.dev.set_pad_rgb(12, 100 - tick % 20 * 5, 0, 0)
             a._play_led(100 + tick * .025)
@@ -142,6 +142,28 @@ class LedBufferTest(unittest.TestCase):
 
 
 class DisplayTest(unittest.TestCase):
+    def test_pacing_spans_panels_and_leds(self):
+        dev = make_dev()
+        times = []
+        now = 100.
+        def advance(delay):
+            nonlocal now
+            now += delay
+
+        def write(fd, data):
+            times.append(now)
+            return len(data)
+
+        with patch.object(maschine.time, "monotonic", lambda: now), \
+                patch.object(maschine.time, "sleep", advance), \
+                patch.object(maschine.os, "write", write):
+            for panel in range(2):
+                dev.send_display(panel, bytes(2048))
+            dev.flush_leds()
+        self.assertEqual(len(times), 19)
+        for before, after in zip(times, times[1:]):
+            self.assertAlmostEqual(after - before, maschine.REPORT_INTERVAL)
+
     def test_chunk_writes(self):
         dev = make_dev()
         writes = []
@@ -193,6 +215,43 @@ class DisplayRecoveryTest(unittest.TestCase):
         with patch.object(app.time, "monotonic", return_value=100 + elapsed), \
                 patch("quant_pads.maschine.os.write", self.write):
             self.a.update_screens()
+
+    @patch.object(maschine.time, "sleep")
+    def test_input_stall_repaints_even_unchanged_panels(self, sleep):
+        a = self.a
+        dev = a.dev
+        a._input_gaps = 0
+        with patch.object(maschine.time, "monotonic", return_value=100), \
+                patch.object(maschine.os, "write", side_effect=lambda fd, b: len(b)):
+            dev.dispatch(pad_report(0, 0))
+            dev.flush_leds()
+            self.tick(0)
+        self.ram[0][:] = bytes([255]) * 2048
+        self.ram[1][:] = bytes(2048)
+        with patch.object(maschine.os, "write", side_effect=lambda fd, b: len(b)) as send:
+            for elapsed in (.1, 1, 5, 15):
+                with patch.object(maschine.time, "monotonic", return_value=100 + elapsed):
+                    dev.set_pad_rgb(0, elapsed, 0, 0)
+                    dev.flush_leds()
+                    a._recover_output()
+                    a.update_screens()
+            send.assert_not_called()
+            self.assertTrue(dev._pad_leds_dirty)
+            with patch.object(maschine.time, "monotonic", return_value=116):
+                dev.dispatch(pad_report(0, 0))
+                dev.dispatch(pad_report(0, 0))
+                a._recover_output()
+                self.tick(16)
+                dev.flush_leds()
+                a._recover_output()
+                dev.flush_leds()
+                self.tick(16.1)
+            self.assertEqual([c.args[1][0] for c in send.call_args_list], [128, 129, 130])
+            self.assertEqual(send.call_args_list[0].args[1][1], 15)
+        self.assertEqual(dev.input_gaps, 1)
+        self.assertEqual(self.counts, [16, 16])
+        self.assertFalse(any(self.ram[0]))
+        self.assertTrue(any(self.ram[1]))
 
     def test_silent_loss_repairs_once_then_stops(self):
         self.tick(0)

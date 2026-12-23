@@ -30,6 +30,11 @@ from collections.abc import Callable
 NI_VID = 0x17CC
 MK2_PID = 0x1140
 
+# Two full LCDs and all LEDs are 19 consecutive reports. Give the
+# controller time to service its continuous ~750 Hz pressure stream.
+REPORT_INTERVAL = 0.001
+INPUT_GAP = 0.050
+
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
 PAD_PRESS_THRESHOLD = 500   # 12-bit pressure; grazes/bounce stay below this
 
@@ -90,13 +95,16 @@ def find_hidraw(vid: int = NI_VID, pid: int = MK2_PID) -> str | None:
 
 
 class MaschineMK2:
+    last_in: float | None = None  # monotonic, only while streaming
+    input_gaps = 0
+    _next_write = 0.0
+    _reader_stop: threading.Event | None = None
     brightness = 1.0              # global LED dimmer (encoder 8)
 
     def __init__(self, path: str):
         self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         self.dead = False
-        self.last_in = time.time()       # last input report timestamp
         self._wlock = threading.Lock()
 
         self._pad_leds = bytearray(48)   # 16 x RGB, PAD_LABELS order
@@ -151,6 +159,7 @@ class MaschineMK2:
             return False
         self.path = path
         self.fd = fd
+        self.last_in = None
         self.dead = False
         # fresh device state: old button/encoder baselines would fire
         # phantom diffs and one giant encoder jump on the first report
@@ -174,7 +183,11 @@ class MaschineMK2:
     def dispatch(self, buf: bytes) -> None:
         if not buf:
             return
-        self.last_in = time.time()
+        now = time.monotonic()
+        previous, self.last_in = self.last_in, now
+        if previous is not None and now - previous >= INPUT_GAP:
+            self.input_gaps += 1
+            print(f"reader: input resumed after {now - previous:.3f}s", flush=True)
         if buf[0] == 0x01 and len(buf) >= 25:
             self._dispatch_buttons(buf)
         elif buf[0] == 0x20 and len(buf) >= 65:
@@ -279,6 +292,18 @@ class MaschineMK2:
             self._group_leds_dirty = True
 
     def _write(self, data: bytes) -> bool:
+        # Called under _wlock. Never catch up with a burst after a delay.
+        if self.dead:
+            return False
+        delay = self._next_write - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        now = time.monotonic()
+        last = self.last_in
+        if (last is not None and now - last >= INPUT_GAP
+                and not (self._reader_stop and self._reader_stop.is_set())):
+            return False
+        self._next_write = now + REPORT_INTERVAL
         try:
             return os.write(self.fd, data) == len(data)
         except OSError:
@@ -290,14 +315,20 @@ class MaschineMK2:
             return
         with self._wlock:
             if self._pad_leds_dirty:
-                self._write(b"\x80" + bytes(self._pad_leds))
                 self._pad_leds_dirty = False
+                if not self._write(b"\x80" + bytes(self._pad_leds)):
+                    self._pad_leds_dirty = True
+                    return
             if self._group_leds_dirty:
-                self._write(b"\x81" + bytes(self._group_leds))
                 self._group_leds_dirty = False
+                if not self._write(b"\x81" + bytes(self._group_leds)):
+                    self._group_leds_dirty = True
+                    return
             if self._button_leds_dirty:
-                self._write(b"\x82" + bytes(self._button_leds))
                 self._button_leds_dirty = False
+                if not self._write(b"\x82" + bytes(self._button_leds)):
+                    self._button_leds_dirty = True
+                    return
 
     def mark_leds_dirty(self) -> None:
         self._pad_leds_dirty = self._group_leds_dirty = self._button_leds_dirty = True
@@ -355,21 +386,20 @@ class MaschineMK2:
 
 def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
     """Read reports, draining the queue each wakeup (the MK2 streams ~750/s)."""
+    dev._reader_stop = stop
+    warned = False
     while not stop.is_set():
         if dev.dead:
             time.sleep(0.5)
             continue
         r, _, _ = select.select([dev.fd], [], [], 0.05)
         if not r:
-            # input silence: if no report for >4s the MK2's IN side
-            # stalled — snapshot semantics then eat whole presses
-            silent = time.time() - getattr(dev, "last_in", time.time())
-            if silent > 4 and \
-                    getattr(reader_loop, "_sil_logged", -1) != int(silent):
-                reader_loop._sil_logged = int(silent)
-                print(f"reader: no input for {silent:.0f}s",
-                      flush=True)
+            last = dev.last_in
+            if last is not None and not warned and time.monotonic() - last >= INPUT_GAP:
+                print("reader: no input, pausing LCD and LED writes", flush=True)
+                warned = True
             continue
+        warned = False
         while not stop.is_set():
             try:
                 buf = os.read(dev.fd, 2048)
