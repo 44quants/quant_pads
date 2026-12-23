@@ -43,21 +43,34 @@ class DeepSignalTest(unittest.TestCase):
         self.assertEqual(set(self.mode.dev.pads.values()), {sea.OCEAN})
 
     def deploy(self, a, b):
-        self.button()
+        self.assertEqual(self.g.stage, "place")
+        self.assertNotIn("READY", self.render()[1].labels)
         self.pad(a)
         self.button()
         self.mode.on_encoder(1, 1)
         self.pad(b)
         self.button()
-        if self.g.stage == "privacy":
-            self.assert_water()
+        self.assert_water()
+
+    def ready(self):
+        self.assertEqual(self.g.stage, "ready")
+        self.assertIn("READY", self.render()[1].labels)
+        self.assertTrue(self.mode.dev.buttons["display8"])
+        self.now += 10
+        self.pad(3)
+        self.button(5)
+        self.assert_water()
+        self.assertEqual(self.g.shots, [{}, {}])
+        self.assertEqual(self.g.stage, "ready")
+        self.button()
+        self.assertEqual(self.g.stage, "swarm")
 
     def swarm(self):
         g = self.g
         self.assertEqual(g.stage, "swarm")
         fleet = sea.FLEET[1-g.current]
         boards = []
-        for offset in (0, .12, .24, .36, .48):
+        for offset in (0, .24, .48, .72, .96):
             self.now = g.turn_at + offset
             self.pad(5)
             self.button()
@@ -73,7 +86,9 @@ class DeepSignalTest(unittest.TestCase):
         self.assertEqual(len(set(map(frozenset, boards))), 5)
         self.now = g.turn_at + sea.SWARM - .05
         self.render()
-        self.assertNotIn(fleet, self.mode.dev.pads.values())
+        for i, rgb in self.mode.dev.pads.items():
+            if i not in g.shots[g.current]:
+                self.assertNotEqual(rgb, fleet)
         self.now = g.turn_at + sea.SWARM + .01
         self.render()
         self.assertEqual(g.stage, "aim")
@@ -81,6 +96,7 @@ class DeepSignalTest(unittest.TestCase):
     def battle(self):
         self.deploy(0, 6)
         self.deploy(2, 8)
+        self.ready()
         self.assertEqual(self.g.current, 0)
         self.swarm()
         self.assert_water()
@@ -89,9 +105,10 @@ class DeepSignalTest(unittest.TestCase):
         self.assertEqual(self.g.name, "SHIPS")
         self.deploy(0, 6)
         self.deploy(2, 8)
+        self.ready()
         def animation():
             return [[self.g.pad_color(i, self.now + t/40) for i in range(16)]
-                    for t in range(32)]
+                    for t in range(round(40 * sea.SWARM))]
         frames = animation()
         self.g.fleets[1] = [{0, 4}, {13, 14}]
         self.assertEqual(animation(), frames)
@@ -99,12 +116,10 @@ class DeepSignalTest(unittest.TestCase):
         self.assertNotEqual(frames[-1], [sea.OCEAN]*16)
 
     def test_blind_handoff_and_editing(self):
-        self.pad(0)
         self.assert_water()
         self.assertIsNone(self.g.anchor)
         self.assertIn("P2 look away!", self.render()[0].labels)
-        self.assertTrue(self.mode.dev.buttons["display8"])
-        self.button()
+        self.assertFalse(self.mode.dev.buttons["display8"])
         self.pad(15)
         self.assertEqual(self.g.preview(), {14, 15})
         self.mode.on_encoder(1, 1)
@@ -124,8 +139,7 @@ class DeepSignalTest(unittest.TestCase):
         self.button()
         self.assert_water()
         self.assertIn("P1 look away!", self.render()[0].labels)
-        self.button()
-        self.assert_water()
+        self.assertFalse(self.mode.dev.buttons["display8"])
         self.pad(11)
         self.render()
         self.assertEqual(self.mode.dev.pads[11][0], 0)
@@ -150,7 +164,8 @@ class DeepSignalTest(unittest.TestCase):
             self.pad(9)
             self.assertEqual(self.g.target, cell)
             color = sea.MISS if expected == "miss" else (
-                sea.SUNK if sea.BLINK < offset < 2*sea.BLINK else sea.FLEET[1-p])
+                sea.RED if expected == "hit" and sea.BLINK < offset < 2*sea.BLINK
+                else sea.FLEET[1-p])
             self.assertEqual(self.mode.dev.pads[cell], color)
             if expected == "sunk":
                 for i in self.g._ship():
@@ -164,7 +179,7 @@ class DeepSignalTest(unittest.TestCase):
             self.assertEqual(self.g.current, p)
             self.assertEqual(self.g.stage, "over" if self.g.over else "aim")
             if expected == "sunk":
-                self.assertEqual(self.mode.dev.pads[cell], sea.SUNK)
+                self.assertEqual(self.mode.dev.pads[cell], sea.FLEET[1-p])
 
     def test_shared_water_independent_boards_and_second_player_win(self):
         self.battle()
@@ -173,7 +188,7 @@ class DeepSignalTest(unittest.TestCase):
         self.assert_water()
         self.mode.on_encoder(5, 1)
         self.assertEqual(self.g.pad_color(2, self.now), sea.SONAR)
-        self.assertEqual(self.g.pad_color(2, self.now+2.5), sea.OCEAN)
+        self.assertEqual(self.g.pad_color(2, self.now+sea.SONAR_DURATION+.1), sea.OCEAN)
         self.shoot(0, "hit")
         self.assertEqual(self.mode.dev.pads[1], sea.OCEAN)
         self.shoot(14, "miss")
@@ -204,7 +219,7 @@ class DeepSignalTest(unittest.TestCase):
         self.shoot(14, "miss")
         self.assert_water()
         self.shoot(15, "miss")
-        self.assertIn(self.mode.dev.pads[2], (sea.FLEET[1], sea.SUNK))
+        self.assertIn(self.mode.dev.pads[2], (sea.FLEET[1], sea.RED))
         self.assertEqual(self.mode.dev.pads[14], sea.MISS)
         self.assertIn("ECHO", self.render()[1].labels)
 
@@ -263,7 +278,7 @@ class DeepSignalTest(unittest.TestCase):
         self.assertEqual(self.g.winner(), 0)
         self.assertEqual(self.g.scores, [2, 1])
         self.assertIn("P1 WINS!", self.render()[0].labels)
-        self.assertEqual(self.mode.dev.pads[12], sea.SUNK)
+        self.assertEqual(self.mode.dev.pads[12], sea.FLEET[1])
 
     def test_short_explosion_and_audible_sinking_tail(self):
         import numpy as np

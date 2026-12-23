@@ -383,13 +383,14 @@ lit keys above the right screen for the actions shown directly below them.
 Player 1 owns the **orange** fleet and player 2 owns the **cyan** fleet.
 Both boards use dark blue water.
 
-1. Press **READY**. Tap a blue pad to preview a two-pad ship. Turn **knob 1**
+1. Tap a blue pad to preview a two-pad ship. Turn **knob 1**
    left for horizontal or right for vertical. Tap again anywhere to move
    the preview. At an edge it extends back onto the board. Red means overlap.
 2. Press **PLACE**, then position the second ship. **UNDO** brings the first
    ship back for editing. **LOCK** saves both ships and clears the pads to
-   blue for the next captain.
-3. After the second **LOCK**, both players can watch. Player 1 fires first.
+   blue. Player 2 can place ships immediately after Player 1 locks.
+3. After the second **LOCK**, both players can watch. Press **READY** once
+   to start the battle. Player 1 fires first.
    At the start of each turn, two ships circle the pads in the enemy color
    and fade into your firing history. Their path gives away no positions.
    Player 1 hunts cyan ships and player 2 hunts orange ships.
@@ -402,7 +403,8 @@ Both boards use dark blue water.
    - Sonar needs at least two untried pads in the area so it can't
      pinpoint a lone target. Choose another area if needed.
 5. Tap a blue pad to fire. A hit blinks between the enemy color and red.
-   Hit the other half to sink the ship. Both halves flash, then stay red.
+   Hit the other half to sink the ship. Both halves stay lit
+   in the ship’s own color.
    Every hit earns another shot. A grey miss automatically passes the turn.
    Repeated shots don't count. Sink both ships to win.
 

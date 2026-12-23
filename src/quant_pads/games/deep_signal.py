@@ -14,13 +14,16 @@ SONAR = (36, 54, 127)
 # Keep channels within the MK2's 7-bit range so the fade starts immediately.
 FLEET = ((127, 48, 0), (0, 127, 127))
 COLORS = ("Orange", "Cyan")
-SUNK = (127, 0, 0)
+RED = (127, 0, 0)
 MISS = (20, 25, 30)
-FLIGHT = 0.32
-AFTERMATH = {"miss": 0.42, "hit": 0.60, "sunk": 1.25}
-SWARM = 0.80
-FADE = 0.24
-BLINK = 0.20
+# Stretch the animation timeline, including the motion within each scene.
+SLOWDOWN = 2.0
+FLIGHT = 0.32 * SLOWDOWN
+AFTERMATH = {"miss": 0.42 * SLOWDOWN, "hit": 0.60 * SLOWDOWN, "sunk": 1.25 * SLOWDOWN}
+SWARM = 0.80 * SLOWDOWN
+FADE = 0.24 * SLOWDOWN
+BLINK = 0.20 * SLOWDOWN
+SONAR_DURATION = 2.4 * SLOWDOWN
 # Two opposite two-pad silhouettes circle the rim. Never sample real ships.
 RIM = (0, 1, 2, 3, 7, 11, 15, 14)
 SECTORS = ("Top left", "Top right", "Bottom left", "Bottom right")
@@ -61,7 +64,7 @@ class DeepSignal:
     def start(self, players):
         self.players = 2
         self.current = 0
-        self.stage = "privacy"
+        self.stage = "place"
         self.fleets = [[], []]
         self.shots = [{}, {}]  # public outcomes, indexed by shooter
         self.scores = [0, 0]
@@ -88,7 +91,7 @@ class DeepSignal:
 
     def controls(self):
         """Labels align with buttons 5 and 8 above the right LCD."""
-        if self.stage == "privacy":
+        if self.stage == "ready":
             return "", "READY"
         if self.stage == "place":
             undo = "UNDO" if self.fleets[self.current] else ""
@@ -121,8 +124,8 @@ class DeepSignal:
             self.events.append("scan")
             self.warning = ""
         elif name == "display8" and right:
-            if self.stage == "privacy":
-                self.stage = "place"
+            if self.stage == "ready":
+                self._begin_turn(self.clock())
             elif self.stage == "place":
                 self.fleets[p].append(self.preview())
                 self.anchor = None
@@ -131,14 +134,11 @@ class DeepSignal:
                 else:
                     self.events.append("lock")
                     self.vertical = False
-                    if p == 0:
-                        self.current = 1
-                        self.stage = "privacy"
-                    else:
-                        self._begin_turn(self.clock())
+                    self.current = 1-p
+                    if p == 1:
+                        self.stage = "ready"
 
     def _begin_turn(self, mono):
-        self.current = 1 - self.current
         self.stage = "swarm"
         self.turn_at = mono
         self.zone = 0
@@ -187,19 +187,20 @@ class DeepSignal:
                 self.over = True
                 self.events.append("win")
             elif self.result == "miss":
+                self.current = 1 - self.current
                 self._begin_turn(mono)
             else:
                 self.stage = "aim"
 
     def pad_color(self, idx, mono):
         p = self.current
-        if self.stage == "privacy":
+        if self.stage == "ready":
             return OCEAN
         if self.stage == "place":
             if idx in self.preview():
                 if self.overlaps():
-                    return SUNK
-                pulse = 0.7 + 0.28 * math.sin(7 * mono)
+                    return RED
+                pulse = 0.7 + 0.28 * math.sin(7 * mono / SLOWDOWN)
                 return tuple(int(v*pulse) for v in FLEET[p])
             return FLEET[p] if any(idx in s for s in self.fleets[p]) else OCEAN
         if self.stage == "flight" and idx == self.target:
@@ -208,7 +209,7 @@ class DeepSignal:
         history = self._history_color(idx, mono)
         if self.stage == "swarm":
             age = max(0, mono - self.turn_at)
-            head = min(len(RIM)-2, int(age * 10))
+            head = min(len(RIM)-2, int(age * 10 / SLOWDOWN))
             pair = (RIM[head], RIM[head+1])
             moving = idx in pair or 15-idx in pair
             color = FLEET[1-p] if moving else OCEAN
@@ -219,8 +220,8 @@ class DeepSignal:
         # Light every untargeted pad in the sector equally, including empty sea.
         if self.stage == "aim" and self.highlight_at is not None and sector(idx) == self.zone:
             age = mono - self.highlight_at
-            if 0 <= age < 2.4:
-                strength = min(1, (2.4-age)*2)
+            if 0 <= age < SONAR_DURATION:
+                strength = min(1, (SONAR_DURATION-age) / (0.5 * SLOWDOWN))
                 return tuple(base + round((peak-base)*strength)
                              for base, peak in zip(OCEAN, SONAR))
         return OCEAN
@@ -231,13 +232,11 @@ class DeepSignal:
             return OCEAN
         if result == "miss":
             return MISS
-        # A damaged half keeps blinking. On sinking, flash both halves
-        # together before leaving them solid red. Never light an unhit half.
-        if result == "sunk" and not (self.stage == "impact" and
-                                     self.result == "sunk" and idx in self._ship()):
-            return SUNK
+        color = FLEET[1-self.current]
+        if result == "sunk":
+            return color
         age = max(0, mono - self.launched - FLIGHT)
-        return FLEET[1-self.current] if int(age / BLINK) % 2 == 0 else SUNK
+        return color if int(age / BLINK) % 2 == 0 else RED
 
     def _untried(self):
         return {i for i in range(16)
@@ -245,13 +244,15 @@ class DeepSignal:
 
     def cue(self, mono):
         p = self.current
-        if self.stage == "privacy":
-            return Cue(f"P{2-p} look away!", f"P{1+p} press READY", "Private setup", 0, "doze")
+        if self.stage == "ready":
+            return Cue("Both can look!", "Press READY", "", 0, "wink")
         if self.stage == "place":
             color = COLORS[p]
             if self.overlaps():
                 return Cue("Ships overlap", "Move or rotate", "", 0, "bonk")
             if self.anchor is None:
+                if not self.fleets[p]:
+                    return Cue(f"P{2-p} look away!", f"{color}: tap a pad", "", 0, "doze")
                 return Cue("Tap a blue pad", f"{color} fleet", "", 0, "look")
             return Cue("Tap to move", "LOCK hides fleet" if self.fleets[p] else "PLACE to confirm",
                        "", 0)
@@ -274,7 +275,8 @@ class DeepSignal:
         """Return False to use the standard robot or final scoreboard."""
         if self.stage in ("flight", "impact"):
             elapsed = self.clock() - self.launched
-            seascape.draw(c, half, elapsed, FLIGHT, self._ship() is not None,
+            seascape.draw(c, half, elapsed / SLOWDOWN, FLIGHT / SLOWDOWN,
+                          self._ship() is not None,
                           self.result if self.stage == "impact" else None, small)
             return True
         if half == 0 or self.over:
@@ -283,15 +285,15 @@ class DeepSignal:
             if label:
                 ui.badge(c, x+2, 0, 60, label, small)
         p = self.current
-        if self.stage in ("privacy", "swarm"):
-            if self.stage == "privacy":
-                message, detail = "Hide your fleet", "Two ships, two pads each"
+        if self.stage in ("ready", "swarm"):
+            if self.stage == "ready":
+                message, detail = "Fleets locked", "Player 1 fires first"
             else:
                 message = f"P{p+1} to fire"
                 detail = f"Sunk   P1 {self.scores[0]}    P2 {self.scores[1]}"
             ui.label(c, 0, 16, 256, message, big, "center")
             ui.label(c, 0, 38, 256, detail, small, "center")
-            seascape.waves(c, 0, 57, self.clock())
+            seascape.waves(c, 0, 57, self.clock() / SLOWDOWN)
         elif self.stage == "place":
             ui.label(c, 64, 2, 128, f"Ship {len(self.fleets[p])+1} of 2", small, "center")
             ui.label(c, 0, 18, 256, "Vertical" if self.vertical else "Horizontal", big, "center")
