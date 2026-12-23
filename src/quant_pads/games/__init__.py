@@ -7,7 +7,8 @@ of the Hyprland machinery as Jam is.
 The shell owns the frame: group buttons pick the game (one per slot,
 quality over quantity — empty slots stay dark and inert rather than
 filler), PLAY starts and resets, jog enters the player count with
-jog-click/ENTER as confirm, a robot host and live scores. The games themselves are small state machines behind a
+jog-click/ENTER as confirm. The screens show the host and scores.
+The games themselves are small state machines behind a
 narrow interface (start/on_pad/tick/pad_color/phase/cue) — adding one is
 a new module plus one registry line, no shell surgery.
 """
@@ -17,7 +18,7 @@ import threading
 import time
 
 from .. import lcd, robot, ui
-from . import gopher, memory, tictactoe
+from . import gopher, memory, starfall, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
     from .. import engine, synth    # no numpy -> silent games, not dead ones
@@ -30,6 +31,7 @@ GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
     2: (tictactoe.TicTacToeGame, (230, 90, 0)),  # C: tic-tac-toe — orange
+    3: (starfall.StarfallGame, (0, 190, 155)),  # D: starfall — teal
 }
 
 
@@ -198,9 +200,10 @@ class GamesMode:
 
     def update_pads(self) -> None:
         mono = time.monotonic()
+        game = self._game
         for i in range(16):
-            if self._state in ("running", "over") and self._game:
-                self.dev.set_pad_rgb(i, *self._game.pad_color(i, mono))
+            if game is not None:
+                self.dev.set_pad_rgb(i, *game.pad_color(i, mono))
             else:
                 # clean dark board in setup — the palette parade was
                 # tried and rejected on hardware: too bright, and a
@@ -298,7 +301,7 @@ class GamesMode:
         game = self._game
         if self._state == "setup" or game is None:
             self._host(c, t, "wink" if t % 4 < 0.5 else "")
-            ui.label(c, 96, 2, 158, "A-C  Pick game", f, "center")
+            ui.label(c, 96, 2, 158, "A-D  Pick game", f, "center")
             ui.label(c, 96, 16, 158, f"JOG   Players  {self._players}", f, "center")
             if getattr(cls, "WANTS_TARGET", False):
                 detail = f"KNOB 1  Win at {self._target}"
@@ -341,6 +344,6 @@ class GamesMode:
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
-                [("A-C", "Pick a game"), ("JOG", "Players / start"),
+                [("A-D", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
         ui.keys(c, self.font_s, rows)
