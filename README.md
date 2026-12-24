@@ -11,7 +11,7 @@ group buttons, jog wheel and encoders onto your desktop:
 - the **jog wheel** cycles every open window and clicks to close —
   once nothing is left open, a click shuts the machine down,
 - the **8 knobs** move windows, set volume and dim the unit,
-- the **two LCDs** show system stats and a little robot that tells you
+- the **two LCDs** show system stats and a terminal that tells you
   what your AI agents are doing,
 - and `CONTROL` flips the whole unit into **Hypr Audio** mode —
   a parametric EQ on the knobs, a realtime spectrum on the pads, a
@@ -22,19 +22,20 @@ module, so porting to another compositor or binding different actions
 is straightforward — see *Customization*.
 
 Press **CONTROL** to cycle modes or **SHIFT + CONTROL** to go back.
-Each switch plays a 1.5-second cartoon across both screens. You can
-start playing or switch again while the robot is still on stage.
+Each 1.5-second transition shows a wireframe cube for Control,
+a stereo scope for Audio, pad impulses for Jam or a grid tunnel for Games.
+You can play or switch again immediately.
 
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
 
-On startup or USB reconnect, falling bits build the Agent while blue
+On startup or USB reconnect, falling bits reveal a terminal while blue
 lights run down the pads and ripple back out from the center. A pad,
 button or encoder takes over immediately. On a normal service stop,
-the Agent waves goodbye, the pads pulse red and both displays shrink
-to a dot. The controller clears the screens and LEDs and switches off
-both backlights before closing the device.
+the screens show `EXIT 0` and a checkmark. Cyan light drains from the
+pads as both displays shrink to a dot. The controller clears the screens
+and LEDs and switches off both backlights before closing the device.
 
-![The Agent arrives and waves goodbye on both LCDs, alongside the 16 pads](examples/power.gif)
+![Startup and shutdown on both LCDs, alongside the 16 pads](examples/power.gif)
 
 ## Motivation
 
@@ -141,13 +142,13 @@ everything else is dimmed.
   seconds. The VRAM percentage covers all reporting cards on every page.
   Memory uses MiB (M) and GiB (G). With one or no GPU readings, you also
   get network and disk rates. Their bars scale to recent peaks.
-- **Right LCD** — the workspace robot types while an agent works
-  and throws its hands up when work ends. While idle it follows the
-  controls you touch, winks, tries on sunglasses or takes a nap. Its
-  visor can also type a command, stream binary digits or draw a Git
-  branch merging into main. A single agent gets a status, name and caption.
-  Multiple agents share the space as a list. Other workspaces show
-  window titles. The robot naps on an empty workspace.
+- **Right LCD** — a terminal inside a chip scrolls code while an agent
+  works and shows a checkmark when the workspace returns to idle.
+  Touch a control to move the crosshair. Idle animations type a command,
+  stream binary digits, trace a waveform or draw a Git merge.
+  A single agent gets a status, name and caption. Multiple agents share
+  the space as a list. Other workspaces show window titles or a blinking
+  prompt when empty.
 
 ![MK2 agent display animation](examples/agent.gif)
 
@@ -383,7 +384,7 @@ game only earns its slot by making great use of the hardware.
   Tic-Tac-Toe, exactly 2 for SHIPS). During a game, turning
   the jog adjusts system volume at the same sensitivity as Audio and Jam.
   Clicking the jog still acts like PLAY.
-- **During play** the robot on the left calls the next move. The right
+- **During play** the left screen calls the next move. The right
   screen highlights the active player and tracks progress and scores.
   Memory names the exposed color and counts attempts, so solo players
   can try to beat their last run. Gopher shows consecutive successful
@@ -397,7 +398,7 @@ game only earns its slot by making great use of the hardware.
 
 ### SHIPS · Group E
 
-Press **PLAY**. The robot tells the other player to look away. Use the
+Press **PLAY**. A lock icon and prompt tell the other player to look away. Use the
 lit keys above the right screen for the actions shown directly below them.
 Player 1 owns the **orange** fleet and player 2 owns the **cyan** fleet.
 Both boards use dark blue water.
@@ -465,7 +466,7 @@ matches `agent_comms`/`agent_classes`. A `--app` browser window
 window titles.
 
 The pad turns red when **any** agent on the workspace is working. It
-returns to blue when all are idle. The robot uses the same decision.
+returns to blue when all are idle. The terminal uses the same decision.
 
 - **Codex** follows turn starts, completions and interruptions in the
   session files held open by each process. One running turn keeps the

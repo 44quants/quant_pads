@@ -225,6 +225,8 @@ def load_font(max_height: int | None = None) -> Font:
 
 
 LOGO_FONT = {
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
     "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
     "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
     "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
@@ -250,21 +252,12 @@ LOGO_FONT = {
 
 def logo_text(c: lcd.Canvas, s: str, x: int, y: int,
               sx: int = 6, sy: int = 4) -> None:
-    """Chunky scaled-up pixel letters with a slight italic lean and a
-    per-letter bounce — reads 'graffiti' at 1bpp."""
+    """Fixed-pitch block letters for the power and mode titles."""
     for i, ch in enumerate(s):
-        g = LOGO_FONT.get(ch)
-        if g is None:
-            x += 3 * sx
-            continue
-        bounce = (i % 2) * 2
-        for row, bits in enumerate(g):
-            lean = (6 - row) // 2
-            for col, b in enumerate(bits):
-                if b == "1":
-                    c.fill_rect(x + col * sx + lean, y + row * sy + bounce,
-                                sx, sy)
-        x += 6 * sx + 2
+        for row, bits in enumerate(LOGO_FONT.get(ch, ())):
+            for col, bit in enumerate(bits):
+                if bit == "1":
+                    c.fill_rect(x + (6*i + col)*sx, y + row*sy, sx, sy)
 
 
 def display_text(text: str) -> str:

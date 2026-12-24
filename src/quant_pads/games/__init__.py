@@ -17,7 +17,7 @@ import math
 import threading
 import time
 
-from .. import hypr, lcd, robot, ui
+from .. import hypr, lcd, console, ui
 from . import deep_signal, gopher, memory, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
@@ -296,7 +296,7 @@ class GamesMode:
 
     def _host(self, c, t, gesture=""):
         mode = gesture if gesture in ("active", "relief") else "idle"
-        robot.draw(c, mode, t, gesture, t % 1, 3)
+        console.draw(c, mode, t, gesture)
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
         cls = self._game_cls()
@@ -304,7 +304,7 @@ class GamesMode:
         game = self._game
         if game is None or self._state == "setup":
             ui.header(c, f, f"{chr(65+self._slot)}  {cls.name}", "RULES")
-            robot.stamp(c, 205, 13, cls.ICON)
+            console.stamp(c, 205, 13, cls.ICON)
             for i, line in enumerate(cls.rules):
                 ui.label(c, 4, 14 + i*10, 198, line, f)
             return
@@ -315,7 +315,7 @@ class GamesMode:
             title = game.name
             action = game.phase()[0] if game.players > 1 else "Round complete!"
             hint = "PLAY for setup"
-            gesture = "shades" if t % 4 < 1 else "relief"
+            gesture = "relief"
         else:
             with self._lock:
                 cue = game.cue(time.monotonic())
@@ -331,7 +331,7 @@ class GamesMode:
         f = self.font_s
         game = self._game
         if self._state == "setup" or game is None:
-            self._host(c, t, "wink" if t % 4 < 0.5 else "")
+            self._host(c, t)
             ui.label(c, 96, 2, 158, "AB,EF  Pick game", f, "center")
             fixed = getattr(cls, "PLAYERS_MIN", 1) == getattr(cls, "PLAYERS_MAX", 4)
             count = f"{cls.PLAYERS_MIN} players only" if fixed else f"JOG   Players  {self._players}"
@@ -344,8 +344,7 @@ class GamesMode:
                     x = 119 + 30*i
                     if i < (cls.PLAYERS_MIN if fixed else self._players):
                         c.fill_rect(x, 30, 20, 10)
-                        for dx in (4, 13):
-                            c.fill_rect(x+dx, 33, 3, 4, False)
+                        c.fill_rect(x+3, 36, 14, 2, False)
                     else:
                         c.frame_rect(x, 30, 20, 10)
             ui.badge(c, 96, 49, 158, "PLAY / ENTER  Go", f)
@@ -355,7 +354,8 @@ class GamesMode:
             return
         if game.over:
             for x in (10, 238):
-                robot.stamp(c, x, 6, robot.STAR)
+                for i in range(3):
+                    c.fill_rect(x + i*4, 6, 2, 9)
             final = getattr(game, "summary", "FINAL SCORES")
             ui.label(c, 24, 2, 208, final, self.font, "center")
             c.fill_rect(4, 23, 248, 1)

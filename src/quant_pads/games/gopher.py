@@ -34,42 +34,8 @@ GOLD = ((255, 200, 0), 0.7, 5, 5)
 BOMB = ((230, 0, 0), 1.3, -2, 10)
 CAST = (GREEN, BLUE, GOLD, BOMB)
 
-# the gopher icon: Go-mascot inspired — giant wide-set eyes dominate
-# the face, blob body, feet peeking, ear bumps peeking over the crown
-# (side-placed ears read as horns; ears must overlap the crown itself).
-# Solid blob with carved features: at 1bpp the silhouette carries
-GOPHER_ICON = (
-    ".....###........###.....",
-    "....#####......#####....",
-    "....################....",
-    ".....##############.....",
-    "....################....",
-    "...###...######...###...",
-    "...##.....####.....##...",
-    "..##.......##.......##..",
-    "..##...##..##...##..##..",
-    "..##...##..##...##..##..",
-    "..###.....####.....###..",
-    "..####...######...####..",
-    "...##################...",
-    "...########..########...",
-    "....################....",
-    ".....######.#.#####.....",
-    "....################....",
-    "....################....",
-    "....################....",
-    "....################....",
-    "....################....",
-    ".....##############.....",
-    "......############......",
-    "....################....",
-    "....#####......#####....",
-)
-
-
 class GopherGame:
     name = "GOPHER"
-    # The rules badge has room for a pair of paws and two buck teeth.
     ICON = icons.GOPHER
     rules = (
         "Hit the lit pads",
@@ -92,7 +58,7 @@ class GopherGame:
 
     def cue(self, mono):
         if self.stage == "ready":
-            return Cue("Tap any pad", "When ready", "45 seconds each", 1, "wink")
+            return Cue("Tap any pad", "When ready", "45 seconds each", 1, "ok")
         if self.stage == "countdown":
             left = max(0, COUNTDOWN_S - (mono - self._stage_at))
             return Cue("Get ready", "Avoid red", f"Ready in {max(1, math.ceil(left))}",
@@ -147,8 +113,8 @@ class GopherGame:
             self.scores[self.current] += pts
             self.feedback_until = mono + 0.5
             self.streak = self.streak + 1 if pts > 0 else 0
-            self.feedback = (("Green +1", "wink"), ("Blue +2", "wink"),
-                             ("Gold +5!", "relief"), ("Bomb -2", "bonk"))[ti]
+            self.feedback = (("Green +1", "ok"), ("Blue +2", "ok"),
+                             ("Gold +5!", "relief"), ("Bomb -2", "error"))[ti]
             if pts < 0:
                 self._bomb_until = mono + BOMB_FLASH_S
                 self.events.append("bomb")

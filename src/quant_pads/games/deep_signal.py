@@ -245,21 +245,21 @@ class DeepSignal:
     def cue(self, mono):
         p = self.current
         if self.stage == "ready":
-            return Cue("Both can look!", "Press READY", "", 0, "wink")
+            return Cue("Both can look!", "Press READY", "", 0, "ok")
         if self.stage == "place":
             color = COLORS[p]
             if self.overlaps():
-                return Cue("Ships overlap", "Move or rotate", "", 0, "bonk")
+                return Cue("Ships overlap", "Move or rotate", "", 0, "error")
             if self.anchor is None:
                 if not self.fleets[p]:
-                    return Cue(f"P{2-p} look away!", f"{color}: tap a pad", "", 0, "doze")
+                    return Cue(f"P{2-p} look away!", f"{color}: tap a pad", "", 0, "locked")
                 return Cue("Tap a blue pad", f"{color} fleet", "", 0, "look")
             return Cue("Tap to move", "LOCK hides fleet" if self.fleets[p] else "PLACE to confirm",
                        "", 0)
         if self.stage == "swarm":
-            return Cue(f"Hunt {COLORS[1-p]}!", "Watch the pads", "", 0, "wink")
+            return Cue(f"Hunt {COLORS[1-p]}!", "Watch the pads", "", 0, "ok")
         if self.warning:
-            return Cue(self.warning, "Tap a blue pad", "", 0, "bonk")
+            return Cue(self.warning, "Tap a blue pad", "", 0, "error")
         hint = f"Hunt {COLORS[1-p]}"
         return Cue("Tap blue to fire", hint, "", 0, "look")
 
@@ -272,7 +272,7 @@ class DeepSignal:
         return f"PLAYER {self.current+1}", [self.cue(self.clock()).action]
 
     def draw_panel(self, c, half, small, big):
-        """Return False to use the standard robot or final scoreboard."""
+        """Return False to use the standard console or final scoreboard."""
         if self.stage in ("flight", "impact"):
             elapsed = self.clock() - self.launched
             seascape.draw(c, half, elapsed / SLOWDOWN, FLIGHT / SLOWDOWN,

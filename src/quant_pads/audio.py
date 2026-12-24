@@ -30,7 +30,7 @@ import threading
 import time
 import tomllib
 
-from . import eq, hypr, lcd, mpris, robot, spectrum, ui
+from . import eq, hypr, lcd, mpris, console, spectrum, ui
 
 BUTTONS_PATH = os.path.expanduser(
     "~/.config/quant_pads/audio_buttons.toml")
@@ -523,7 +523,7 @@ class AudioMode:
         f = self.font_s
         meta = self._meta
         if not meta:
-            robot.head(c, 46, 18, "idle", t, "shades", 0.5)
+            console.draw(c, "idle", t, "standby")
             ui.label(c, 96, 13, 158, "NO PLAYER", self.font)
             ui.label(c, 96, 39, 158, "Start a track", f)
             return

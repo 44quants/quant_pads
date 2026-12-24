@@ -528,7 +528,7 @@ transform cost several-fold (this mistake was made twice).
 - Test from the first frame with the splash and normal LCD rendering
   running alongside the mixer. An audio-only test missed this. The static
   logo used to cost 18 ms per frame and caused 20 ms delivery gaps.
-  `splash.prepare()` now renders both LCDs for all four cartoons once
+  `splash.prepare()` now renders both LCDs for all four transitions once
   before playback. Index by elapsed time since the switch so rapid
   changes restart the animation. Keep Jam's thread switch interval below
   the 4 ms prefill. Restore it on exit or a failed start.
@@ -609,3 +609,9 @@ transform cost several-fold (this mistake was made twice).
   had a maximum observed input gap of 1.91 ms. Pause writes after
   50 ms of silence and invalidate both panels and all LEDs on recovery.
   The farewell still needs writes after the reader stops.
+
+## LCD visual style
+
+- Use terminal and instrument graphics. Keep hearts off both screens and
+  pads, including negative space in game icons. The 96px console is shared
+  by Control, Audio and Games. Only Control tracks the touched side.

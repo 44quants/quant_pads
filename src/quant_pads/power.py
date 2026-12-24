@@ -4,8 +4,7 @@
 from functools import cache
 import math
 
-from . import lcd, robot
-from .splash import _disc, _line
+from . import console, lcd
 
 FPS = 15
 BOOT = 30
@@ -28,60 +27,36 @@ def _assemble(c, f, seed):
             y = (key + f * (3 + key % 4) - bit * 9) % 94 - 12
             if y + 6 <= edge:
                 digit = (key * 7 + bit * 3 + f // 3) % 2
-                robot.stamp(c, col * 8 + 2, y, _BITS[digit])
+                console.stamp(c, col * 8 + 2, y, _BITS[digit])
         if 0 < edge < 64:
             c.fill_rect(col*8, edge-1, 7, 2)
 
 
 def _badge(c, f, bye):
     if bye:
-        lcd.logo_text(c, "BYE", 66, 13, 7, 5)
-        for side in (-1, 1):
-            x = 128 + side * 88
-            y = 31 + round(3 * math.sin(f*0.65 + side))
-            for row, bits in enumerate(robot.HEART):
-                for i, dot in enumerate(bits):
-                    if dot == "#":
-                        c.fill_rect(x - 13 + 2*i, y - 10 + 2*row, 2, 2)
+        lcd.logo_text(c, "EXIT 0", 23, 14, 6, 5)
     else:
-        lcd.logo_text(c, "QUANT PADS", 6, 17, 4, 4)
-    for y in (6, 56):
+        lcd.logo_text(c, "QUANT PADS", 10, 18, 4, 4)
+    for y in (5, 57):
+        c.fill_rect(10, y, 236, 1)
         for side in (-1, 1):
-            for i in range(3):
-                x = 128 + side * (9 + i * 9)
-                c.fill_rect(x-2, y-1, 5, 4)
-            x = 15 if side < 0 else 163
-            c.fill_rect(x, y, 78, 1)
-            c.fill_rect(x + (f*5 if side > 0 else -f*5) % 70, y-1, 8, 3)
+            d = (f if bye else BOOT-1-f) * 112 // (16 if bye else BOOT-1)
+            c.fill_rect(124 + side*(112-d), y-2, 8, 5)
 
 
 def _agent(c, f, bye):
-    if bye:
-        robot.draw(c, "idle", 1 + f/FPS, "wave", f/16, 0, offset=82)
-        return
-    x = 128
-    y = 12 + round(1.5 * math.sin(f * 0.5))
-    # Small armoured torso with an inset power light.
-    c.fill_rect(x-18, y+36, 37, 14)
-    c.fill_rect(x-21, y+39, 43, 9)
-    c.fill_rect(x-13, y+38, 27, 10, False)
-    c.fill_rect(x-7, y+41, 15, 4)
-    for side in (-1, 1):
-        hx = x + side * 31
-        _line(c, x+side*20, y+40, hx, y+44, 4)
-        _disc(c, hx, y+44, 6)
-        c.fill_rect(hx-3, y+43, 7, 2, False)
-    gesture = "wink" if 22 <= f <= 25 else ""
-    robot.head(c, x, y, "idle", 1 + f/FPS, gesture, f/BOOT, 0)
-    # Pairs of stars wink in sequence as the last bits settle.
-    for side in (-1, 1):
-        for i in range(4):
-            sx = 128 + side * (78 + i*11)
-            sy = 9 + (i*29 + side*8) % 45
-            if (f + i*3) % 11 < 5:
-                robot.stamp(c, sx-3, sy-3, robot.STAR)
-            else:
-                c.fill_rect(sx, sy, 2, 2)
+    chip = lcd.Canvas()
+    console.draw(chip, "idle", f/FPS, "ok" if bye else "shell", f/BOOT)
+    for row in range(64):
+        base = row * lcd.ROW_BYTES
+        c.buf[base+10:base+22] = chip.buf[base:base+12]
+    for i in range(5):
+        y = 16 + 8*i
+        for side in (-1, 1):
+            x = 128 + side*85
+            c.fill_rect(x-33, y, 67, 1)
+            d = (f*5 + i*13) % 58
+            c.fill_rect(x + side*(d-29 if bye else 29-d)-4, y-2, 9, 5)
 
 
 def _pads(f, bye):
@@ -89,11 +64,10 @@ def _pads(f, bye):
         row, col = divmod(i, 4)
         radius = math.hypot(row-1.5, col-1.5)
         if bye:
-            # Heartbeat, then pull the light back into the centre.
-            lit = ("1001", "1111", "1111", "0110")[row][col] == "1"
-            level = (0.65 + 0.35*math.cos(f*math.pi/4)) if lit else 0.04
-            level *= max(0, min(1, (22 - f - 2*radius)/5))
-            yield (110*level, 5*level, 30*level)
+            # Drain the cyan scan inwards, in sync with the CRT collapse.
+            age = f - (1.5 - abs(col-1.5))*3 - row
+            level = max(0, 1 - abs(age-9)/7) * min(1, (BYE-1-f)/4)
+            yield (30*level**3, 110*level**2, 125*level)
         elif f < 17:
             age = ((f - (2, 5, 0, 3)[col]) % 10) - row*1.6
             level = max(0, 1 - abs(age-0.5)/3.2)
