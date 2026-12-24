@@ -703,6 +703,50 @@ class KnobEditTest(unittest.TestCase):
         j.on_encoder(7, 2)
         self.assertEqual(j._gain_db[0][4], 1)
 
+    def test_erase_restores_only_active_kit(self):
+        j = make_jam()
+        j.on_encoder(7, 4)
+        master = j.engine.master
+        j.on_button("display7", True)
+        for group in ("group_b", "group_a"):
+            j.on_button(group, True)
+            for pad in range(16):
+                j._last_hit_pad = pad
+                for knob in range(1, 8):
+                    j.on_encoder(knob, -4 if knob == 7 else 4)
+        j.on_button("display8", True)
+        j.on_button("erase", True)
+        j.on_button("erase", False)
+        j.update_buttons()
+        j.dev.set_button_led.assert_any_call("erase", 35)
+        self.assertTrue(all(j._edits[0]))
+        j.on_button("erase", True)
+        self.assertFalse(any(j._edits[0]))
+        self.assertEqual(j._gain_db[0], [0.0]*16)
+        self.assertEqual(j._gains[0], [p["gain"] for p in kits.KITS[0]["pads"]])
+        self.assertTrue(all(j._edits[1]))
+        self.assertEqual(j._gain_db[1], [-2.0]*16)
+        self.assertEqual(j.engine.master, master)
+        self.assertEqual(j._pinned, 15)
+        self.assertTrue(j._gain_mode)
+
+    def test_erase_expires_and_cancels_on_edits_or_kit_change(self):
+        j = make_jam()
+        j._last_hit_pad = 0
+        j.on_encoder(1, 2)
+        with mock.patch.object(jam.time, "monotonic", return_value=10) as clock:
+            j.on_button("erase", True)
+            clock.return_value = 12.1
+            j.on_button("erase", True)
+            self.assertIn("tune", j._edits[0][0])
+            j.on_encoder(6, 1)
+            j.on_button("erase", True)
+            self.assertIn("pan", j._edits[0][0])
+            j.on_button("group_b", True)
+            j.on_button("group_a", True)
+            j.on_button("erase", True)
+            self.assertIn("tune", j._edits[0][0])
+
     def test_tune_edit_scales_voice_kwargs(self):
         j = make_jam()
         j._last_hit_pad = 12          # kick

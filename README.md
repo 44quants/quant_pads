@@ -306,11 +306,16 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   per kit and physical pad, even for mirrored sounds. They last until
   the service restarts. The jog controls system volume and knob 8 dims
   and locks the unit.
+- **Tap ERASE twice within two seconds** to restore the current kit.
+  The first tap lights ERASE and shows the kit letter. The second
+  restores all 16 pads, including tuning, pan and gain. To cancel,
+  let the light go out. Switching kits or editing a pad cancels too.
+  Other kits, master drive, velocity mode and pinning stay as they were.
 - **Left LCD** shows the kit, velocity mode, knob 7 mode and pad map.
   Turning a knob briefly shows the parameter and value. Hold **SHIFT**
-  for screen button actions along the top and current knob assignments
-  along the bottom. The live pad map highlights strikes and marks the
-  edit target.
+  for a quick guide across both screens. The top labels show what
+  pressing each button does. The bottom labels show what each knob
+  currently adjusts.
   **Right LCD** — a phosphor-persistence
   oscilloscope of the master bus with auto-gain (you *see* the kick
   waveform you just struck) plus a stereo peak strip.

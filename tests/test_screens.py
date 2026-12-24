@@ -155,17 +155,37 @@ class PanelTest(unittest.TestCase):
             j.draw_info(c, 0)
             self.assertEqual(c.labels[:8], ["Reset 1", "Tune", "Reset 2", "Decay",
                                             "Reset 3", "Attack", "Reset 4", "Snappy"])
-            self.assertEqual(c.labels[8:], [kits.pad_label(0, i) for i in range(16)])
+            self.assertEqual(c.labels[8:], [
+                "Pad 13 stays selected" if active else "A-H pick a kit. Hit a pad.",
+                "Shape sound with knobs 1-6", "Button above resets its knob",
+                "ERASE twice resets kit A"])
+            self.assertFalse(any("~" in label for label in c.labels))
             c = CheckedCanvas()
             j.draw_info(c, 1)
             self.assertEqual(c.labels[:4], ["Reset 5", "Drive", "Reset 6", "Pan"])
             self.assertEqual(c.labels[4:8], ["Master", "Gain", "Unpin", "Dim/Lk"]
                              if active else ["Gain", "Master", "Pin pad", "Dim/Lk"])
+            self.assertFalse(any("~" in label for label in c.labels))
+            self.assertIn("Turn 7 for pad volume" if active else "Press 7 for pad volume",
+                          c.labels)
             if active:
                 self.assertIn("P13  GAIN  -6.0 dB", c.labels)
             j.on_button("display8", True)
             j.on_button("display7", True)
             j.on_encoder(7, -12)
+
+    def test_jam_reset_prompts(self):
+        j = jam.JamMode(DEV, SMALL, BIG)
+        for expected, peek in [("ERASE again resets A", "Press ERASE to reset kit A"),
+                               ("Kit A restored", "Kit A restored")]:
+            j.on_button("erase", True)
+            j.on_button("erase", False)
+            c = CheckedCanvas()
+            j.draw_left(c, 0)
+            self.assertIn(expected, c.labels)
+            c = CheckedCanvas()
+            j.draw_info(c, int(expected == "Kit A restored"))
+            self.assertIn(peek, c.labels)
 
     def test_jam_knob_readout_and_scope(self):
         j = jam.JamMode(DEV, SMALL, BIG)

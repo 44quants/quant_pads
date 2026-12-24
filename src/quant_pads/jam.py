@@ -144,6 +144,7 @@ class JamMode:
         self._last_hit_pad = -1
         self._pinned = -1
         self._gain_mode = False
+        self._erase_until = 0.0
         # Mirrored pads share presets. Cache absolute gains separately so
         # the HID strike path only needs a lookup, even for edited pads.
         self._gain_db = [[0.0] * 16 for _ in kits.KITS]
@@ -191,6 +192,7 @@ class JamMode:
             self._switch_interval = None
 
     def exit(self) -> None:
+        self._erase_until = 0.0
         try:
             self.engine.stop()
         finally:
@@ -515,9 +517,27 @@ class JamMode:
             return "Gain: hit a pad"
         return f"P{maschine.PAD_LABELS[pad]}  GAIN  {self._gain_db[self._kit][pad]:+.1f} dB"
 
+    def _erase_kit(self):
+        now = time.monotonic()
+        if now >= self._erase_until:
+            self._erase_until = now + 2.0
+            return
+        self._erase_until = 0.0
+        kit = self._kit
+        pads = kits.KITS[kit]["pads"]
+        self._edits[kit] = [{} for _ in pads]
+        self._gain_db[kit] = [0.0] * len(pads)
+        self._gains[kit] = [p["gain"] for p in pads]
+        self._feedback(f"Kit {chr(65+kit)} restored")
+
     def on_button(self, name: str, down: bool) -> None:
         if not down:
             return
+        if name == "erase":
+            self._erase_kit()
+            return
+        if name != "shift":
+            self._erase_until = 0.0
         if name.startswith("group_"):
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
@@ -553,6 +573,7 @@ class JamMode:
             # omarchy script -> OSD, like the keyboard's keys
             self._vol_acc += delta * 0.6
             return
+        self._erase_until = 0.0
         pad = self._target()
         if idx == 7 and self._gain_mode:
             if pad >= 0:
@@ -674,7 +695,8 @@ class JamMode:
         self.dev.set_button_led("pad_mode",
                                 35 if self._padmode == "fix" else 0)
         # App shares the active player's PLAY LED with Control.
-        for name in ("rec", "erase", "restart", "grid"):
+        self.dev.set_button_led("erase", 35 if time.monotonic() < self._erase_until else 0)
+        for name in ("rec", "restart", "grid"):
             self.dev.set_button_led(name, 0)
         for i in range(1, 7):
             self.dev.set_button_led(f"display{i}", 0)
@@ -701,16 +723,17 @@ class JamMode:
         ui.label(c, 69, 20, 183, kits.KITS[self._kit]["name"], self.font)
         c.fill_rect(69, 40, 184, 1)
         pad = self._target()
-        if self._edit_text and time.monotonic() - self._edit_flash < 2:
+        if time.monotonic() < self._erase_until:
+            ui.badge(c, 68, 47, 186, f"ERASE again resets {chr(65+self._kit)}", f)
+        elif self._edit_text and time.monotonic() - self._edit_flash < 2:
             ui.badge(c, 68, 47, 186, self._edit_text, f)
         elif pad >= 0:
             target = "PIN" if self._pinned >= 0 else "PAD"
             db = self._gain_db[self._kit][pad]
-            level = f" {db:+.1f}dB" if db or self._gain_mode else ""
             ui.label(c, 69, 49, 184,
-                     f"{target} {maschine.PAD_LABELS[pad]:02d} {kits.pad_label(self._kit, pad)}{level}", f)
+                     f"{target} {maschine.PAD_LABELS[pad]:02d}  Gain {db:+.1f}dB", f)
         else:
-            c.text(69, 49, "SHIFT  Pad map", f)
+            c.text(69, 49, "Hold SHIFT for help", f)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
         """Scope with persistent peaks. Pack whole rows in NumPy so dense
@@ -744,30 +767,35 @@ class JamMode:
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         f = self.font_s
-        buttons = [f"Reset {i}" for i in range(1, 7)]
-        buttons.extend(["Master" if self._gain_mode else "Gain",
-                        "Unpin" if self._pinned >= 0 else "Pin pad"])
-        knobs = [name.title() for name in _KNOB_PARAMS.values()]
-        knobs.extend(["Gain" if self._gain_mode else "Master", "Dim/Lk"])
-        start = half * 4
-        ui.rails(c, f, buttons[start:start+4], knobs[start:start+4])
         pad = self._target()
+        kit = chr(65+self._kit)
+        now = time.monotonic()
         if half == 0:
-            for i, level in enumerate(self._flash):
-                x, y = i%4*64, 13 + i//4*9
-                hot = level > 0.15
-                if hot:
-                    c.fill_rect(x+1, y, 62, 9)
-                if i == pad:
-                    c.fill_rect(x+2, y+1, 3, 6, not hot)
-                ui.label(c, x+5, y, 54, kits.pad_label(self._kit, i), f, "center", not hot)
-            return
-        mode = "DynVel" if self._padmode == "dyn" else "FixVel"
-        ui.label(c, 2, 14, 252, f"{mode}   A-H Kits   Jog Vol", f, "center")
-        if self._edit_text and time.monotonic() - self._edit_flash < 2:
-            text = self._edit_text
+            buttons = [f"Reset {i}" for i in range(1, 5)]
+            knobs = ["Tune", "Decay", "Attack", "Snappy"]
+            reset = f"ERASE twice resets kit {kit}"
+            if now < self._erase_until:
+                reset = f"Press ERASE to reset kit {kit}"
+            lines = [
+                "A-H pick a kit. Hit a pad." if self._pinned < 0
+                else f"Pad {maschine.PAD_LABELS[pad]} stays selected",
+                "Shape sound with knobs 1-6",
+                "Button above resets its knob",
+                reset,
+            ]
         else:
-            text = self._gain_text(pad)
-        ui.label(c, 2, 26, 252, text, f, "center")
-        target = "Pinned" if self._pinned >= 0 else "Last hit"
-        ui.label(c, 2, 38, 252, f"{target}   Master drv {self._drive:.2f}x", f, "center")
+            buttons = ["Reset 5", "Reset 6", "Master" if self._gain_mode else "Gain",
+                       "Unpin" if self._pinned >= 0 else "Pin pad"]
+            knobs = ["Drive", "Pan", "Gain" if self._gain_mode else "Master", "Dim/Lk"]
+            lines = [
+                "Turn 7 for pad volume" if self._gain_mode else "Press 7 for pad volume",
+                "Press 7 for master drive" if self._gain_mode else "Then turn knob 7 to adjust",
+                "8 lets you edit other pads" if self._pinned >= 0
+                else "Press 8 to keep pad selected",
+                "Jog sets overall volume",
+            ]
+            if self._edit_text and now - self._edit_flash < 2 and now >= self._erase_until:
+                lines[-1] = self._edit_text
+        ui.rails(c, f, buttons, knobs)
+        for i, line in enumerate(lines):
+            ui.label(c, 2, 13 + 9*i, 252, line, f, "center")
