@@ -1991,6 +1991,21 @@ class App:
             else:
                 time.sleep(1.0)
 
+    def _device_lost(self) -> None:
+        """An unplug loses release edges. Never replay a hold after reconnect."""
+        self._pad_held.clear()
+        self._last_pad_tap.clear()
+        self._jog_down = self._jog_dirty = False
+        self._jog_dir = self._erase_count = 0
+        self._look_until = 0.0
+        self._dictation_at = 0.0  # cancel any pending post-transcript Enter
+        if self._dictation:
+            self._dictation = False
+            try:
+                hypr.dictation("stop")
+            except Exception as e:
+                print(f"dictation stop after unplug failed: {e}", file=sys.stderr)
+
     def run(self) -> None:
         reader = threading.Thread(
             target=maschine.reader_loop, args=(self.dev, self.stop), daemon=True
@@ -2002,9 +2017,10 @@ class App:
 
         while not self.stop.is_set():
             if self.dev.dead:
+                self._device_lost()
                 print("device lost — waiting for reconnect", flush=True)
                 while not self.stop.is_set() and not self.dev.reopen():
-                    time.sleep(2.0)
+                    self.stop.wait(2.0)
                 if self.stop.is_set():
                     break
                 print(f"reconnected on {self.dev.path}", flush=True)

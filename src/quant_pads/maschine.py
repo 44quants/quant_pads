@@ -106,6 +106,7 @@ class MaschineMK2:
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         self.dead = False
         self._wlock = threading.Lock()
+        self._rlock = threading.Lock()
 
         self._pad_leds = bytearray(48)   # 16 x RGB, PAD_LABELS order
         self._group_leds = bytearray(56)  # 8 groups x 6 + 8 misc
@@ -142,10 +143,15 @@ class MaschineMK2:
         return cls(path)
 
     def close(self) -> None:
-        try:
-            os.close(self.fd)
-        except OSError:
-            pass
+        # A retry may run long after another thread reused the old number.
+        with self._rlock, self._wlock:
+            self.dead = True
+            fd, self.fd = self.fd, -1
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
     def reopen(self) -> bool:
         """Re-scan for the device after an unplug. True if reconnected."""
@@ -160,15 +166,14 @@ class MaschineMK2:
         self.path = path
         self.fd = fd
         self.last_in = None
-        self.dead = False
         # fresh device state: old button/encoder baselines would fire
         # phantom diffs and one giant encoder jump on the first report
         self._prev_buttons = bytes(7)
         self._pad_pressed = [False] * 16
+        self._pad_hot = [False] * 16
         self._enc_init = False
-        self._pad_leds_dirty = True
-        self._group_leds_dirty = True
-        self._button_leds_dirty = True
+        self.mark_leds_dirty()
+        self.dead = False  # publish only after resetting the input baselines
         return True
 
     # -- input --------------------------------------------------------------
@@ -383,6 +388,8 @@ class MaschineMK2:
 
     def set_display_backlight(self, on: bool) -> None:
         """True = the unit's own contrast/brightness; False = backlight off."""
+        if self.dead:
+            return
         c, b = self._disp_cfg if on else (0, 0)
         for rid in (0xF8, 0xF9):
             try:
@@ -399,10 +406,17 @@ def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
     dev._reader_stop = stop
     warned = False
     while not stop.is_set():
-        if dev.dead:
-            time.sleep(0.5)
+        fd = dev.fd
+        if dev.dead or fd < 0:
+            stop.wait(0.05)
             continue
-        r, _, _ = select.select([dev.fd], [], [], 0.05)
+        try:
+            r, _, _ = select.select([fd], [], [], 0.05)
+        except OSError:
+            with dev._rlock:
+                if fd == dev.fd:
+                    dev.dead = True
+            continue
         if not r:
             last = dev.last_in
             if last is not None and not warned and time.monotonic() - last >= INPUT_GAP:
@@ -411,13 +425,21 @@ def reader_loop(dev: MaschineMK2, stop: threading.Event) -> None:
             continue
         warned = False
         while not stop.is_set():
-            try:
-                buf = os.read(dev.fd, 2048)
-            except BlockingIOError:
-                break
-            except OSError:
-                dev.dead = True
-                break
+            # Never read from a closed descriptor after a write-side unplug.
+            # Keep reads independent of paced LCD writes and slow callbacks.
+            with dev._rlock:
+                if dev.dead or fd != dev.fd:
+                    break
+                try:
+                    buf = dev.read_report(2048)
+                except OSError:
+                    dev.dead = True
+                    break
+                if buf is None:
+                    break
+                if not buf:  # EOF otherwise spins forever on a readable fd
+                    dev.dead = True
+                    break
             try:
                 dev.dispatch(buf)
             except Exception as e:

@@ -16,6 +16,7 @@ def make_dev():
     dev.fd = -1
     dev.dead = False
     dev._wlock = threading.Lock()
+    dev._rlock = threading.Lock()
     dev._pad_leds = bytearray(48)
     dev._group_leds = bytearray(56)
     dev._button_leds = bytearray(31)
@@ -50,6 +51,43 @@ def button_report(*bits: int) -> bytes:
     for b in bits:
         buf[1 + b // 8] |= 1 << (b % 8)
     return bytes(buf)
+
+
+class ReconnectTest(unittest.TestCase):
+    @patch.object(maschine, "find_hidraw", side_effect=[None, None, "/dev/mock"])
+    @patch.object(maschine.os, "open", return_value=42)
+    @patch.object(maschine.os, "close")
+    def test_retries_close_only_once_and_reset_pressure(self, close, _, find):
+        dev = make_dev()
+        dev.fd = 33
+        dev.dispatch(pad_report(0, 3000))
+        self.assertFalse(dev.reopen())
+        self.assertFalse(dev.reopen())
+        self.assertTrue(dev.reopen())
+        close.assert_called_once_with(33)
+        self.assertFalse(dev.dead)
+        self.assertFalse(any(dev._pad_hot))
+        self.assertFalse(any(dev._pad_pressed))
+
+    def test_eof_and_select_failure_trigger_reconnect(self):
+        for failure in (None, OSError("unplugged")):
+            dev = make_dev()
+            dev.fd = 42
+            stop = threading.Event()
+
+            def ready(*args):
+                if failure:
+                    stop.set()
+                    raise failure
+                return [42], [], []
+
+            def eof(size):
+                stop.set()
+                return b""
+
+            with patch.object(maschine.select, "select", ready), patch.object(dev, "read_report", eof):
+                maschine.reader_loop(dev, stop)
+            self.assertTrue(dev.dead)
 
 
 class PadInputTest(unittest.TestCase):

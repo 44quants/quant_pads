@@ -95,3 +95,12 @@ class DictationTest(unittest.TestCase):
         run_waiter()
         self.enter.assert_called_once_with()
         self.assertFalse(self.a._dict_enter_pending)
+
+    def test_unplug_discards_holds_and_stops_recorder(self):
+        self.hold()
+        self.a._pad_held[0] = 90
+        self.a._device_lost()
+        self.command.assert_called_with("stop")
+        self.assertFalse(self.a._dictation)
+        self.assertFalse(self.a._pad_held)
+        self.assertFalse(self.a._last_pad_tap)
