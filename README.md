@@ -23,7 +23,7 @@ is straightforward — see *Customization*.
 
 Press **CONTROL** to cycle modes or **SHIFT + CONTROL** to go back.
 Each 1.5-second transition shows the desktop robot for Control,
-a stereo scope for Audio, pad impulses for Jam or a grid tunnel for Games.
+a stereo scope for Audio, a robot drummer for Jam or a grid tunnel for Games.
 You can play or switch again immediately.
 
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)

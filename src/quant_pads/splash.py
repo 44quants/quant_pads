@@ -5,11 +5,17 @@
 from functools import cache
 import math
 
-from . import lcd, robot
+from . import console, lcd, robot
 
 FPS = 10
 COUNT = 15
 DURATION = COUNT / FPS
+
+
+def _disc(c, x, y, radius, on=True):
+    for dy in range(-radius, radius + 1):
+        half = math.isqrt(radius**2 - dy**2)
+        c.fill_rect(x - half, y + dy, 2 * half + 1, 1, on)
 
 
 def _line(c, x, y, u, v, size=2):
@@ -121,23 +127,46 @@ def _audio(c, f):
 
 
 def _jam(c, f):
-    # Pad hit and the corresponding decaying impulse on a scrolling scope.
-    for i in range(16):
-        x, y = 5 + 15*(i%4), 3 + 15*(i//4)
-        c.frame_rect(x, y, 12, 12)
-        age = f - (i*7 % 16)
-        if 0 <= age < 3:
-            d = age*2
-            c.fill_rect(x+d, y+d, 12-2*d, 12-2*d)
-    for x in range(74, 251):
-        d = (x + f*9) % 54
-        y = 31 + round(30 * math.exp(-d/17) * math.sin(d*0.52))
-        if x > 74:
-            _line(c, x-1, prev, x, y)
-        prev = y
-        if d == 0:
-            c.fill_rect(x, 3, 2, 5)
-            c.fill_rect(x, 56, 2, 5)
+    # Alternate stick arcs, then crash both cymbals on the last beat.
+    robot.head(c, 128, 11 + f%3, "idle", 1 + f/FPS,
+               "grin" if f >= 12 else "look", gaze_y=2 if f < 12 else 0)
+    fill = c.fill_rect
+    for side in (-1, 1):
+        x = 128 + side*94
+        hit = f >= 12
+        tilt = (3, -2, 1)[f-12] if hit else 0
+        fill(x-1, 28, 3, 33)
+        _line(c, x, 52, x-10, 60)
+        _line(c, x, 52, x+10, 60)
+        for i in range(-25, 26):
+            fill(x+i, 26 + round(tilt*i/25) + abs(i)//8, 1, 4)
+        fill(x-5, 23, 11, 4)
+        fill(x-1, 20, 3, 3)
+        beat = (f + (2 if side == 1 else 0)) % 4
+        drum = 128 + side*45
+        top = 43 + (2 if beat == 0 and not hit else 0)
+        fill(drum-22, top, 45, 61-top)
+        fill(drum-20, top+4, 41, 59-top-4, False)
+        for i in range(-2, 3):
+            fill(drum+i*9, top+4, 3, 55-top)
+        hand = 128 + side*42
+        if f == 11:
+            tx, ty = 128 + side*51, 4
+        elif hit:
+            tx, ty = x - side*12, 24 - (f-12)*7
+            console.stamp(c, x-20, 5 + f%3, robot.STAR)
+            console.stamp(c, x+12, 11 - (f-12)*4, robot.STAR)
+        else:
+            tx = 128 + side*(58, 61, 50, 55)[beat]
+            ty = (40, 22, 6, 19)[beat]
+        _disc(c, hand, 34, 6)
+        _line(c, hand, 34, tx, ty, 3)
+        _disc(c, tx+1, ty+1, 3)
+    for r, on in ((13, False), (12, True), (10, False)):
+        _disc(c, 128, 51, r, on)
+    _line(c, 128, 44, 123, 51, 3)
+    fill(124, 51, 9, 2)
+    _line(c, 131, 51, 126, 57, 2)
 
 
 def _games(c, f):

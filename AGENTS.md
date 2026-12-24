@@ -616,7 +616,8 @@ transform cost several-fold (this mistake was made twice).
 ## LCD visual style
 
 - Keep the robot on the Control splash and agent workspaces, including
-  idle eye tracking. The robot also hosts Games from setup through the
+  idle eye tracking. Jam pairs the current title with the original robot
+  drummer on the right LCD during entry. The robot also hosts Games from setup through the
   final scores. Keep the grid tunnel for Games entry. Avoid captions suggesting
   a real Git operation. Keep hearts off both screens and pads, including
   negative space in game icons.
