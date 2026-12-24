@@ -297,7 +297,9 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   whisper to a full accent. Each hit responds continuously to how far
   the pad moves above your resting finger (75%) and how fast the
   pressure rises (25%). On instruments with soft and hard recordings,
-  the two blend as you play harder.
+  the two blend as you play harder. Light strokes also sound darker.
+- A struck pad flashes white and cools through the kit color. It lights
+  within about 4 ms, ahead of the screens.
 - The strike keeps its original timestamp. At roughly 750 reports per
   second, the renderer can use one more pressure reading in the first
   2 ms. If that reading is late, the original hit still plays. Pressure
@@ -328,6 +330,8 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   let the light go out. Switching kits or editing a pad cancels too.
   Other kits, master drive, velocity mode and pinning stay as they were.
 - **Left LCD** shows the kit, velocity mode, knob 7 mode and pad map.
+  Squares grow with the strike. Below are the last voice, its gain and
+  a velocity meter.
   Turning a knob briefly shows the parameter and value. Hold **SHIFT**
   for a quick guide across both screens. The top labels show what
   pressing each button does. The bottom labels show what each knob
@@ -442,9 +446,9 @@ Both boards use dark blue water.
 ```
 src/quant_pads/
   maschine.py  hidraw driver: report parsing, LED/LCD writes, feature reports
-  hypr.py      Hyprland queries/dispatches via `hyprctl repl` (Omarchy Lua API)
+  hypr.py      Hyprland queries, dispatches and events over its sockets
   lcd.py       1bpp framebuffer + PSF font loading + canvas primitives
-  stats.py     /proc + nvidia-smi/amdgpu system sampling
+  stats.py     /proc + NVML/amdgpu system sampling
   usage.py     per-workspace process-tree CPU/io metering
   mpris.py     media players over gdbus: metadata, status, transport
   spectrum.py  stereo monitor capture, spectrum and pad envelopes
@@ -454,6 +458,8 @@ src/quant_pads/
   engine.py    Jam mixer: voice stealing, pw-cat stream
   kits.py      the eight kit definitions as data
   jam.py       Jam mode: velocity capture, screens
+  jobs.py      background lanes for slow helpers (volume, media, EQ)
+  clock.py     epoch time that ignores system clock changes
   app.py       state machine: polls Hyprland, classifies workspaces,
                renders LEDs/screens, handles all input gestures
 ```
@@ -517,7 +523,7 @@ returns to blue when all are idle. The robot uses the same decision.
 
   | Tool | Needed for |
   |---|---|
-  | `hyprctl` | everything — the compositor glue |
+  | `hyprctl` | fallback when Hyprland's socket is unreachable |
   | `wpctl` | EQ default-sink routing |
   | `omarchy-audio-output-volume` | volume/mute + OSD (keyboard path) |
   | `wtype` | dictation Enter, YouTube seek keys |
@@ -527,7 +533,7 @@ returns to blue when all are idle. The robot uses the same decision.
   | `pipewire`, `pw-cli`, `pw-dump` | audio-mode EQ daemon + band gains |
   | `omarchy-launch-terminal` / `-browser` / `-files` | pad gestures, example button |
   | `omarchy-dictation` | pad 16 push-to-talk |
-  | `nvidia-smi` | NVIDIA GPU stats (AMD GPUs read sysfs instead) |
+  | `nvidia-smi` | NVIDIA GPU stats, normally read through its NVML library (AMD GPUs use sysfs) |
 
 ### Install
 

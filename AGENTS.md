@@ -289,21 +289,30 @@ Architecture and traps, in decreasing order of pain caused:
   DL2/DL3 in tests are canonical deadlocks — the line-freeness test
   guards them.
 
-## Idle CPU cost (measured, deliberate)
+## Responsiveness (measured 2026-12)
 
-The daemon idles at ~10% of one core in control mode. Breakdown
-(measured 2025-12): `hypr.poll()` spawns 4 `hyprctl` subprocesses per
-poll (~11ms, 2/s), `/proc` metering ~6ms per poll, per-tick screen
-rendering (pure-python pixel pushing for the robot/graphs, ~1-2.5ms at
-10Hz), plus fork/exec overhead that lands outside python's accounting.
-Known optimization paths, in order of safety: (1) batch the four
-hyprctl queries into one `hyprctl repl` Lua call returning combined
-JSON — one subprocess instead of four; (2) render screens only when
-visible inputs changed rather than every tick; (3) adaptive poll
-backoff. None implemented: the cost predates the jam work, the user
-has never felt it, and every one of them touches working behavior.
-If you attempt them, measure before/after with `top` on the service
-pid and test battery-life impact, not just CPU%.
+- Control went from 14.5% to 5.7% of a core at twice the refresh rate.
+  Hyprland is polled in one batch over its socket (0.2 ms against 11 ms
+  for four hyprctl processes) and NVML replaced nvidia-smi (0.4 ms
+  against 40 ms). The desktop is polled only in Control.
+- **Nothing that spawns a process belongs in `_frame()` or a HID
+  callback.** Submit it to a lane in jobs.py. One lane keeps order, and
+  a waiting job under the same key is replaced by the newer one.
+- `_wake` paints early after input or a desktop event. In Jam,
+  `send_display` asks `urgent_pads` between LCD strips, so a strike lights
+  its pad in about 2 ms (4 ms worst) instead of 30 (100 worst).
+- Audio, Jam, Games and splashes run at FRAME = 36 ms. A 40 s Jam soak on
+  the real MK2 kept 748 input reports/s with a 3.4 ms longest gap. Repeat
+  that soak before raising the report rate.
+- hyprctl's repl discards io.write and answers "ok" to a chunk without a
+  value. Only `return` can report failure. The old check never failed,
+  so shortcuts sent to missing windows counted as delivered.
+- A Hyprland request whose reply is lost must not be repeated through
+  hyprctl. It could close a second window.
+- Use `clock.now()` for app timers and `time.time()` only against file
+  dates and database rows. NTP steps used to freeze gestures.
+- Tests that press PLAY, skip or turn volume must mock `app.jobs.submit`.
+  A real lane toggled the desktop's actual player from the test suite.
 
 ## Jam trigger logic — invariants that look optional but aren't
 
@@ -654,3 +663,18 @@ transform cost several-fold (this mistake was made twice).
 - An absent stream PID and a failed mpv probe both produce None, which
   used to pass the equality check. Require a positive PID. Match IPC
   replies by request_id, since events can precede a split reply.
+
+## Samples and strokes
+
+- Equal peaks are not equal loudness. Alternating takes are matched in
+  `_match_takes` at five points of the soft/hard blend. Do not compare
+  only the ends, a closed hat was 2 dB off halfway.
+- `_touch` darkens light strokes and leaves full force untouched. It
+  avoids np.convolve and np.linalg.norm because they wake the BLAS thread
+  pool. That turned 1.5 ms renders into 15 ms ones.
+- Shaker and swish have their slow swell cut at load. Keep new samples
+  at half level within about 5 ms or they drag behind the pad.
+- `_flash` holds (velocity, strike time). Never fade it in place: the
+  display thread overwrote strikes landing at the same moment.
+- The EQ daemon outlives the app. `_sync_gains` adopts its gains after an
+  app restart and restores ours after a daemon restart.

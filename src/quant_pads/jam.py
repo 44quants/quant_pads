@@ -171,10 +171,17 @@ class JamMode:
                "fixed_velocity": 1.0, "fixvel_min_slope": FIXVEL_MIN_SLOPE}
         try:
             with open(JAM_CONFIG, "rb") as fh:
-                cfg.update(tomllib.load(fh))
+                loaded = tomllib.load(fh)
+            for key, value in loaded.items():
+                # A zero or quoted slope_ref would raise on every single hit.
+                if key != "velocity_mode" and isinstance(cfg.get(key), (str, float)) \
+                        and not (type(value) in (int, float) and 0 < value < math.inf):
+                    print(f"jam.toml: ignoring {key} = {value!r}", flush=True)
+                    continue
+                cfg[key] = value
         except FileNotFoundError:
             pass
-        except (OSError, tomllib.TOMLDecodeError) as e:
+        except (OSError, ValueError) as e:
             print(f"jam.toml: {e}", flush=True)
         return cfg
 

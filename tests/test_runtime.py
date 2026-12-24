@@ -93,6 +93,26 @@ class HyprlandTest(unittest.TestCase):
             hypr.close_active()
         run.assert_called_once()
 
+    def test_focus_events_reach_the_app_but_titles_do_not(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(folder + "/events")
+        server.listen()
+        stop, changed = threading.Event(), threading.Event()
+        with mock.patch.object(hypr, "_socket_path", return_value=folder + "/events"):
+            t = threading.Thread(target=hypr.watch, args=(stop, changed.set))
+            t.start()
+            peer, _ = server.accept()
+            with peer:
+                peer.sendall(b"windowtitle>>55\nopenlayer>>x\n")
+                self.assertFalse(changed.wait(0.1))
+                peer.sendall(b"workspa")       # split across reads
+                peer.sendall(b"ce>>3\n")
+                self.assertTrue(changed.wait(2))
+                stop.set()
+            t.join(3)
+        self.assertFalse(t.is_alive())
+
     def test_silent_compositor_keeps_the_last_desktop(self):
         with mock.patch.object(hypr, "_query", return_value=["", "", "", ""]):
             self.assertRaises(ValueError, hypr.poll)
@@ -136,6 +156,19 @@ class ConfigTest(unittest.TestCase):
         text = ('display1 = 4\n[display2]\nport = "80"\n[display3]\nport = 99999\n'
                 '[display4]\nwait_s = "x"\n[display5]\nrun = 5\n[display6]\nrun = "ls"\n')
         self.assertEqual(list(self.load(text, a._buttons, "BUTTONS_PATH")), ["display6"])
+
+    def test_jam_ignores_values_that_would_break_every_hit(self):
+        text = ('slope_ref = 0\nvel_gamma = "0.6"\nmaster = inf\n'
+                'fixed_velocity = 0.5\nvelocity_mode = "peak"\ndebug_velocity = true\n')
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as f:
+            f.write(text)
+            f.flush()
+            with mock.patch.object(app.jam, "JAM_CONFIG", f.name):
+                cfg = app.jam.JamMode._load_cfg(None)
+        self.assertEqual((cfg["slope_ref"], cfg["vel_gamma"]),
+                         (app.jam.SLOPE_REF, app.jam.VEL_GAMMA))
+        self.assertEqual(cfg["master"], engine.MASTER_GAIN)
+        self.assertEqual((cfg["fixed_velocity"], cfg["velocity_mode"]), (0.5, "peak"))
 
     def test_modes_must_be_a_table(self):
         a = app.App.__new__(app.App)
