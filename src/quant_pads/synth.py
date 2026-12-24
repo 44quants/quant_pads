@@ -652,11 +652,14 @@ def cymbal(v: float, tune: float = 1.0, decay: float = 1.0,
 
 
 # -- acoustic metals ----------------------------------------------------------
-# VCSL strikes, preloaded so the render thread never touches disk.
+# VCSL and Salamander strikes, preloaded so the render thread never touches disk.
 # Each family has two softer and two harder takes. The ride uses a
 # stick on suspended bronze, the crash uses a broad strike.
 with np.load(Path(__file__).with_name("metals.npz")) as _bank:
     _METALS = {key: _bank[key].astype(np.float64) / 32767 for key in _bank}
+# Keep the CC BY-SA recordings separate from the CC0 bank on disk.
+with np.load(Path(__file__).with_name("rock_crash.npz")) as _bank:
+    _METALS.update({key: _bank[key].astype(np.float64) / 32767 for key in _bank})
 _FRAMES = np.arange(max(map(len, _METALS.values())), dtype=np.float64)
 _takes = {}
 
@@ -703,7 +706,7 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     # Leave the recorded attack intact. Shorter settings damp the tail
     # progressively, longer settings restore sustain from the recording.
     if decay != 1:
-        tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "ride": 1.45}[kind]
+        tau = {"closed": 0.071, "open": 0.65, "crash": 1.8, "rock": 1.8, "ride": 1.45}[kind]
         out *= np.exp(_t(length) * speed * (1 - 1 / decay) / tau)
     # At high tune and minimum decay a closed hat can be only 9 ms.
     # Give the shortened envelope a smooth landing before the final ms.
@@ -714,7 +717,10 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
 
 
 def cymbal_acoustic(v: float, tune: float = 1, decay: float = 1,
-                    sustain: float = 1, plate: int = 0, **_: float) -> np.ndarray:
+                    sustain: float = 1, plate: int = 0, rock: bool = False,
+                    **_: float) -> np.ndarray:
+    if rock:
+        return _bronze("rock", v, tune, decay * sustain)
     return _bronze("crash", v, tune, decay * sustain, plate)
 
 

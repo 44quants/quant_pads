@@ -118,3 +118,18 @@ onset, damped, faded and normalized. Source files in bank order follow.
 - `cajon` — `Cajon_hit1_mp_rr1.wav`, `Cajon_hit1_mp_rr2.wav`, `Cajon_hit1_fff_rr1.wav`, `Cajon_hit1_fff_rr2.wav`
 - `stick` — `Snare2_stick_v1_rr1_Mid.wav`, `Snare2_stick_v1_rr2_Mid.wav`
 - `muted` — `BongoH_HitMuted1_v3_rr1_Mid.wav`, `BongoH_HitMuted1_v3_rr2_Mid.wav`
+
+## Salamander Drumkit — CC BY-SA 3.0
+
+The ACOUSTIC crash in `src/quant_pads/rock_crash.npz` adapts recordings by
+[Alexander Holm (Rytmenpinne)](https://rytmenpinne.wordpress.com/sounds-and-such/salamander-drumkit/).
+The original recordings and this adapted sample bank are licensed under
+[Creative Commons Attribution-ShareAlike 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/)
+([bundled license](src/quant_pads/CC-BY-SA-3.0.txt)).
+
+[Paiste 18" Innovations medium crash, overhead microphone files](https://github.com/studiorack/salamander-drumkit/tree/8b6faa8847b4c02f4b5dd42c1836c28ffbe89d33/Samples)
+in bank order are `crash1_OH_P_1.flac`, `crash1_OH_P_2.flac`,
+`crash1_OH_FF_1.flac` and `crash1_OH_FF_3.flac`.
+Converted to 48 kHz mono 16-bit PCM, high-pass filtered at 180 Hz,
+peak normalized, trimmed to the attack and faded over the final
+half second of each 4.5-second take.

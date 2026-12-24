@@ -886,6 +886,24 @@ class KitIntegrityTest(unittest.TestCase):
         for pad in pads[:2]:
             self.assertEqual(pad["group"], -1)
 
+    def test_rock_crash_alternates_and_opens_up_on_accents(self):
+        pad = kits.KITS[0]["pads"][0]
+        with mock.patch.object(synth, "_rng") as rng:
+            rng.uniform.return_value = 1
+            def strike(v):
+                return pad["fn"](v, **pad["kw"])
+            for v in (0.25, 0.6, 1):
+                a, b = strike(v), strike(v)
+                self.assertFalse(np.array_equal(a, b))
+                for x in (a, b):
+                    self.assertGreater(np.max(np.abs(x[:240])), 0.05)
+                    self.assertGreater(np.std(x[48000:96000]), 0.001)
+                    self.assertLess(np.max(np.abs(x[-48:])), 0.002)
+                    if v == 1:
+                        # Above 5 kHz in the first 400 ms at 48 kHz.
+                        power = abs(np.fft.rfft(x[:19200]))**2
+                        self.assertGreater(power[2000:].sum() / power.sum(), 0.32)
+
     def test_recorded_plates_have_prompt_attacks_and_long_tails(self):
         for fn in (synth.cymbal_acoustic, synth.ride_acoustic):
             for plate in (0, 1):

@@ -57,7 +57,9 @@ def dusty(label, sample, **kw):
 
 
 KITS = [
-    kit("ACOUSTIC", (80, 55, 10), metals(0.94, 1.04) + [
+    kit("ACOUSTIC", (80, 55, 10), [
+        voice("CRASH", s.cymbal_acoustic, rock=True, pan=0.32, gain=0.37),
+        voice("RIDE", s.ride_acoustic, pan=0.68, tune=0.94, decay=1.04, gain=0.82),
         hit("RIM", "rim"),
         hit("GHOST", "snare", soft=True, decay=0.67, gain=0.37),
     ], fills("RACK MID FLOOR LOW", "rack rack floor floor", (1.36, 1.08, 1, 0.81),

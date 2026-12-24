@@ -240,11 +240,14 @@ the workspace controller.
 
 ## Jam mode
 
-Jam starts on **A · ACOUSTIC**. Every pad uses recordings from the
+Jam starts on **A · ACOUSTIC**. Pad 13 uses a Paiste 18" Innovations
+medium crash from the [Salamander Drumkit](THIRD_PARTY_NOTICES.md#salamander-drumkit--cc-by-sa-30).
+Two alternating takes per dynamic layer keep repeated rock accents varied.
+The remaining pads use recordings from the
 [Versilian Community Sample Library](https://github.com/sgossner/VCSL).
 The acoustic and hand percussion kits use recorded instruments throughout.
 Electronic kits layer recorded attacks with synthesized bass, snare and effects.
-The banks load before playback and work offline. Hold **SHIFT** to see the sounds in their physical positions.
+The banks load before playback and work offline. Hold **SHIFT** for the control guide.
 
 | Group | Sound | Try this |
 |---|---|---|
