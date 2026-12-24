@@ -28,10 +28,10 @@ You can play or switch again immediately.
 
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
 
-On startup or USB reconnect, falling bits reveal a terminal while blue
+On startup or USB reconnect, falling bits reveal the robot while blue
 lights run down the pads and ripple back out from the center. A pad,
 button or encoder takes over immediately. On a normal service stop,
-the screens show `EXIT 0` and a checkmark. Cyan light drains from the
+the robot waves beside `EXIT 0`. Cyan light drains from the
 pads as both displays shrink to a dot. The controller clears the screens
 and LEDs and switches off both backlights before closing the device.
 

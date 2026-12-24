@@ -4,7 +4,8 @@
 from functools import cache
 import math
 
-from . import console, lcd
+from . import console, lcd, robot
+from .splash import _disc, _line
 
 FPS = 15
 BOOT = 30
@@ -45,18 +46,32 @@ def _badge(c, f, bye):
 
 
 def _agent(c, f, bye):
-    chip = lcd.Canvas()
-    console.draw(chip, "idle", f/FPS, "ok" if bye else "shell", f/BOOT)
-    for row in range(64):
-        base = row * lcd.ROW_BYTES
-        c.buf[base+10:base+22] = chip.buf[base:base+12]
-    for i in range(5):
-        y = 16 + 8*i
-        for side in (-1, 1):
-            x = 128 + side*85
-            c.fill_rect(x-33, y, 67, 1)
-            d = (f*5 + i*13) % 58
-            c.fill_rect(x + side*(d-29 if bye else 29-d)-4, y-2, 9, 5)
+    if bye:
+        robot.draw(c, "idle", 1 + f/FPS, "wave", f/16, 0, offset=82)
+        return
+    x = 128
+    y = 12 + round(1.5 * math.sin(f * 0.5))
+    # Small armoured torso with an inset power light.
+    c.fill_rect(x-18, y+36, 37, 14)
+    c.fill_rect(x-21, y+39, 43, 9)
+    c.fill_rect(x-13, y+38, 27, 10, False)
+    c.fill_rect(x-7, y+41, 15, 4)
+    for side in (-1, 1):
+        hx = x + side * 31
+        _line(c, x+side*20, y+40, hx, y+44, 4)
+        _disc(c, hx, y+44, 6)
+        c.fill_rect(hx-3, y+43, 7, 2, False)
+    gesture = "wink" if 22 <= f <= 25 else ""
+    robot.head(c, x, y, "idle", 1 + f/FPS, gesture, f/BOOT, 0)
+    # Pairs of stars wink in sequence as the last bits settle.
+    for side in (-1, 1):
+        for i in range(4):
+            sx = 128 + side * (78 + i*11)
+            sy = 9 + (i*29 + side*8) % 45
+            if (f + i*3) % 11 < 5:
+                console.stamp(c, sx-3, sy-3, robot.STAR)
+            else:
+                c.fill_rect(sx, sy, 2, 2)
 
 
 def _pads(f, bye):

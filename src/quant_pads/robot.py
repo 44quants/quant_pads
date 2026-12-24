@@ -81,6 +81,8 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
     for side in (-1, 1):
         hand = center + side * 21
         hy = 48
+        reach = 0
+        sway = 0
         if active or (gesture == "shell" and phase < 0.55):
             beat = (tick + side) % 4
             hy += (3, 0, -4, 0)[beat]
@@ -91,11 +93,20 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
             lift = min(1, phase * 7, (1 - phase) * 6)
             hand += side * round(17 * lift)
             hy -= round((18 + 4 * math.sin(phase * 24)) * lift)
+        elif gesture == "wave" and side == 1:
+            # Slide clear of the cheek before lifting the same little mitt.
+            lift = min(1, phase * 4, (1 - phase) * 4)
+            sway = math.sin((phase - 0.25) * 6 * math.pi) * lift
+            hand += round(27 * min(1, lift * 1.45) + 2 * sway)
+            hy -= round(17 * lift**2)
+            reach = round(4 * lift)
         fill(hand - 8, hy - 1, 17, 10, False)
         fill(hand - 7, hy + 2, 15, 5)
         for i in (-5, 0, 5):
             fill(hand + i - 1, hy, 3, 8)
             fill(hand + i - 2, hy + 5, 1, 3, False)
+            for dy in range(1, reach + 1):
+                fill(hand + i - 1 + round(sway * dy / 2), hy - dy, 3, 1)
 
 
 def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):

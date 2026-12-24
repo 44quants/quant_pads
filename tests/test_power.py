@@ -4,7 +4,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from quant_pads import app, lcd, maschine, power, console
+from quant_pads import app, lcd, maschine, power, robot
 
 
 class PowerTest(unittest.TestCase):
@@ -31,13 +31,24 @@ class PowerTest(unittest.TestCase):
         for i in range(16):
             self.assertGreater(max(max(p[i]) for _, _, p in self.a._arrival), 80)
 
-    def test_exit_check_and_pad_drain_before_blackout(self):
-        for f, (_, right, _) in enumerate(self.a._farewell[:17]):
-            chip = lcd.Canvas()
-            console.draw(chip, "idle", f/power.FPS, "ok")
-            for y in range(64):
-                i = y * lcd.ROW_BYTES
-                self.assertEqual(right[i+10:i+22], chip.buf[i:i+12])
+    def test_wave_only_moves_the_right_mitt(self):
+        for f in range(17):
+            still = lcd.Canvas()
+            robot.draw(still, "idle", 1 + f/power.FPS, "", 0, 0, offset=82)
+            actual = self.a._farewell[f][1]
+            changed = {(8*(i%32)+x, i//32)
+                       for i, (a, b) in enumerate(zip(still.buf, actual))
+                       if a != b for x in range(8) if (a ^ b) & (128 >> x)}
+            if f in (0, 16):
+                self.assertFalse(changed)
+            else:
+                self.assertTrue(changed)
+                self.assertTrue(all(141 <= x < 188 and 26 <= y <= 56
+                                    for x, y in changed))
+            if 4 <= f <= 12:
+                self.assertTrue(any(x > 165 and y < 31 for x, y in changed))
+
+    def test_pad_drain_before_blackout(self):
         for _, _, pads in self.a._farewell:
             self.assertTrue(all(b >= g >= r for r, g, b in pads))
         self.assertFalse(any(max(rgb) for rgb in self.a._farewell[-1][2]))
