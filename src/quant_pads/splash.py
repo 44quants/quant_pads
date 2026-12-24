@@ -5,7 +5,7 @@
 from functools import cache
 import math
 
-from . import lcd
+from . import lcd, robot
 
 FPS = 10
 COUNT = 15
@@ -19,13 +19,16 @@ def _line(c, x, y, u, v, size=2):
 
 
 def _title(c, mode, f):
+    if mode == "control":
+        _control_title(c, f)
+        return
     # Fixed baseline keeps the entire name readable on a fast switch.
-    hypr = mode in ("audio", "control")
+    hypr = mode == "audio"
     if hypr:
         lcd.logo_text(c, "HYPR", 82, 2, 4, 2)
         for x in (6, 184):
             c.fill_rect(x, 8, 66, 2)
-    sx = {"control": 5, "audio": 7, "jam": 11, "games": 7}[mode]
+    sx = {"audio": 7, "jam": 11, "games": 7}[mode]
     width = (6*len(mode) - 1)*sx
     lcd.logo_text(c, mode.upper(), (256-width)//2, 22 if hypr else 6,
                   sx, 4 if hypr else 6)
@@ -37,26 +40,67 @@ def _title(c, mode, f):
             c.fill_rect(x, 58, 14, 1)
 
 
-def _control(c, f):
-    # Three PCB traces on each side carry packets to a rotating wireframe.
+def _control_title(c, f):
+    # The original Control lettering has a lean and a separate shadow.
+    def letter(ch, x, y, sx, sy, on=True):
+        for row, bits in enumerate(lcd.LOGO_FONT[ch]):
+            for col, bit in enumerate(bits):
+                if bit == "1":
+                    c.fill_rect(x + (6-row)//2 + col*sx, y + row*sy, sx, sy, on)
+
+    for i, ch in enumerate("HYPR"):
+        letter(ch, 77 + i*26, 2 + i%2*2, 4, 2)
     for side in (-1, 1):
-        for i in (-1, 0, 1):
-            y = 31 + 19*i
-            x = 128 + side*50
-            _line(c, x, y-10*i, x+side*10, y)
-            _line(c, x+side*10, y, x+side*65, y)
-            c.frame_rect(x+side*69-3, y-3, 7, 8)
-            c.fill_rect(x+side*(64-(f*4+i*17)%51)-4, y-2, 9, 6)
-    points = []
-    a = f * math.pi / 29 + 0.3
-    for i in range(8):
-        x, y, z = (1 if i & bit else -1 for bit in (1, 2, 4))
-        u = x*math.cos(a) - z*math.sin(a)
-        v = x*math.sin(a) + z*math.cos(a)
-        points.append((127 + round(22*u), 31 + round(17*y + 8*v)))
-        for bit in (1, 2, 4):
-            if i & bit:
-                _line(c, *points[i], *points[i-bit])
+        for i in range(3):
+            w = 53 - 11*i
+            x = 68 - w if side < 0 else 188
+            c.fill_rect(x, 5 + 5*i, w, 2)
+            c.fill_rect(x + (f*5 % w), 5 + 5*i, 6, 2, False)
+    for i, ch in enumerate("CONTROL"):
+        y = 23 + round(3 * math.sin(f * 0.65 - i * 1.15))
+        for offset, on in ((3, True), (1, False), (0, True)):
+            letter(ch, 5 + 35*i + offset, y + offset, 6, 5, on)
+
+
+def _control(c, f):
+    # A giant pointer clicks the desktop window into a good mood.
+    fill = c.fill_rect
+    for i in range(16):
+        x, y = 6 + i%4*14, 5 + i//4*14
+        if (i%4 + i//4 - f) % 6 < 2:
+            fill(x, y, 11, 11)
+        else:
+            c.frame_rect(x, y, 11, 11)
+    bot = lcd.Canvas()
+    robot.draw(bot, "active" if f < 9 else "relief", 1 + f/FPS, "",
+               max(0, f-9)/6, 0)
+    for row in range(64):
+        base = row * lcd.ROW_BYTES
+        c.buf[base+9:base+21] = bot.buf[base:base+12]
+    y = 9 + (4 if f == 9 else 0)
+    fill(186, y, 63, 45)
+    fill(189, y+9, 57, 33, False)
+    for i in range(3):
+        fill(190 + i*5, y+3, 3, 3, False)
+    if f < 9:
+        for x in (205, 225):
+            fill(x, y+16, 5, 8)
+        fill(211, y+29, 13, 3)
+    else:
+        for x in (207, 227):
+            robot.smiling_eye(c, x, y+19)
+        fill(211, y+32, 13, 2)
+        for x in (209, 224):
+            fill(x, y+29, 2, 4)
+    d = abs(f-9)
+    x, y = 199 - 3*d, 33 + d
+    # Draw an outline around the arrow where it crosses the window.
+    rows = [(0, i+1) for i in range(12)] + [(0, 7), (0, 4), (0, 3), (0, 2)]
+    rows += [(6+i//2, 4) for i in range(8)]
+    for pad in (1, 0):
+        for i, (dx, w) in enumerate(rows):
+            dy = i if i < 16 else i-6
+            fill(x + dx - pad, y + dy - pad, w + 2*pad, 1 + 2*pad, not pad)
 
 
 def _audio(c, f):

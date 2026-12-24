@@ -11,7 +11,7 @@ group buttons, jog wheel and encoders onto your desktop:
 - the **jog wheel** cycles every open window and clicks to close —
   once nothing is left open, a click shuts the machine down,
 - the **8 knobs** move windows, set volume and dim the unit,
-- the **two LCDs** show system stats and a terminal that tells you
+- the **two LCDs** show system stats and a robot that tells you
   what your AI agents are doing,
 - and `CONTROL` flips the whole unit into **Hypr Audio** mode —
   a parametric EQ on the knobs, a realtime spectrum on the pads, a
@@ -22,7 +22,7 @@ module, so porting to another compositor or binding different actions
 is straightforward — see *Customization*.
 
 Press **CONTROL** to cycle modes or **SHIFT + CONTROL** to go back.
-Each 1.5-second transition shows a wireframe cube for Control,
+Each 1.5-second transition shows the desktop robot for Control,
 a stereo scope for Audio, pad impulses for Jam or a grid tunnel for Games.
 You can play or switch again immediately.
 
@@ -142,10 +142,10 @@ everything else is dimmed.
   seconds. The VRAM percentage covers all reporting cards on every page.
   Memory uses MiB (M) and GiB (G). With one or no GPU readings, you also
   get network and disk rates. Their bars scale to recent peaks.
-- **Right LCD** — a terminal inside a chip scrolls code while an agent
-  works and shows a checkmark when the workspace returns to idle.
-  Touch a control to move the crosshair. Idle animations type a command,
-  stream binary digits, trace a waveform or draw a Git merge.
+- **Right LCD** — the robot types while an agent works and raises its
+  hands when the workspace returns to idle. Its eyes follow the MK2
+  controls you touch. The visor can show binary rain, a shell prompt or
+  a moving waveform. The rotating captions are just for fun.
   A single agent gets a status, name and caption. Multiple agents share
   the space as a list. Other workspaces show window titles or a blinking
   prompt when empty.
@@ -466,7 +466,7 @@ matches `agent_comms`/`agent_classes`. A `--app` browser window
 window titles.
 
 The pad turns red when **any** agent on the workspace is working. It
-returns to blue when all are idle. The terminal uses the same decision.
+returns to blue when all are idle. The robot uses the same decision.
 
 - **Codex** follows turn starts, completions and interruptions in the
   session files held open by each process. One running turn keeps the

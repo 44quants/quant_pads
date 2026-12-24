@@ -33,7 +33,7 @@ buttons above the screens run user bindings from
 nav-cluster Enter button toggles fullscreen on the focused window, and
 a triple-press of Erase sweeps GPU memory (unload all ollama models,
 then deepseek stop).
-Left LCD shows system stats; right LCD shows an animated terminal on
+Left LCD shows system stats; right LCD shows an animated robot on
 agent workspaces, else the workspace's app titles.
 
 CONTROL switches to Hypr Audio mode (audio.py — media center: EQ
@@ -58,7 +58,7 @@ import threading
 import time
 import tomllib
 
-from . import activity, audio, console, dashboard, eq, games, hypr, lcd, maschine, mpris, power, splash, stats, ui, usage
+from . import activity, audio, console, dashboard, eq, games, hypr, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -134,18 +134,20 @@ KNOB_INFO = [
 ]
 
 LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
-RELIEF_SECS = 3.5         # completion check after a ws drops to idle
+RELIEF_SECS = 3.5         # celebration after a ws drops to idle
 DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # last sign of life — the pty heartbeat
                           # bridges the long silent thinks, the hold
                           # just absorbs a stutter in either signal
-CONSOLE_ANIMS = {           # idle gestures -> (min_secs, max_secs)
+ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
     "shell": (2.6, 3.2),
     "binary": (2.8, 3.6),
-    "merge": (2.6, 3.2),
-    "scope": (2.5, 3.5),
+    "scope": (2.6, 3.2),
+    "wink": (0.6, 0.9),
+    "shades": (2.4, 3.2),
+    "doze": (2.5, 3.5),
 }
-# Map controls to the crosshair position: button -> side
+# idle robot looks at the control being touched: button -> side
 # (-1 left, 0 center, +1 right). Default = right (groups, transport,
 # nav/enter cluster all sit right of the screens).
 LOOK_BUTTONS = {
@@ -287,6 +289,8 @@ class App:
         self._activity = {}
         self._identities = {}
         self._browser_media = False
+        self._pupil_x = 3
+        self._pupil_until = 0.0
         self._anim = ""
         self._anim_at = 0.0
         self._anim_until = 0.0
@@ -395,7 +399,7 @@ class App:
     # -- maschine events (reader thread) ---------------------------------------
 
     def _look(self, side: int) -> None:
-        """Hands on a control — direct the idle crosshair."""
+        """Hands on a control — direct the idle robot."""
         self._look_dir = side
         self._look_until = time.time() + 1.6
 
@@ -974,7 +978,7 @@ class App:
         self._boot_at = None
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
-        # the crosshair tracks the control under your hand: jog is
+        # the robot tracks the control under your hand: jog is
         # at the far right, knobs 1-4 left, 5-6 under the screens,
         # 7-8 right
         if idx == 0 or idx >= 7:
@@ -1676,24 +1680,30 @@ class App:
     def draw_stats(self, c: lcd.Canvas) -> None:
         dashboard.draw(c, self.font_s, self.sys_sample, time.monotonic())
 
-    # -- right screen: console / workspace info -----------------------------------
+    # -- right screen: robot / workspace info -----------------------------------
 
-    def draw_console(self, c: lcd.Canvas, mode: str, t: float) -> str:
+    def draw_robot(self, c: lcd.Canvas, mode: str, t: float,
+                   relief_t: float = 0.0) -> str:
         """Choose an idle gesture or play the workspace's current action."""
         looking = mode == "idle" and t < self._look_until
         if mode == "idle" and not looking and t >= self._anim_next:
-            self._anim = random.choice([a for a in CONSOLE_ANIMS if a != self._anim])
+            self._anim = random.choice([a for a in ROBOT_ANIMS if a != self._anim])
             self._anim_at = t
-            self._anim_until = t + random.uniform(*CONSOLE_ANIMS[self._anim])
+            self._anim_until = t + random.uniform(*ROBOT_ANIMS[self._anim])
             self._anim_next = self._anim_until + random.uniform(7, 14)
+        if t >= self._pupil_until:
+            self._pupil_x = random.choice([x for x in (0, 3, 6) if x != self._pupil_x])
+            self._pupil_until = t + random.uniform(0.8, 3.5)
         gesture, phase = "", 0.0
-        side = 0
-        if looking:
-            gesture, side = "look", self._look_dir
+        gaze = self._pupil_x - 3
+        if mode == "relief":
+            phase = max(0, min(1, relief_t / RELIEF_SECS))
+        elif looking:
+            gesture, gaze = "look", self._look_dir * 3
         elif mode == "idle" and t < self._anim_until:
             gesture = self._anim
             phase = (t - self._anim_at) / (self._anim_until - self._anim_at)
-        console.draw(c, mode, t, gesture, phase, side)
+        robot.draw(c, mode, t, gesture, phase, gaze)
         return gesture
 
     def _agent_name(self, comm: str) -> str:
@@ -1722,9 +1732,9 @@ class App:
             remain = self._relief_until.get(ws, 0.0) - t
             if mode == "idle" and remain > 0:
                 mode = "relief"
-            gesture = self.draw_console(c, mode, t)
+            gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain))
             names = [self._agent_name(a) for a in agents]
-            console.caption(c, names, mode, gesture, t, self.font, f)
+            robot.caption(c, names, mode, gesture, t, self.font, f)
         else:
             labels, seen = [], set()
             for cl in sorted(

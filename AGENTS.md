@@ -615,6 +615,7 @@ transform cost several-fold (this mistake was made twice).
 
 ## LCD visual style
 
-- Use terminal and instrument graphics. Keep hearts off both screens and
-  pads, including negative space in game icons. The 96px console is shared
-  by Control, Audio and Games. Only Control tracks the touched side.
+- Keep the robot on the Control splash and agent workspaces, including
+  idle eye tracking. Use the terminal elsewhere. Avoid captions suggesting
+  a real Git operation. Keep hearts off both screens and pads, including
+  negative space in game icons.
