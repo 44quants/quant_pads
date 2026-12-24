@@ -63,6 +63,10 @@ XTALK_RATIO = 0.25      # weaker than this fraction of a simultaneous
 _KNOB_PARAMS = {1: "tune", 2: "decay", 3: "attack", 4: "snappy",
                 5: "drive", 6: "pan"}
 
+# A single MK2 report can move a knob by up to four ticks.
+KNOB_TICKS = 8
+KNOB_IDLE = 0.18
+
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.5
 FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
@@ -132,6 +136,7 @@ class JamMode:
         self._flash = [0.0] * 16
         self._hits: list[tuple[int, float, float]] = []  # grid feed
         self._vol_acc = 0.0
+        self._turns = {}
         self._phos = np.zeros((lcd.HEIGHT, 224),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
@@ -192,6 +197,7 @@ class JamMode:
             self._switch_interval = None
 
     def exit(self) -> None:
+        self._turns.clear()
         self._erase_until = 0.0
         try:
             self.engine.stop()
@@ -534,6 +540,7 @@ class JamMode:
         if not down:
             return
         if name == "erase":
+            self._turns.clear()
             self._erase_kit()
             return
         if name != "shift":
@@ -541,11 +548,13 @@ class JamMode:
         if name.startswith("group_"):
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
+                self._turns.clear()
                 self._kit = gi
                 self._edit_text = ""
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
         elif name.startswith("display"):
+            self._turns.clear()
             pad = self._target()
             if name == "display7":
                 self._gain_mode = not self._gain_mode
@@ -566,12 +575,28 @@ class JamMode:
             print(f"jam: pad mode {self._padmode.upper()}VEL",
                   flush=True)
 
+    def knob_steps(self, idx: int, delta: int) -> int:
+        """Count net travel, retaining overshoot only within the same turn."""
+        now = time.monotonic()
+        # Master drive and brightness stay global while pads are changing.
+        target = self._target() if idx <= 6 or (idx == 7 and self._gain_mode) else None
+        last, previous, ticks = self._turns.get(idx, (0.0, None, 0))
+        if now - last >= KNOB_IDLE or previous != target:
+            ticks = 0
+        ticks += delta
+        steps = ticks // KNOB_TICKS if ticks >= 0 else -(-ticks // KNOB_TICKS)
+        self._turns[idx] = (now, target, ticks - steps * KNOB_TICKS)
+        return steps
+
     def on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:
             # jog: master volume — the same gesture as Hypr Audio, so
             # the hand never has to relearn. Resolved through the
             # omarchy script -> OSD, like the keyboard's keys
             self._vol_acc += delta * 0.6
+            return
+        delta = self.knob_steps(idx, delta)
+        if not delta:
             return
         self._erase_until = 0.0
         pad = self._target()

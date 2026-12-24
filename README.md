@@ -292,6 +292,9 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
 - Press **PAD MODE** to enable **FixVel**. The button lights up, strike
   level stays fixed. Press again for DynVel.
 
+- Jam ignores small knob movements. Turn continuously to adjust a
+  setting. After 180 ms at rest, any partial step is discarded. The
+  jog wheel keeps its usual sensitivity.
 - **Hit a pad, press screen button 7, then turn knob 7** to balance
   that pad against the kit. The lit button means pad gain. Each step
   is 0.5 dB from −60 to +12 dB. Return to 0 dB for the preset level.

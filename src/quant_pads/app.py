@@ -988,6 +988,12 @@ class App:
         else:
             self._look(-1)
         if idx == 8:
+            # Jam uses the same touch threshold on all eight knobs.
+            # Two percent per step keeps the full unlock sweep practical.
+            if self._mode == "jam":
+                delta = 4 * self._jam.knob_steps(idx, delta)
+                if not delta:
+                    return
             # rightmost knob: global LED brightness, ~0.5% per tick; at
             # zero the LCDs blank too — global, works in every mode
             b = max(0.0, min(1.0, self.dev.brightness + delta * 0.005))

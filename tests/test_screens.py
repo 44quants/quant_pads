@@ -172,7 +172,7 @@ class PanelTest(unittest.TestCase):
                 self.assertIn("P13  GAIN  -6.0 dB", c.labels)
             j.on_button("display8", True)
             j.on_button("display7", True)
-            j.on_encoder(7, -12)
+            j.on_encoder(7, -12 * jam.KNOB_TICKS)
 
     def test_jam_reset_prompts(self):
         j = jam.JamMode(DEV, SMALL, BIG)
@@ -196,7 +196,7 @@ class PanelTest(unittest.TestCase):
             for half in (0, 1):
                 j.draw_info(CheckedCanvas(), half)
         for knob in range(1, 7):
-            j.on_encoder(knob, 3)
+            j.on_encoder(knob, 3 * jam.KNOB_TICKS)
         c = CheckedCanvas()
         j.draw_left(c, 10)
         self.assertIn("P1  PAN  +0.06", c.labels)

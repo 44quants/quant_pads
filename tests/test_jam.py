@@ -644,6 +644,61 @@ class OverlapTest(unittest.TestCase):
 
 
 class KnobEditTest(unittest.TestCase):
+    def test_touch_jitter_and_idle_never_accumulate(self):
+        j = make_jam()
+        j._last_hit_pad = 12
+        with mock.patch.object(jam.time, "monotonic", return_value=10) as clock:
+            j.on_button("erase", True)
+            for i in range(1, 8):
+                for delta in [4, -4, 1, -1] * 10 + [4, 3]:
+                    j.on_encoder(i, delta)
+            clock.return_value += 0.2
+            for i in range(1, 8):
+                j.on_encoder(i, 1)
+            self.assertEqual(j._edits[0][12], {})
+            self.assertEqual(j._drive, 1)
+            self.assertEqual(j._edit_text, "")
+            self.assertGreater(j._erase_until, clock.return_value)
+
+    def test_travel_both_directions_and_remainder(self):
+        j = make_jam()
+        j._last_hit_pad = 0
+        for direction in (1, -1):
+            for delta in (3, 3, 4, 4, 2):
+                j.on_encoder(6, direction * delta)
+            self.assertAlmostEqual(j._edits[0][0]["pan"], 0.04 if direction == 1 else 0)
+
+    def test_partial_turn_cannot_leak_to_another_pad_or_gain(self):
+        j = make_jam()
+        j._last_hit_pad = 0
+        j.on_encoder(6, 4)
+        j.on_encoder(7, 4)
+        j._last_hit_pad = 1
+        j.on_encoder(6, 4)
+        j.on_button("display7", True)
+        j.on_encoder(7, 4)
+        self.assertEqual(j._edits[0][1], {})
+        self.assertEqual(j._gain_db[0][1], 0)
+        j.on_encoder(7, 4)
+        self.assertEqual(j._gain_db[0][1], 0.5)
+
+    def test_jam_brightness_ignores_touch_and_can_unlock(self):
+        from quant_pads import app
+        a = app.App.__new__(app.App)
+        a._mode = "jam"
+        a._jam = make_jam()
+        a._look = mock.Mock()
+        a.dev = a._jam.dev
+        a.use_screens = False
+        a._screens_off = True
+        a.dev.brightness = 0.98
+        a._on_encoder(8, 4)
+        self.assertEqual(a.dev.brightness, 0.98)
+        a._on_encoder(8, 4)
+        self.assertEqual(a.dev.brightness, 1)
+        self.assertFalse(a._screens_off)
+
+
     def test_gain_is_relative_to_preset_per_pad_and_kit(self):
         j = make_jam()
         j.engine.trigger = mock.Mock()
@@ -657,25 +712,25 @@ class KnobEditTest(unittest.TestCase):
 
         j.on_button("display7", True)
         j.on_button("display7", False)
-        j.on_encoder(7, 4)  # no target yet
+        j.on_encoder(7, 4 * jam.KNOB_TICKS)  # no target yet
         base = hit(12)
         self.assertEqual(base, kits.KITS[0]["pads"][12]["gain"])
-        j.on_encoder(7, -12)
+        j.on_encoder(7, -12 * jam.KNOB_TICKS)
         self.assertAlmostEqual(hit(12), base * 10**(-6/20))
         self.assertEqual(hit(11), base)
         j.on_button("group_b", True)
         self.assertEqual(hit(12), kits.KITS[1]["pads"][12]["gain"])
         j.on_button("group_a", True)
         self.assertAlmostEqual(hit(12), base * 10**(-6/20))
-        j.on_encoder(7, 999)
+        j.on_encoder(7, 999 * jam.KNOB_TICKS)
         self.assertAlmostEqual(hit(12), base * 10**(12/20))
-        j.on_encoder(7, -999)
+        j.on_encoder(7, -999 * jam.KNOB_TICKS)
         self.assertAlmostEqual(hit(12), base * 0.001)
-        j.on_encoder(7, 120)
+        j.on_encoder(7, 120 * jam.KNOB_TICKS)
         self.assertEqual(hit(12), base)
         self.assertEqual(j.engine.master, master)
         j.on_button("display7", True)
-        j.on_encoder(7, 1)
+        j.on_encoder(7, jam.KNOB_TICKS)
         self.assertNotEqual(j.engine.master, master)
 
     def test_pin_follows_edits_only_and_resets_are_independent(self):
@@ -687,12 +742,12 @@ class KnobEditTest(unittest.TestCase):
         j._fire(4, 1, 2)
         self.assertEqual(j.engine.trigger.call_args.args[2], 4)
         j.on_button("display7", True)
-        j.on_encoder(7, -4)
+        j.on_encoder(7, -4 * jam.KNOB_TICKS)
         j.update_buttons()
         for i in (7, 8):
             j.dev.set_button_led.assert_any_call(f"display{i}", 35)
         for i in range(1, 7):
-            j.on_encoder(i, 2)
+            j.on_encoder(i, 2 * jam.KNOB_TICKS)
         for i, param in jam._KNOB_PARAMS.items():
             j.on_button(f"display{i}", True)
             self.assertNotIn(param, j._edits[0][0])
@@ -700,12 +755,12 @@ class KnobEditTest(unittest.TestCase):
         self.assertEqual(j._gain_db[0][0], -2)
         self.assertEqual(j._edits[0][4], {})
         j.on_button("display8", True)
-        j.on_encoder(7, 2)
+        j.on_encoder(7, 2 * jam.KNOB_TICKS)
         self.assertEqual(j._gain_db[0][4], 1)
 
     def test_erase_restores_only_active_kit(self):
         j = make_jam()
-        j.on_encoder(7, 4)
+        j.on_encoder(7, 4 * jam.KNOB_TICKS)
         master = j.engine.master
         j.on_button("display7", True)
         for group in ("group_b", "group_a"):
@@ -713,7 +768,7 @@ class KnobEditTest(unittest.TestCase):
             for pad in range(16):
                 j._last_hit_pad = pad
                 for knob in range(1, 8):
-                    j.on_encoder(knob, -4 if knob == 7 else 4)
+                    j.on_encoder(knob, (-4 if knob == 7 else 4) * jam.KNOB_TICKS)
         j.on_button("display8", True)
         j.on_button("erase", True)
         j.on_button("erase", False)
@@ -733,13 +788,13 @@ class KnobEditTest(unittest.TestCase):
     def test_erase_expires_and_cancels_on_edits_or_kit_change(self):
         j = make_jam()
         j._last_hit_pad = 0
-        j.on_encoder(1, 2)
+        j.on_encoder(1, 2 * jam.KNOB_TICKS)
         with mock.patch.object(jam.time, "monotonic", return_value=10) as clock:
             j.on_button("erase", True)
             clock.return_value = 12.1
             j.on_button("erase", True)
             self.assertIn("tune", j._edits[0][0])
-            j.on_encoder(6, 1)
+            j.on_encoder(6, jam.KNOB_TICKS)
             j.on_button("erase", True)
             self.assertIn("pan", j._edits[0][0])
             j.on_button("group_b", True)
@@ -768,7 +823,7 @@ class KnobEditTest(unittest.TestCase):
 
     def test_no_edit_without_hit(self):
         j = make_jam()
-        j.on_encoder(1, 1)
+        j.on_encoder(1, jam.KNOB_TICKS)
         self.assertEqual(j._edits[j._kit][0], {})
 
     def test_volume_jog_accumulates(self):
