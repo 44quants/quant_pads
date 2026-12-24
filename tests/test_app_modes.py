@@ -114,6 +114,7 @@ class ModeCycleDirectionTest(unittest.TestCase):
         dev = types.SimpleNamespace(shift_held=lambda: True)
         st = make_stub(mode="audio")
         st.dev = dev
+        st._look = mock.Mock()
         st._screens_off = False
         st._jam = None
         st._switch_mode = lambda direction=1:             app_mod.App._switch_mode(st, direction)

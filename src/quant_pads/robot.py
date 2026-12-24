@@ -49,7 +49,7 @@ def _scope(c, x, y, phase):
 _VISORS = {"shell": console.shell, "binary": _binary, "scope": _scope}
 
 
-def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
+def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
     """Draw the robot at a desk starting at offset. Phase runs from 0 to 1."""
     fill = c.fill_rect
     active = mode == "active"
@@ -66,9 +66,9 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
     elif asleep:
         y += round(4 * math.sin(math.pi * phase))
     elif looking:
-        y += 2
+        y = max(10, y + gaze_y)  # keep the antenna on screen
 
-    head(c, x, y, mode, t, gesture, phase, gaze)
+    head(c, x, y, mode, t, gesture, phase, gaze, gaze_y)
 
     # Keyboard, space bar and two little three-fingered mitts.
     fill(offset + 12, 53, 69, 9)
@@ -98,7 +98,7 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, offset=0):
             fill(hand + i - 2, hy + 5, 1, 3, False)
 
 
-def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
+def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
     """Helmet and expression shared by the desktop and mode splashes."""
     fill = c.fill_rect
 
@@ -165,7 +165,7 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0):
             if active:
                 dx = (-3, 0, 3, 0)[tick // 3 % 4]
             px = ex + dx
-            py = ey + (2 if looking or active else 0)
+            py = ey + (2 if active else gaze_y)
             fill(px - 3, py - 3, 7, 7, False)
             fill(px - 2, py - 2, 2, 2)
     if shades:

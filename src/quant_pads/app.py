@@ -147,18 +147,24 @@ ROBOT_ANIMS = {           # idle gestures -> (min_secs, max_secs)
     "shades": (2.4, 3.2),
     "doze": (2.5, 3.5),
 }
-# idle robot looks at the control being touched: button -> side
-# (-1 left, 0 center, +1 right). Default = right (groups, transport,
-# nav/enter cluster all sit right of the screens).
+# Pupil offsets in pixels, relative to the robot at x=46 on the RIGHT
+# LCD. Pad column 2 is directly below it, between controls 5 and 6.
+_DISPLAY_X = (-3, -3, -3, -2, -1, 1, 2, 3)
 LOOK_BUTTONS = {
-    **{n: -1 for n in ("volume", "swing", "tempo", "master_left",
-                       "master_right", "shift", "scene", "pattern",
-                       "pad_mode", "grid",
-                       "display1", "display2", "display3", "display4")},
-    **{n: 0 for n in ("control", "step", "browse", "sampling",
-                      "browse_left", "browse_right", "all", "auto_write",
-                      "display5", "display6", "display7", "display8")},
+    **{f"display{i}": (x, -2) for i, x in enumerate(_DISPLAY_X, 1)},
+    **{n: (-3, -1) for n in ("control", "step")},
+    **{n: (-3, 0) for n in ("browse", "sampling", "browse_left", "browse_right")},
+    **{n: (-3, 1) for n in ("all", "auto_write", "volume", "swing", "tempo",
+                           "main", "master_left", "master_right", "enter", "note_repeat")},
+    **{f"group_{letter}": (-3, 2) for letter in "ABCDEFGH"},
+    **{n: (-3, 2) for n in ("restart", "transport_left", "transport_right",
+                           "grid", "play", "rec", "erase", "shift")},
+    **{n: (-2, 2) for n in ("scene", "pattern", "pad_mode", "navigate",
+                           "duplicate", "select", "solo", "mute")},
 }
+LOOK_ENCODERS = (LOOK_BUTTONS["main"],) + tuple((x, 2) for x in _DISPLAY_X)
+LOOK_PAD_COLUMNS = ((-2, 2), (0, 2), (2, 2), (3, 2))
+
 # priority order: index = rank, first = highest
 PRIORITY = ["agent_busy", "agent_idle", "browser", "other", "term", "empty"]
 COLORS = {
@@ -296,7 +302,7 @@ class App:
         self._anim_until = 0.0
         self._anim_next = 0.0
         self._relief_until: dict[int, float] = {}
-        self._look_dir = 0          # -1/0/+1 where the hands are
+        self._look_dir = (0, 0)
         self._look_until = 0.0
         self._screen_hash = [None, None]
         self._lcd_repaint_pending = [False, False]
@@ -398,9 +404,9 @@ class App:
 
     # -- maschine events (reader thread) ---------------------------------------
 
-    def _look(self, side: int) -> None:
+    def _look(self, direction: tuple[int, int]) -> None:
         """Hands on a control — direct the idle robot."""
-        self._look_dir = side
+        self._look_dir = direction
         self._look_until = time.time() + 1.6
 
     def _on_pad_pressure(self, idx: int, pressure: float) -> None:
@@ -424,8 +430,7 @@ class App:
             self._games.on_pad(idx, down, pressure)
             return
         if down:
-            # pad cols 1-2 sit under the screens; cols 3-4 to the right
-            self._look(0 if idx % 4 <= 1 else 1)
+            self._look(LOOK_PAD_COLUMNS[idx % 4])
         if idx == DICTATION_PAD:
             # hold >=DICTATION_HOLD -> dictate (pad blinks red while
             # recording); during a take ANY tap stops it, and a second
@@ -686,6 +691,8 @@ class App:
             self._boot_at = None
         if self._screens_off:
             return                      # locked: only the dimmer works
+        if down and self._mode == "control":
+            self._look(LOOK_BUTTONS[name])
         if name == "control":
             if down:
                 # SHIFT+CONTROL reverses the cycle. The chord reads
@@ -712,8 +719,6 @@ class App:
         if self._mode == "audio":
             self._audio.on_button(name, down)
             return
-        if down:
-            self._look(LOOK_BUTTONS.get(name, 1))
         if name == "main":
             # jog click: close on release, but only if the wheel stayed
             # still — pressing it usually twists a notch, and a turn that
@@ -978,15 +983,8 @@ class App:
         self._boot_at = None
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
-        # the robot tracks the control under your hand: jog is
-        # at the far right, knobs 1-4 left, 5-6 under the screens,
-        # 7-8 right
-        if idx == 0 or idx >= 7:
-            self._look(1)
-        elif idx >= 5:
-            self._look(0)
-        else:
-            self._look(-1)
+        if self._mode == "control":
+            self._look(LOOK_ENCODERS[idx])
         if idx == 8:
             # Jam uses the same touch threshold on all eight knobs.
             # Two percent per step keeps the full unlock sweep practical.
@@ -1695,15 +1693,16 @@ class App:
             self._pupil_x = random.choice([x for x in (0, 3, 6) if x != self._pupil_x])
             self._pupil_until = t + random.uniform(0.8, 3.5)
         gesture, phase = "", 0.0
-        gaze = self._pupil_x - 3
+        gaze, gaze_y = self._pupil_x - 3, 0
         if mode == "relief":
             phase = max(0, min(1, relief_t / RELIEF_SECS))
         elif looking:
-            gesture, gaze = "look", self._look_dir * 3
+            gesture = "look"
+            gaze, gaze_y = self._look_dir
         elif mode == "idle" and t < self._anim_until:
             gesture = self._anim
             phase = (t - self._anim_at) / (self._anim_until - self._anim_at)
-        robot.draw(c, mode, t, gesture, phase, gaze)
+        robot.draw(c, mode, t, gesture, phase, gaze, gaze_y=gaze_y)
         return gesture
 
     def _agent_name(self, comm: str) -> str:

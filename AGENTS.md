@@ -619,3 +619,7 @@ transform cost several-fold (this mistake was made twice).
   idle eye tracking. Use the terminal elsewhere. Avoid captions suggesting
   a real Git operation. Keep hearts off both screens and pads, including
   negative space in game icons.
+- The idle robot sits between controls 5 and 6 on the right LCD, over
+  pad column 2. The jog, transport (including REC), groups and the whole
+  SCENE–MUTE strip are to its left. Display buttons are above the eyes.
+  Track PLAY before its early return in the button handler.
