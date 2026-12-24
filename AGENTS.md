@@ -706,3 +706,11 @@ transform cost several-fold (this mistake was made twice).
   take about 0.6 ms a frame. Keep live drawing to `Stage.bar`.
 - Hand shapes are finger bits. Never use f2, it is a middle finger.
 - Keep confetti behind the dancers. In front it reads as broken pixels.
+- The user asked for this balance: about four on stage, roughly one walk a
+  minute, walkers behind everyone, one gag at a time and rarely, most of
+  the attention on moving to the music. Silence means anticipation.
+- Counting and moving use different bands. `WEIGHTS` and `SNARE` only find
+  tempo and phase, and lowering the mids there broke the tempo of a test
+  track. What is visible follows `Groove.pattern` and sub and bass hits.
+- Fire the drop on the first kick back. Judging it by averages was half a
+  second late.

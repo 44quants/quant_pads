@@ -96,6 +96,22 @@ class GrooveTest(unittest.TestCase):
         self.assertEqual(g.drops, before + 1)
         self.assertFalse(g.breakdown)
 
+    def test_learns_syncopated_bass_and_expects_it(self):
+        g = groove.Groove(STEP)
+        listen(g, drums(100, 20, kick=(0, 0.75), snare=(1,), hats=(0.5, 1.5)))
+        even = round(g.beat(100 + 40 * 0.6)) % 2
+        self.assertGreater(g.bass(even + 0.75), 0.6)
+        self.assertGreater(g.bass(even), 0.6)
+        self.assertLess(g.bass(even + 1.45), 0.2)
+
+    def test_drop_fires_on_the_first_kick_back(self):
+        g = groove.Groove(STEP)
+        end = listen(g, drums(120, 16))
+        end = listen(g, drums(120, 6, kick=(), snare=()), end)
+        listen(g, drums(120, 0.08), end)
+        self.assertEqual(g.drops, 1)
+        self.assertGreater(g.break_length, 4)
+
     def test_drive_ranks_hard_over_gentle(self):
         soft = [[v*0.45 for v in hop] for hop in drums(74, 12, hats=())]
         feel = []
@@ -221,8 +237,7 @@ class PartyTest(unittest.TestCase):
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_the_floor_stays_varied_and_alive(self):
-        names, places, crossed, same = set(), {}, set(), 0
-        frames = [0]
+        same, frames, walks, was = 0, [0], [0], [0]
 
         def watch(p):
             nonlocal same
@@ -231,15 +246,14 @@ class PartyTest(unittest.TestCase):
                      d is not p.dj and p.pos - d.changed > 1 and d.step != "nod"]
             same += len(steps) != len(set(steps))
             self.assertLessEqual(len(p.dancers), party.CAST + 1)
-            for d in p.dancers:
-                names.add(d.name)
-                was = places.setdefault(id(d), d.x < 268)
-                if was != (d.x < 268):
-                    crossed.add(d.name)
-        Hall(drums(126, 90), seed=5).run(88, watch)
-        self.assertGreater(len(names), party.CAST)      # guests come and go
-        self.assertTrue(crossed)                        # and visit the other screen
+            walking = sum(d.state == "walk" for d in p.dancers)
+            if hall.t > hall.began + 14:
+                walks[0] += max(0, walking - was[0])
+            was[0] = walking
+        hall = Hall(drums(126, 90), seed=5)
+        hall.run(88, watch)
         self.assertLess(same, frames[0] * 0.05)
+        self.assertLess(walks[0], 7)                    # the music matters more
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_the_shared_beat_never_runs_back_and_meets_the_kick(self):
@@ -257,6 +271,37 @@ class PartyTest(unittest.TestCase):
         hall.run(12)
         p = hall.run(6)
         self.assertFalse(any(d.state == "dance" for d in p.dancers))
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_bodies_drop_with_bass_and_ignore_hats(self):
+        low, high = [], []
+        for hops, seen in ((drums(120, 20), low),
+                           (drums(120, 20, kick=(), snare=()), high)):
+            Hall(hops).run(18, lambda p: seen.append(p.thump))
+        self.assertGreater(max(low[300:]), 0.8)
+        self.assertLess(max(high[300:]), 0.45)          # a polite nod
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_walkers_pass_behind(self):
+        hall = Hall(drums(120, 20))
+        p = hall.run(12)
+        order = []
+        paint = p._paint_dancer
+        p._paint_dancer = lambda d, *a, **k: (order.append(d.state), paint(d, *a, **k))
+        next(d for d in p.dancers if d is not p.dj).walk_to(2, hall.t)
+        hall.run(0.036)
+        self.assertEqual(order[0], "walk")
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_every_gag_plays_and_ends(self):
+        for gag in party.GAGS:
+            hall = Hall(drums(140, 30))
+            p = hall.run(14)
+            p._next_scene = 1e9
+            d = next(d for d in p.dancers if d.state == "dance" and d is not p.dj)
+            d.gag, d.gag_from = gag, math.ceil(p.pos)
+            hall.run(8)
+            self.assertEqual(d.gag, "", gag)
 
     def test_everyone_leaves_and_can_be_called_back(self):
         hall = Hall(drums(120, 40))

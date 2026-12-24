@@ -230,18 +230,23 @@ from both sides, put on headphones, hold a hand to one ear and watch the
 raw sound on their visors. Once the tracker finds the beat, the tempo
 appears on their faces and they start to dance, small nods first.
 
-- Everyone shares one beat and picks their own step for it: conducting,
-  finger snaps, live coding, the Robot, air drums, glow sticks, horns.
-  Two agents avoid doing the same step at once.
-- The energy of the track chooses the steps. Lo-fi gets swaying and
-  chin-stroking, techno gets fists in the air. Music without a beat
-  makes them float.
-- When the kick drops out, some raise their hands with the tension. When
-  it comes back, everybody jumps and it rains bits.
-- They glance at each other, answer glances, wave at newcomers, stroll
-  between the screens and leave for a break. One of them runs the decks,
-  scratching along with the real snare, until the next DJ takes over.
-- Pause the music and they wonder who touched the cable.
+- The low end moves them. The tracker learns which sixteenths of the bar
+  the kick and bass hit, so bodies sink with the bass line, on time and
+  syncopated. Mids and highs only help with counting.
+- When the bass leaves, some raise their hands with the tension. On the
+  first kick back everybody slams down, and after a long break they jump
+  while it rains bits.
+- Everyone picks their own step: conducting, finger snaps, live coding,
+  the Robot, air drums, glow sticks, horns. The energy of the track
+  decides which. Music without a beat makes them float.
+- They glance at each other, answer glances and wave at newcomers. One of
+  them runs the decks. Now and then somebody strolls behind the others or
+  leaves for a break.
+- Every minute or so one of them has a moment: too much coffee, a rubber
+  duck, a neck on a spring, a crash and reboot, or a buffering spinner.
+- In silence they wait for the next track. They rub their hands, stand on
+  tiptoes and drum their fingers while the DJ digs through the crate and
+  holds up a record. The first sound makes them jump.
 
 Press **SWING** again and they walk off as the normal screens rise back.
 Switching modes ends the party at once. Pads, EQ, volume and transport

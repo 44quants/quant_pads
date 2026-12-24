@@ -21,7 +21,8 @@ REFRESH = 0.36
 LOCK = 0.34                     # confidence that counts as having found the beat
 QUIET = 0.9                     # silence this long stops the music
 SNARE = 2.0                     # extra say of the snare in where the beat falls
-WEIGHTS = (1.0, 0.7, 0.8, 0.45)  # kick, bass, mid, high
+WEIGHTS = (1.0, 0.7, 0.8, 0.45)  # for counting only. Bodies follow sub and bass
+STEPS = 16                      # sixteenths in the bar whose bass line we learn
 
 
 class Groove:
@@ -36,6 +37,8 @@ class Groove:
         self.confidence = 0.0
         self.drive = 0.0            # how hard the track pushes, 0 to 1
         self.drops = 0              # times the kick came back after a break
+        self.break_length = 0.0     # how long the last one kept us waiting
+        self.pattern = ()           # (beat in the bar, strength) of the low end
         self.hits = [0.0] * 4       # last onset per band, on the caller's clock
         self.force = [0.0] * 4
         self.heard_at = -1e9
@@ -49,6 +52,8 @@ class Groove:
         self._votes = self._doubt = self._astray = 0
         self._low = self._usual_low = 0.0
         self._gone = 0.0
+        self._punch = 0.0           # how high a usual kick reaches
+        self._dropped = -99.0
         if np is not None:
             self._on = np.zeros((4, 2 * self.size))
 
@@ -90,11 +95,17 @@ class Groove:
         self._low += (low - self._low) * self.step / 0.7
         change = self._low - self._usual_low
         self._usual_low += change * self.step / (6 if change > 0 else 25)
+        if now - self.hits[0] < self.step / 2:
+            self._punch += 0.2 * (low - self._punch)
         if self._low < 0.5 * self._usual_low:
             self._gone += self.step
+        # Judge the first kick itself. Averages are a second late.
+        if (self._gone > 1.5 and low > 0.3 and low > 0.8 * self._punch
+                and now - self._dropped > 6):
+            self.drops += 1
+            self.break_length, self._dropped = self._gone, now
+            self._gone = 0.0
         elif self._low > 0.72 * self._usual_low:
-            if self._gone > 3.0 and self._level > 0.2:
-                self.drops += 1
             self._gone = 0.0
 
     @property
@@ -210,6 +221,7 @@ class Groove:
                             number + whole)
         self.confidence += 0.45 * (found - self.confidence)
         self._backbeat(bands, lag, back[k])
+        self._learn_bass(bands, now)
 
     def _backbeat(self, bands, lag, back):
         """Number the beats so that the snare falls on odd ones."""
@@ -224,6 +236,30 @@ class Groove:
         if sums[0] > 1.25 * max(0.05, sums[1]) and at % (4 * self.every) == 0:
             self._anchor = (self._anchor[0], number + 1)
 
+    def _learn_bass(self, bands, now):
+        """Which sixteenths of the bar hit low, newest bars first."""
+        low = bands[0] + 0.7 * bands[1]
+        filled = len(low)
+        ages = np.arange(filled - 1, -1, -1) * self.step
+        at, number = self._anchor
+        beats = number + (now - ages - at) / self.period
+        slots = np.round(beats * 4).astype(int) % STEPS
+        weight = low * 0.75**(ages / (4 * self.period))
+        found = np.bincount(slots, weight, STEPS)
+        top = float(found.max())
+        self.pattern = tuple((i / 4, float(v / top)) for i, v in enumerate(found)
+                             if v > 0.3 * top) if top > 0.05 else ()
+
+    def bass(self, beat):
+        """The low end expected at a beat, 0 to 1. Dives ahead of each hit."""
+        value = 0.0
+        for place, strength in self.pattern:
+            d = (beat - place + 2) % 4 - 2
+            if -0.24 < d < 0.6:
+                shape = 1 - d/0.6 if d >= 0 else 1 + d/0.24
+                value = max(value, strength * shape * shape)
+        return value
+
     def _measure_drive(self, bands, filled):
         recent = bands[:, -min(filled, int(4 / self.step)):]
         seconds = recent.shape[1] * self.step
@@ -232,8 +268,8 @@ class Groove:
         pace = 0.0
         if self.period:
             pace = max(0.0, min(1.0, (60 / self.period - 70) / 75))
-        want = (0.40 * math.sqrt(min(1, punch / 9))
-                + 0.28 * math.sqrt(min(1, crisp / 11))
+        want = (0.52 * math.sqrt(min(1, punch / 9))
+                + 0.16 * math.sqrt(min(1, crisp / 11))
                 + 0.32 * pace * min(1.0, 2 * self.confidence))
         want *= min(1.0, self._level * 2.2)
         self.drive += 0.35 * (want - self.drive)
