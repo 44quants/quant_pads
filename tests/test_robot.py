@@ -1,9 +1,10 @@
 """MK2 agent display tests without a USB device."""
+import itertools
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from quant_pads import app, lcd, maschine, robot
+from quant_pads import app, lcd, maschine, personas, robot
 
 
 class RobotTest(unittest.TestCase):
@@ -16,13 +17,44 @@ class RobotTest(unittest.TestCase):
 
         scenes = [("idle", g) for g in app.ROBOT_ANIMS]
         scenes += [("idle", "look"), ("active", ""), ("relief", "")]
-        for mode, gesture in scenes:
-            frames = set()
-            for step in range(38):
-                c = Panel()
-                robot.draw(c, mode, step / 10, gesture, step / 37, 3)
-                frames.add(bytes(c.buf))
-            self.assertGreater(len(frames), 2, gesture or mode)
+        for agent in ("", *personas.PERSONAS):
+            for mode, gesture in scenes:
+                frames = set()
+                for step in range(38):
+                    c = Panel()
+                    robot.draw(c, mode, step / 10, gesture, step / 37,
+                               3 - step % 2 * 6, agent=agent)
+                    frames.add(bytes(c.buf))
+                self.assertGreater(len(frames), 2, (agent, gesture or mode))
+
+    def test_every_agent_has_a_distinct_robot(self):
+        self.assertEqual(set(personas.PERSONAS), set(app.AGENT_NAMES))
+        shapes = {}
+        for agent in ("", "unknown", *personas.PERSONAS):
+            c = lcd.Canvas()
+            robot.draw(c, "idle", 1, "", 0, 0, agent=agent)
+            shapes[agent] = int.from_bytes(c.buf, "big")
+        self.assertEqual(shapes.pop("unknown"), shapes[""])
+        names = list(shapes)
+        for i, a in enumerate(names):
+            for b in names[i+1:]:
+                self.assertGreater((shapes[a] ^ shapes[b]).bit_count(), 60, (a, b))
+
+    def test_agent_lines_fit_and_never_repeat(self):
+        lines = [line for p in personas.PERSONAS.values()
+                 for line in (*p.work, *p.idle, p.done)]
+        self.assertEqual(len(lines), len(set(lines)))
+        self.assertLessEqual(max(map(len, lines)), 17)
+        small = SimpleNamespace(width=8, height=8)
+        for agent, p in personas.PERSONAS.items():
+            for mode, expected in (("active", p.work), ("idle", p.idle),
+                                   ("relief", (p.done,))):
+                seen = set()
+                for t in range(60):
+                    c = Mock()
+                    robot.caption(c, ["x"], mode, "", t, small, small, agent)
+                    seen.add(c.text.call_args.args[2])
+                self.assertEqual(seen, set(expected))
 
     def test_visor_sequences_animate_then_smile(self):
         # Freeze the clock so blinking and the aerial can't supply motion.
@@ -75,9 +107,10 @@ class RobotTest(unittest.TestCase):
 
     def test_rendered_eyes_track_above_and_below(self):
         # At t=0 the head and pupils each move by the gaze offset.
-        for dx, dy in set(app.LOOK_BUTTONS.values()) | set(app.LOOK_ENCODERS):
+        looks = set(app.LOOK_BUTTONS.values()) | set(app.LOOK_ENCODERS)
+        for agent, (dx, dy) in itertools.product(("", *personas.PERSONAS), looks):
             c = lcd.Canvas()
-            robot.draw(c, "idle", 0, "look", 0, dx, gaze_y=dy)
+            robot.draw(c, "idle", 0, "look", 0, dx, gaze_y=dy, agent=agent)
             for eye in (34, 58):
                 x, y = eye + 2*dx, 26 + 2*dy
                 for i in range(-3, 4):
@@ -120,6 +153,17 @@ class RobotTest(unittest.TestCase):
         a.draw_right(c, 15)
         self.assertEqual([call.args[2] for call in c.text.call_args_list],
                          ["Claude", "Codex"])
+        # The robot takes turns, and its own name is the inverted one.
+        turns = set()
+        for t in (0, app.AGENT_TURN_SECS):
+            c = Mock()
+            a.draw_right(c, t)
+            agent = a.draw_robot.call_args.args[4]
+            lit = [call.args[2] for call in c.text.call_args_list
+                   if not call.kwargs["on"]]
+            self.assertEqual(lit, [app.AGENT_NAMES[agent]])
+            turns.add(agent)
+        self.assertEqual(turns, {"claude", "codex"})
 
     def test_working_captions_rotate_and_fit(self):
         small = SimpleNamespace(width=8, height=8)

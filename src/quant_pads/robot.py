@@ -6,7 +6,7 @@
 from functools import partial
 import math
 
-from . import console, lcd
+from . import console, lcd, personas
 
 
 STAR = ("...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#...")
@@ -50,7 +50,8 @@ def _scope(c, x, y, phase):
 _VISORS = {"shell": console.shell, "binary": _binary, "scope": _scope}
 
 
-def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
+def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0,
+         agent=""):
     """Draw the robot at a desk starting at offset. Phase runs from 0 to 1."""
     fill = c.fill_rect
     active = mode == "active"
@@ -69,7 +70,7 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
     elif looking:
         y = max(10, y + gaze_y)  # keep the antenna on screen
 
-    head(c, x, y, mode, t, gesture, phase, gaze, gaze_y)
+    head(c, x, y, mode, t, gesture, phase, gaze, gaze_y, agent)
 
     # Keyboard, space bar and two little three-fingered mitts.
     fill(offset + 12, 53, 69, 9)
@@ -131,7 +132,8 @@ def sunglasses(c, x, y):
             c.fill_rect(lens + 13 - i, y + 4 + i, 1, 1)
 
 
-def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
+def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0,
+         agent=""):
     """Helmet and expression shared by the desktop and mode splashes."""
     fill = c.fill_rect
     rounded = partial(_rounded, c)
@@ -141,22 +143,33 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
     looking = gesture == "look"
     asleep = gesture == "doze"
     tick = int(t * 10)
-    # Spring aerial and headphones.
-    tip = x + round(3 * math.sin(t * (7 if active else 2)))
-    for i in range(6):
-        fill(x - 1 + round((tip - x) * i / 5), y - i - 1, 3, 1)
-    fill(tip - 3, y - 9, 7, 4)
-    fill(tip - 2, y - 10, 5, 6)
-    if active and tick % 4 < 2:
-        fill(tip - 1, y - 8, 3, 2, False)
-    for side in (-1, 1):
-        ear = x + side * 33
-        fill(ear - 2, y + 10, 5, 15)
-        fill(ear - 3, y + 12, 7, 11)
-        for i in range(3):
-            fill(ear - 1, y + 13 + 3*i, 3, 1, False)
-    rounded(x - 29, y, 59, 35)
-    rounded(x - 26, y + 4, 53, 27, False)
+    persona = personas.PERSONAS.get(agent)
+    if persona is None:
+        # Spring aerial.
+        tip = x + round(3 * math.sin(t * (7 if active else 2)))
+        for i in range(6):
+            fill(x - 1 + round((tip - x) * i / 5), y - i - 1, 3, 1)
+        fill(tip - 3, y - 9, 7, 4)
+        fill(tip - 2, y - 10, 5, 6)
+        if active and tick % 4 < 2:
+            fill(tip - 1, y - 8, 3, 2, False)
+    if persona is None or persona.ears is None:
+        # Headphones.
+        for side in (-1, 1):
+            ear = x + side * 33
+            fill(ear - 2, y + 10, 5, 15)
+            fill(ear - 3, y + 12, 7, 11)
+            for i in range(3):
+                fill(ear - 1, y + 13 + 3*i, 3, 1, False)
+    if persona and persona.square:
+        fill(x - 29, y + 1, 59, 33)
+        fill(x - 28, y, 57, 35)
+        fill(x - 26, y + 4, 53, 27, False)
+    else:
+        rounded(x - 29, y, 59, 35)
+        rounded(x - 26, y + 4, 53, 27, False)
+    if persona:
+        personas.draw(c, persona, x, y, t, active)
     # Visor, cheeks and a tiny mouth.
     if gesture in _VISORS and phase >= 0.9:
         gesture = "grin"
@@ -239,7 +252,8 @@ WORK_LINES = (
 )
 
 
-def caption(c, names, mode, gesture, t, font, small):
+def caption(c, names, mode, gesture, t, font, small,
+            agent="", current=-1):
     """Use spare rows for a caption only on single-agent workspaces."""
     x = 99
     width = lcd.WIDTH - x - 3
@@ -248,8 +262,12 @@ def caption(c, names, mode, gesture, t, font, small):
         if rows < len(names):
             names = names[:rows-1] + [f"+{len(names)-rows+1} more"]
         for i, name in enumerate(names):
-            c.text(x, (2*i+1)*32//rows - small.height//2,
-                   name[:width//(small.width+1)], small)
+            name = name[:(width-3)//(small.width+1)]
+            y = (2*i+1)*32//rows - small.height//2
+            # Invert the name that belongs to the robot on show.
+            if i == current:
+                c.fill_rect(x, y-1, (small.width+1)*len(name) + 5, small.height+1)
+            c.text(x + 3, y, name, small, on=i != current)
         return
     state = {"active": "WORKING", "relief": "READY", "idle": "IDLE"}[mode]
     w = (small.width + 1) * len(state) + 7
@@ -257,11 +275,14 @@ def caption(c, names, mode, gesture, t, font, small):
     c.text(x + 4, 6, state, small, on=False)
     c.fill_rect(x + w + 4, 6 + small.height//2, width - w - 4, 1)
     c.text(x, 31 - font.height//2, names[0][:width//(font.width+1)], font)
+    persona = personas.PERSONAS.get(agent)
     if mode == "active":
-        line = WORK_LINES[int(t // 6) % len(WORK_LINES)]
+        lines = persona.work if persona else WORK_LINES
+        line = lines[int(t // 6) % len(lines)]
     elif mode == "relief":
-        line = "Prompt is yours"
+        line = persona.done if persona else "Prompt is yours"
     else:
+        idle = persona.idle if persona else ("Ready for input",)
         line = {
             "shell": "Shell mode",
             "binary": "Fluent in bits",
@@ -270,5 +291,5 @@ def caption(c, names, mode, gesture, t, font, small):
             "shades": "Dark mode on",
             "doze": "Low power mode",
             "look": "Input received",
-        }.get(gesture, "Ready for input")
+        }.get(gesture, idle[int(t // 8) % len(idle)])
     c.text(x, 54 - small.height//2, line[:width//(small.width+1)], small)

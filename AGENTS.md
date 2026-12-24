@@ -633,6 +633,11 @@ transform cost several-fold (this mistake was made twice).
   SCENE–MUTE strip are to its left. Display buttons are above the eyes.
   Track PLAY before its early return in the button handler.
 
+- Agents differ only by headgear, ears, helmet corners and lines, all in
+  personas.py. Eyes, gestures and gaze stay shared so behavior is equal.
+  Ten rows above the helmet and 42 px either side of center is the limit.
+  Captions hold 17 cells. The splash, power and Games robots stay generic.
+
 ## Input and transport regression checks
 
 - One HID report can contain both SHIFT and CONTROL, or a jog release

@@ -134,6 +134,7 @@ KNOB_INFO = [
 ]
 
 LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
+AGENT_TURN_SECS = 4        # each robot's turn on a shared workspace
 RELIEF_SECS = 3.5         # celebration after a ws drops to idle
 DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # last sign of life — the pty heartbeat
@@ -1690,7 +1691,7 @@ class App:
     # -- right screen: robot / workspace info -----------------------------------
 
     def draw_robot(self, c: lcd.Canvas, mode: str, t: float,
-                   relief_t: float = 0.0) -> str:
+                   relief_t: float = 0.0, agent: str = "") -> str:
         """Choose an idle gesture or play the workspace's current action."""
         looking = mode == "idle" and t < self._look_until
         if mode == "idle" and not looking and t >= self._anim_next:
@@ -1711,7 +1712,7 @@ class App:
         elif mode == "idle" and t < self._anim_until:
             gesture = self._anim
             phase = (t - self._anim_at) / (self._anim_until - self._anim_at)
-        robot.draw(c, mode, t, gesture, phase, gaze, gaze_y=gaze_y)
+        robot.draw(c, mode, t, gesture, phase, gaze, gaze_y=gaze_y, agent=agent)
         return gesture
 
     def _agent_name(self, comm: str) -> str:
@@ -1740,9 +1741,12 @@ class App:
             remain = self._relief_until.get(ws, 0.0) - t
             if mode == "idle" and remain > 0:
                 mode = "relief"
-            gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain))
+            # A shared workspace gives each agent's robot a few seconds.
+            current = int(t // AGENT_TURN_SECS) % len(agents)
+            agent = agents[current]
+            gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain), agent)
             names = [self._agent_name(a) for a in agents]
-            robot.caption(c, names, mode, gesture, t, self.font, f)
+            robot.caption(c, names, mode, gesture, t, self.font, f, agent, current)
         else:
             labels, seen = [], set()
             for cl in sorted(

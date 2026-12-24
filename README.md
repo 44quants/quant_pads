@@ -148,9 +148,15 @@ everything else is dimmed.
 - **Right LCD** — the robot types while an agent works and raises its
   hands when the workspace returns to idle. Its eyes follow the MK2
   controls you touch. The visor can show binary rain, a shell prompt or
-  a moving waveform. The rotating captions are just for fun.
+  a moving waveform. Every agent has its own headgear, ears and lines:
+  a turning starburst for Claude, a prompt and brace ears for Codex, a
+  bolt and chip pins for OpenCode, twin stars for Gemini and a hard hat
+  for Devin. Cursor, Aider, Amp, Goose, Ollama, ChatGPT, Perplexity,
+  Copilot and Grok have theirs too. Any other agent gets the original
+  robot. The rotating captions are just for fun.
   A single agent gets a status, name and caption. Multiple agents share
-  the space as a list. Other workspaces show window titles or a blinking
+  the space as a list, and the robot becomes each one in turn with its
+  name highlighted. Other workspaces show window titles or a blinking
   prompt when empty.
 
 ![MK2 agent display animation](examples/agent.gif)
