@@ -644,6 +644,65 @@ class OverlapTest(unittest.TestCase):
 
 
 class KnobEditTest(unittest.TestCase):
+    def test_gain_is_relative_to_preset_per_pad_and_kit(self):
+        j = make_jam()
+        j.engine.trigger = mock.Mock()
+        master = j.engine.master
+        def hit(pad):
+            j._fire(pad, 0.6, 123.0)
+            args = j.engine.trigger.call_args.args
+            self.assertEqual(args[1:4], (0.6, pad, -1))
+            self.assertEqual(args[6], 123.0)
+            return args[5]
+
+        j.on_button("display7", True)
+        j.on_button("display7", False)
+        j.on_encoder(7, 4)  # no target yet
+        base = hit(12)
+        self.assertEqual(base, kits.KITS[0]["pads"][12]["gain"])
+        j.on_encoder(7, -12)
+        self.assertAlmostEqual(hit(12), base * 10**(-6/20))
+        self.assertEqual(hit(11), base)
+        j.on_button("group_b", True)
+        self.assertEqual(hit(12), kits.KITS[1]["pads"][12]["gain"])
+        j.on_button("group_a", True)
+        self.assertAlmostEqual(hit(12), base * 10**(-6/20))
+        j.on_encoder(7, 999)
+        self.assertAlmostEqual(hit(12), base * 10**(12/20))
+        j.on_encoder(7, -999)
+        self.assertAlmostEqual(hit(12), base * 0.001)
+        j.on_encoder(7, 120)
+        self.assertEqual(hit(12), base)
+        self.assertEqual(j.engine.master, master)
+        j.on_button("display7", True)
+        j.on_encoder(7, 1)
+        self.assertNotEqual(j.engine.master, master)
+
+    def test_pin_follows_edits_only_and_resets_are_independent(self):
+        j = make_jam()
+        j.engine.trigger = mock.Mock()
+        j._fire(0, 1, 1)
+        j.on_button("display8", True)
+        j.on_button("display8", False)
+        j._fire(4, 1, 2)
+        self.assertEqual(j.engine.trigger.call_args.args[2], 4)
+        j.on_button("display7", True)
+        j.on_encoder(7, -4)
+        j.update_buttons()
+        for i in (7, 8):
+            j.dev.set_button_led.assert_any_call(f"display{i}", 35)
+        for i in range(1, 7):
+            j.on_encoder(i, 2)
+        for i, param in jam._KNOB_PARAMS.items():
+            j.on_button(f"display{i}", True)
+            self.assertNotIn(param, j._edits[0][0])
+            self.assertEqual(len(j._edits[0][0]), 6-i)
+        self.assertEqual(j._gain_db[0][0], -2)
+        self.assertEqual(j._edits[0][4], {})
+        j.on_button("display8", True)
+        j.on_encoder(7, 2)
+        self.assertEqual(j._gain_db[0][4], 1)
+
     def test_tune_edit_scales_voice_kwargs(self):
         j = make_jam()
         j._last_hit_pad = 12          # kick

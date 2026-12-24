@@ -146,6 +146,27 @@ class PanelTest(unittest.TestCase):
                 m.draw_info(c, half)
                 self.assertNotIn("103", c.labels)
 
+    def test_jam_peek_legends(self):
+        j = jam.JamMode(DEV, SMALL, BIG)
+        j._last_hit_pad = 0
+        j._flash[0] = 1
+        for active in (False, True):
+            c = CheckedCanvas()
+            j.draw_info(c, 0)
+            self.assertEqual(c.labels[:8], ["Reset 1", "Tune", "Reset 2", "Decay",
+                                            "Reset 3", "Attack", "Reset 4", "Snappy"])
+            self.assertEqual(c.labels[8:], [kits.pad_label(0, i) for i in range(16)])
+            c = CheckedCanvas()
+            j.draw_info(c, 1)
+            self.assertEqual(c.labels[:4], ["Reset 5", "Drive", "Reset 6", "Pan"])
+            self.assertEqual(c.labels[4:8], ["Master", "Gain", "Unpin", "Dim/Lk"]
+                             if active else ["Gain", "Master", "Pin pad", "Dim/Lk"])
+            if active:
+                self.assertIn("P13  GAIN  -6.0 dB", c.labels)
+            j.on_button("display8", True)
+            j.on_button("display7", True)
+            j.on_encoder(7, -12)
+
     def test_jam_knob_readout_and_scope(self):
         j = jam.JamMode(DEV, SMALL, BIG)
         j._last_hit_pad = 12

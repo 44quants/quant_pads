@@ -292,17 +292,25 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
 - Press **PAD MODE** to enable **FixVel**. The button lights up, strike
   level stays fixed. Press again for DynVel.
 
-- **Knobs 1–6 edit the last-hit pad's voice** — tune, decay, attack,
-  snappy/noise, drive, pan — endless-encoder offsets per kit per pad,
-  so you shape the kit while you play it. Voices ignore parameters
-  they don't have. **The jog is master volume** (the same gesture as
-  in Hypr Audio, through the system's usual volume path with
-  on-screen OSD), knob 7 drives the master bus into the soft clipper,
-  knob 8 dims the unit.
-- **Left LCD** — kit, velocity mode, drive and a live pad map. The last
-  pad stays marked after the flash. Turning a knob briefly shows the
-  parameter and its value. **SHIFT** shows the full pad map with
-  16 labeled rectangles in the physical layout, inverting under hits.
+- **Hit a pad, press screen button 7, then turn knob 7** to balance
+  that pad against the kit. The lit button means pad gain. Each step
+  is 0.5 dB from −60 to +12 dB. Return to 0 dB for the preset level.
+  Changes apply to new hits and leave ringing sounds alone. Press 7
+  again for master drive into the soft clipper (the startup setting).
+- **Button 8 pins the last pad** for editing. While it's lit, play
+  the rest of the kit freely. Press again to follow the latest hit.
+  The pin follows the same physical position across kit changes.
+- **Knobs 1–6** adjust tune, decay, attack, snappy/noise, drive and
+  pan where supported. **Buttons 1–6** each reset the corresponding
+  knob's edit on the selected pad. Edits including gain are independent
+  per kit and physical pad, even for mirrored sounds. They last until
+  the service restarts. The jog controls system volume and knob 8 dims
+  and locks the unit.
+- **Left LCD** shows the kit, velocity mode, knob 7 mode and pad map.
+  Turning a knob briefly shows the parameter and value. Hold **SHIFT**
+  for screen button actions along the top and current knob assignments
+  along the bottom. The live pad map highlights strikes and marks the
+  edit target.
   **Right LCD** — a phosphor-persistence
   oscilloscope of the master bus with auto-gain (you *see* the kick
   waveform you just struck) plus a stereo peak strip.

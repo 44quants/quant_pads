@@ -142,6 +142,12 @@ class JamMode:
         self._recent: list[tuple[float, int, float]] = []  # xtalk feed
         self._drive = 1.0            # knob-7 master drive, session-only
         self._last_hit_pad = -1
+        self._pinned = -1
+        self._gain_mode = False
+        # Mirrored pads share presets. Cache absolute gains separately so
+        # the HID strike path only needs a lookup, even for edited pads.
+        self._gain_db = [[0.0] * 16 for _ in kits.KITS]
+        self._gains = [[p["gain"] for p in kit["pads"]] for kit in kits.KITS]
         # per-(kit, pad) knob-edit offsets — session-only sound design
         self._edits = [[{} for _ in range(16)] for _ in kits.KITS]
         self._edit_flash = 0.0
@@ -497,6 +503,18 @@ class JamMode:
         """Threshold events exist too — but the strike already fired
         from the pressure stream; nothing to do here in v1."""
 
+    def _target(self):
+        return self._pinned if self._pinned >= 0 else self._last_hit_pad
+
+    def _feedback(self, text):
+        self._edit_text = text
+        self._edit_flash = time.monotonic()
+
+    def _gain_text(self, pad):
+        if pad < 0:
+            return "Gain: hit a pad"
+        return f"P{maschine.PAD_LABELS[pad]}  GAIN  {self._gain_db[self._kit][pad]:+.1f} dB"
+
     def on_button(self, name: str, down: bool) -> None:
         if not down:
             return
@@ -507,6 +525,22 @@ class JamMode:
                 self._edit_text = ""
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
+        elif name.startswith("display"):
+            pad = self._target()
+            if name == "display7":
+                self._gain_mode = not self._gain_mode
+                self._feedback(self._gain_text(pad) if self._gain_mode
+                               else f"Master drive  {self._drive:.2f}x")
+            elif pad < 0:
+                self._feedback("Hit a pad first")
+            elif name == "display8":
+                self._pinned = -1 if self._pinned >= 0 else pad
+                self._feedback(f"Pinned P{maschine.PAD_LABELS[pad]}"
+                               if self._pinned >= 0 else "Follow last hit")
+            elif name[-1] in "123456":
+                param = _KNOB_PARAMS[int(name[-1])]
+                self._edits[self._kit][pad].pop(param, None)
+                self._feedback(f"P{maschine.PAD_LABELS[pad]}  {param.upper()}  RESET")
         elif name == "pad_mode":
             self._padmode = "dyn" if self._padmode == "fix" else "fix"
             print(f"jam: pad mode {self._padmode.upper()}VEL",
@@ -519,15 +553,23 @@ class JamMode:
             # omarchy script -> OSD, like the keyboard's keys
             self._vol_acc += delta * 0.6
             return
+        pad = self._target()
+        if idx == 7 and self._gain_mode:
+            if pad >= 0:
+                levels = self._gain_db[self._kit]
+                levels[pad] = min(12.0, max(-60.0, levels[pad] + delta * 0.5))
+                base = kits.KITS[self._kit]["pads"][pad]["gain"]
+                self._gains[self._kit][pad] = base * 10 ** (levels[pad] / 20)
+            self._feedback(self._gain_text(pad))
+            return
         if idx == 7:
             # knob 7: master bus drive into the soft clipper — the
             # glue control, 0.4..1.6 around the configured center
             self._drive = min(1.6, max(0.4, self._drive + delta * 0.02))
             self.engine.master = self._cfg["master"] * self._drive
-            self._edit_text = f"Master drive  {self._drive:.2f}x"
-            self._edit_flash = time.monotonic()
+            self._feedback(f"Master drive  {self._drive:.2f}x")
             return
-        if 1 <= idx <= 6 and self._last_hit_pad >= 0:
+        if 1 <= idx <= 6 and pad >= 0:
             # Maschine-style: knobs edit the last-hit pad's voice.
             # Endless encoders => accumulated offsets per (kit, pad);
             # multiplicative for tune/decay, additive for the rest.
@@ -536,7 +578,6 @@ class JamMode:
             param = _KNOB_PARAMS.get(idx)
             if param is None:
                 return
-            pad = self._last_hit_pad
             edit = self._edits[self._kit][pad]
             if param in ("tune", "decay"):
                 edit[param] = min(3.0, max(0.25,
@@ -556,8 +597,7 @@ class JamMode:
                                            + delta * 0.02))
             value = (f"{edit[param]:.2f}x" if param in ("tune", "decay")
                      else f"{edit[param]:+.2f}")
-            self._edit_text = f"P{maschine.PAD_LABELS[pad]}  {param.upper()}  {value}"
-            self._edit_flash = time.monotonic()
+            self._feedback(f"P{maschine.PAD_LABELS[pad]}  {param.upper()}  {value}")
 
     def _voice_kwargs(self, kit_idx: int, pad: int) -> dict:
         spec = kits.KITS[kit_idx]["pads"][pad]
@@ -581,7 +621,7 @@ class JamMode:
         strike = self._pst[idx].strike
         self.engine.trigger(lambda v, f=fn, k=kw: f(v, **k),
                             strike.resolve if strike else vel, idx, spec["group"], pan,
-                            spec["gain"], when)
+                            self._gains[self._kit][idx], when)
         self._flash[idx] = max(0.25, vel)
         self._hits.append((idx, vel, when))
         self._last_hit_pad = idx
@@ -636,8 +676,10 @@ class JamMode:
         # App shares the active player's PLAY LED with Control.
         for name in ("rec", "erase", "restart", "grid"):
             self.dev.set_button_led(name, 0)
-        for i in range(1, 9):
+        for i in range(1, 7):
             self.dev.set_button_led(f"display{i}", 0)
+        self.dev.set_button_led("display7", 35 if self._gain_mode else 0)
+        self.dev.set_button_led("display8", 35 if self._pinned >= 0 else 0)
 
     # -- screens ------------------------------------------------------------------
 
@@ -650,19 +692,23 @@ class JamMode:
                 c.fill_rect(x, y, 12, 12)
             else:
                 c.frame_rect(x, y, 12, 12)
-                if i == self._last_hit_pad:
+                if i == self._target():
                     c.fill_rect(x+4, y+4, 4, 4)
         mode = "DYN" if self._padmode == "dyn" else "FIX"
         ui.badge(c, 68, 3, 54, f"KIT {chr(65+self._kit)}", f)
-        ui.label(c, 125, 5, 128, f"{mode}  DRV {self._drive:.2f}x", f, "right")
+        bus = "PAD GAIN" if self._gain_mode else f"DRV {self._drive:.2f}x"
+        ui.label(c, 125, 5, 128, f"{mode}  {bus}", f, "right")
         ui.label(c, 69, 20, 183, kits.KITS[self._kit]["name"], self.font)
         c.fill_rect(69, 40, 184, 1)
-        pad = self._last_hit_pad
+        pad = self._target()
         if self._edit_text and time.monotonic() - self._edit_flash < 2:
             ui.badge(c, 68, 47, 186, self._edit_text, f)
         elif pad >= 0:
+            target = "PIN" if self._pinned >= 0 else "PAD"
+            db = self._gain_db[self._kit][pad]
+            level = f" {db:+.1f}dB" if db or self._gain_mode else ""
             ui.label(c, 69, 49, 184,
-                     f"PAD {maschine.PAD_LABELS[pad]:02d}   {kits.pad_label(self._kit, pad)}", f)
+                     f"{target} {maschine.PAD_LABELS[pad]:02d} {kits.pad_label(self._kit, pad)}{level}", f)
         else:
             c.text(69, 49, "SHIFT  Pad map", f)
 
@@ -698,19 +744,30 @@ class JamMode:
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         f = self.font_s
+        buttons = [f"Reset {i}" for i in range(1, 7)]
+        buttons.extend(["Master" if self._gain_mode else "Gain",
+                        "Unpin" if self._pinned >= 0 else "Pin pad"])
+        knobs = [name.title() for name in _KNOB_PARAMS.values()]
+        knobs.extend(["Gain" if self._gain_mode else "Master", "Dim/Lk"])
+        start = half * 4
+        ui.rails(c, f, buttons[start:start+4], knobs[start:start+4])
+        pad = self._target()
         if half == 0:
             for i, level in enumerate(self._flash):
-                x, y = i%4*64, i//4*16
+                x, y = i%4*64, 13 + i//4*9
                 hot = level > 0.15
                 if hot:
-                    c.fill_rect(x+1, y+1, 62, 14)
-                else:
-                    c.frame_rect(x+1, y+1, 62, 14)
-                    if i == self._last_hit_pad:
-                        c.fill_rect(x+4, y+5, 2, 6)
-                ui.label(c, x+3, y+4, 58, kits.pad_label(self._kit, i), f, "center", not hot)
+                    c.fill_rect(x+1, y, 62, 9)
+                if i == pad:
+                    c.fill_rect(x+2, y+1, 3, 6, not hot)
+                ui.label(c, x+5, y, 54, kits.pad_label(self._kit, i), f, "center", not hot)
             return
-        mode = "DYNVEL" if self._padmode == "dyn" else "FIXVEL"
-        ui.header(c, f, kits.KITS[self._kit]["name"], f"PAD MODE {mode}")
-        ui.keys(c, f, [("A-H", "Kits    Jog Vol"), ("1-6", "Edit last pad"),
-                       ("7", "Master drive"), ("8", "Dim / lock")], split=62)
+        mode = "DynVel" if self._padmode == "dyn" else "FixVel"
+        ui.label(c, 2, 14, 252, f"{mode}   A-H Kits   Jog Vol", f, "center")
+        if self._edit_text and time.monotonic() - self._edit_flash < 2:
+            text = self._edit_text
+        else:
+            text = self._gain_text(pad)
+        ui.label(c, 2, 26, 252, text, f, "center")
+        target = "Pinned" if self._pinned >= 0 else "Last hit"
+        ui.label(c, 2, 38, 252, f"{target}   Master drv {self._drive:.2f}x", f, "center")
