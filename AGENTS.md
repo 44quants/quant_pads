@@ -616,7 +616,8 @@ transform cost several-fold (this mistake was made twice).
 ## LCD visual style
 
 - Keep the robot on the Control splash and agent workspaces, including
-  idle eye tracking. Use the terminal elsewhere. Avoid captions suggesting
+  idle eye tracking. The robot also hosts Games from setup through the
+  final scores. Keep the grid tunnel for Games entry. Avoid captions suggesting
   a real Git operation. Keep hearts off both screens and pads, including
   negative space in game icons.
 - The idle robot sits between controls 5 and 6 on the right LCD, over

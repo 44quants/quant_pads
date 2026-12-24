@@ -22,7 +22,7 @@ class ConsoleTest(unittest.TestCase):
                 frames.add(bytes(c.buf))
             self.assertGreater(len(frames), 2, gesture or mode)
 
-    def test_game_cues_have_distinct_symbols_inside_the_chip(self):
+    def test_console_symbols_are_distinct_inside_the_chip(self):
         symbols = set()
         for gesture in ("", "look", "locked", "error", "ok"):
             c = lcd.Canvas()

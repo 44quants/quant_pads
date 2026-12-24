@@ -155,7 +155,11 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
     shades = gesture == "shades"
     for side in (-1, 1):
         ex, ey = x + side * 12, y + 14
-        if cheer or gesture == "grin" or (gesture == "wink" and side == 1):
+        if gesture == "bonk":
+            for i in range(-5, 6):
+                fill(ex + i, ey + i - 1, 2, 3)
+                fill(ex + i, ey - i - 1, 2, 3)
+        elif cheer or gesture == "grin" or (gesture == "wink" and side == 1):
             smiling_eye(c, ex, ey)
         elif asleep or (t % 3.7 < 0.14 and not looking):
             fill(ex - 6, ey + 2, 13, 2)

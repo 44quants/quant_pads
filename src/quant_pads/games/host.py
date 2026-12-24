@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Game-owned cues for the console, scoreboard and Jam engine."""
+"""Game-owned cues for the robot, scoreboard and Jam engine."""
 
 from dataclasses import dataclass
 

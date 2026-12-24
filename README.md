@@ -384,7 +384,7 @@ game only earns its slot by making great use of the hardware.
   Tic-Tac-Toe, exactly 2 for SHIPS). During a game, turning
   the jog adjusts system volume at the same sensitivity as Audio and Jam.
   Clicking the jog still acts like PLAY.
-- **During play** the left screen calls the next move. The right
+- **During play** the robot on the left calls the next move. The right
   screen highlights the active player and tracks progress and scores.
   Memory names the exposed color and counts attempts, so solo players
   can try to beat their last run. Gopher shows consecutive successful
@@ -398,7 +398,7 @@ game only earns its slot by making great use of the hardware.
 
 ### SHIPS · Group E
 
-Press **PLAY**. A lock icon and prompt tell the other player to look away. Use the
+Press **PLAY**. The robot closes its eyes and asks the other player to look away. Use the
 lit keys above the right screen for the actions shown directly below them.
 Player 1 owns the **orange** fleet and player 2 owns the **cyan** fleet.
 Both boards use dark blue water.

@@ -1226,6 +1226,29 @@ class EndStateTest(unittest.TestCase):
 
 
 class HostTest(unittest.TestCase):
+    def test_robot_hosts_setup_misses_and_final_scores(self):
+        from quant_pads import games, lcd, robot
+        font = lcd.Font([bytes(8)] * 256, 8, 8)
+        m = games.GamesMode(None, font, font)
+
+        def check(draw, t, gesture):
+            actual, expected = lcd.Canvas(), lcd.Canvas()
+            draw(actual, t)
+            mode = "relief" if gesture == "relief" else "idle"
+            robot.draw(expected, mode, t, gesture, t % 1, 3)
+            for i in range(0, len(actual.buf), lcd.ROW_BYTES):
+                self.assertEqual(actual.buf[i:i+12], expected.buf[i:i+12], gesture)
+
+        check(m.draw_right, 0.3, "wink")
+        m._state, m._game = "running", fresh_game()
+        pairs = pairs_of(m._game)
+        m._game.on_pad(pairs[0][0])
+        m._game.on_pad(pairs[1][0])
+        check(m.draw_left, 1.3, "bonk")
+        m._game.over = True
+        check(m.draw_left, 4.5, "shades")
+        check(m.draw_left, 5.3, "relief")
+
     def test_memory_names_only_the_open_color_and_counts_attempts(self):
         g = fresh_game()
         a, b = pairs_of(g)[0]
@@ -1236,7 +1259,7 @@ class HostTest(unittest.TestCase):
         self.assertEqual(g.tries, 0)
         g.on_pad(b)
         self.assertEqual(g.tries, 1)
-        self.assertEqual(g.cue(g._picked_at).gesture, "ok")
+        self.assertEqual(g.cue(g._picked_at).gesture, "grin")
 
     def test_gopher_countdown_and_streak(self):
         g, clk = make_gopher()

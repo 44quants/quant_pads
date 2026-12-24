@@ -73,13 +73,13 @@ class MemoryGame:
         count = sum(self.scores)
         title = f"{count} / 8 pairs    Tries {self.tries}"
         if self.second is not None:
-            action, hint, face = "No match", "Remember these", "error"
+            action, hint, face = "No match", "Remember these", "bonk"
         elif self.first is not None:
             color = ("red", "orange", "yellow", "green", "teal", "blue",
                      "purple", "white")[self.board[self.first]]
             action, hint, face = f"Find {color}", "Flip a dark pad", "look"
         elif mono < self._blink_until:
-            action, hint, face = "Pair! +1", "Go again", "ok"
+            action, hint, face = "Pair! +1", "Go again", "grin"
         else:
             action, hint, face = "Flip a dark pad", "Match two colors", ""
         return Cue(action, hint, title, count / 8, face)

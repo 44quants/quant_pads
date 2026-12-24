@@ -36,6 +36,7 @@ CAST = (GREEN, BLUE, GOLD, BOMB)
 
 class GopherGame:
     name = "GOPHER"
+    # The rules badge has room for a pair of paws and two buck teeth.
     ICON = icons.GOPHER
     rules = (
         "Hit the lit pads",
@@ -58,7 +59,7 @@ class GopherGame:
 
     def cue(self, mono):
         if self.stage == "ready":
-            return Cue("Tap any pad", "When ready", "45 seconds each", 1, "ok")
+            return Cue("Tap any pad", "When ready", "45 seconds each", 1, "wink")
         if self.stage == "countdown":
             left = max(0, COUNTDOWN_S - (mono - self._stage_at))
             return Cue("Get ready", "Avoid red", f"Ready in {max(1, math.ceil(left))}",
@@ -113,8 +114,8 @@ class GopherGame:
             self.scores[self.current] += pts
             self.feedback_until = mono + 0.5
             self.streak = self.streak + 1 if pts > 0 else 0
-            self.feedback = (("Green +1", "ok"), ("Blue +2", "ok"),
-                             ("Gold +5!", "relief"), ("Bomb -2", "error"))[ti]
+            self.feedback = (("Green +1", "wink"), ("Blue +2", "wink"),
+                             ("Gold +5!", "relief"), ("Bomb -2", "bonk"))[ti]
             if pts < 0:
                 self._bomb_until = mono + BOMB_FLASH_S
                 self.events.append("bomb")
