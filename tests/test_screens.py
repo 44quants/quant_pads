@@ -71,6 +71,7 @@ class DashboardTest(unittest.TestCase):
         with mock.patch.object(stats.glob, "glob", return_value=paths), \
              mock.patch.object(stats.shutil, "which", return_value="nvidia-smi"), \
              mock.patch.object(stats, "_read_int", return_value=12), \
+             mock.patch.object(stats, "Nvml", side_effect=OSError), \
              mock.patch.object(stats.subprocess, "run") as query:
             monitor = stats.SystemStats()
             self.assertEqual(monitor._amdgpu, [paths[2]+"/device", paths[0]+"/device"])

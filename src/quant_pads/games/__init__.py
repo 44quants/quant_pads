@@ -17,7 +17,7 @@ import math
 import threading
 import time
 
-from .. import console, hypr, lcd, robot, ui
+from .. import clock, console, hypr, lcd, robot, ui
 from . import deep_signal, gopher, memory, tictactoe
 
 try:                                # sound is a bonus, not a requirement:
@@ -54,7 +54,7 @@ class GamesMode:
     # -- lifecycle ---------------------------------------------------------------
 
     def enter(self) -> None:
-        self._entered_at = time.time()
+        self._entered_at = clock.now()
         if self._engine is not None:
             self._engine.start()
 
@@ -196,13 +196,10 @@ class GamesMode:
                 self._drain_events()
                 if self._state == "running" and self._game.over:
                     self._state = "over"
-            volume, self._vol_acc = round(self._vol_acc), 0.0
-        # The volume helper may block. Keep it off the HID thread and lock.
+            volume = round(self._vol_acc)
+            self._vol_acc -= volume
         if volume:
-            try:
-                hypr.output_volume(volume)
-            except Exception as e:
-                print(f"games volume failed: {e}", flush=True)
+            hypr.nudge_volume(volume)
 
     def _drain_events(self) -> None:
         """Games append event names; the shell swaps the list out

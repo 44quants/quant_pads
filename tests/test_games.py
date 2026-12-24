@@ -245,7 +245,7 @@ class GamesShellTest(unittest.TestCase):
         m.on_encoder(0, 1)                    # running: count stays fixed
         self.assertEqual(m._players, 2)
 
-    @mock.patch("quant_pads.games.hypr.output_volume")
+    @mock.patch("quant_pads.games.hypr.nudge_volume")
     def test_jog_volume_only_during_play(self, volume):
         from quant_pads.games import GAMES
         for slot in GAMES:

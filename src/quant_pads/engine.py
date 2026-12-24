@@ -115,6 +115,10 @@ class Engine:
         if not self._open_stream():
             return False
         self._stop.clear()
+        with self._lock:
+            # Hits from while the previous mode was closing are too late.
+            self._trig_q.clear()
+            self._ready.clear()
         self._thread = threading.Thread(target=self._mix_loop,
                                         daemon=True)
         self._thread.start()
@@ -140,25 +144,30 @@ class Engine:
         if self._rthread is not None:
             self._rthread.join(timeout=1.0)
             self._rthread = None
-        if self._proc is not None:
-            try:
-                if self._proc.stdin:
-                    self._proc.stdin.close()
-            except OSError:
-                pass
-            try:
-                self._proc.terminate()
-                self._proc.wait(timeout=1.0)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    self._proc.kill()
-                except OSError:
-                    pass
-            self._proc = None
+        self._close_stream()
         with self._lock:
             self._voices.clear()
             self._trig_q.clear()
             self._ready.clear()
+
+    def _close_stream(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     # -- triggering (HID thread) ------------------------------------------------
 
@@ -222,8 +231,9 @@ class Engine:
         ahead = time.monotonic()
         while not self._stop.is_set():
             if self._proc is None or self._proc.poll() is not None:
-                if not self._restart_stream():
-                    break
+                self._restart_stream()
+                ahead = time.monotonic()
+                continue
             self._feed_pipe()
             ahead += blk_s
             delay = ahead - time.monotonic()
@@ -266,8 +276,11 @@ class Engine:
         if self._stop.is_set():
             return False
         print("jam engine: pw-cat died — restarting", flush=True)
-        self._proc = None
-        time.sleep(0.2)
+        self._close_stream()
+        # PipeWire may take a while to come back. Keep trying, or Jam
+        # would stay silent until the next mode change.
+        if self._stop.wait(0.2):
+            return False
         return self._open_stream()
 
     def _write_block(self) -> None:

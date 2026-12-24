@@ -13,6 +13,7 @@ fires at threshold crossing instead of a capture window later.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -69,7 +70,7 @@ KNOB_IDLE = 0.18
 
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.5
-FLASH_DECAY = 0.86      # per-tick hit flash fade (~40Hz ticks)
+FLASH_FADE = 0.166      # seconds for a hit flash to fall to 1/e
 
 
 class _Strike:
@@ -134,7 +135,8 @@ class JamMode:
         self._kit = kits.DEFAULT_KIT
         self._pst = [_PadState() for _ in range(16)]
         self._flash = [0.0] * 16
-        self._hits: list[tuple[int, float, float]] = []  # grid feed
+        self._faded_at = time.monotonic()
+        self.on_hit = lambda: None   # wakes the display loop
         self._vol_acc = 0.0
         self._turns = {}
         self._phos = np.zeros((lcd.HEIGHT, 224),
@@ -511,6 +513,13 @@ class JamMode:
         """Threshold events exist too — but the strike already fired
         from the pressure stream; nothing to do here in v1."""
 
+    def reset_input(self) -> None:
+        """Forget held pads. Without a release report, the first strike
+        afterwards would be measured against a finger that has long gone."""
+        self._pst = [_PadState() for _ in range(16)]
+        self._prev_p = [0.0] * 16
+        self._recent = []
+
     def _target(self):
         return self._pinned if self._pinned >= 0 else self._last_hit_pad
 
@@ -669,25 +678,22 @@ class JamMode:
                             strike.resolve if strike else vel, idx, spec["group"], pan,
                             self._gains[self._kit][idx], when)
         self._flash[idx] = max(0.25, vel)
-        self._hits.append((idx, vel, when))
         self._last_hit_pad = idx
+        self.on_hit()
 
     # -- per-tick (main loop) -------------------------------------------------
 
     def tick(self, now: float) -> None:
         if self._vol_acc:
-            acc, self._vol_acc = self._vol_acc, 0.0
-            try:
-                hypr.output_volume(int(round(acc)))
-            except Exception as e:
-                print(f"jam volume failed: {e}", flush=True)
-        for i in range(16):
-            self._flash[i] *= FLASH_DECAY
-        # _hits carries monotonic strike times — the `now` param is
-        # the main loop's epoch clock, a different timeline
+            steps = round(self._vol_acc)
+            self._vol_acc -= steps  # keep the fraction for slow turns
+            hypr.nudge_volume(steps)
+        # A strike wakes the loop early, so fade by time and not by tick.
         mono = time.monotonic()
-        while self._hits and mono - self._hits[0][2] > 1.2:
-            self._hits.pop(0)
+        fade = math.exp(-max(0.0, mono - self._faded_at) / FLASH_FADE)
+        self._faded_at = mono
+        for i in range(16):
+            self._flash[i] *= fade
 
     # -- LEDs -------------------------------------------------------------------
 

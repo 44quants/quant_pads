@@ -162,7 +162,7 @@ class FilterEQ:
 
     def __init__(self):
         self._id: int | None = None
-        self._checked_at = 0.0
+        self._checked_at = float("-inf")
         self._prev_sink: str | None = None
 
     def _find(self) -> int | None:
@@ -196,13 +196,13 @@ class FilterEQ:
         route()'s job, called by the audio mode, not by a restart.
         """
         nid = self._find()
-        if nid is None and time.time() > self._checked_at + 10:
-            self._checked_at = time.time()
+        if nid is None and time.monotonic() > self._checked_at + 10:
+            self._checked_at = time.monotonic()
             print("eq: qp_eq missing — starting filter-chain daemon",
                   flush=True)
             self._spawn_daemon()
-            deadline = time.time() + 4.0
-            while time.time() < deadline and nid is None:
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline and nid is None:
                 if wanted is not None and not wanted():
                     return None
                 time.sleep(0.05)

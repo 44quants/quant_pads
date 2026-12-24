@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import gc
 import glob
 import math
 import os
@@ -57,8 +58,9 @@ import sys
 import threading
 import time
 import tomllib
+import traceback
 
-from . import activity, audio, console, dashboard, eq, games, hypr, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
+from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -69,7 +71,7 @@ except ImportError as e:                       # numpy missing, most likely
 
 DEFAULTS = {
     "poll_interval": 0.5,       # hyprland + cpu poll, seconds
-    "tick": 0.1,                # main loop tick (led/anim refresh)
+    "tick": 0.05,               # control mode refresh (led/anim)
     "agent_busy_cpu": 8.0,      # cpu% above which an agent counts as active
     "agent_io_bps": 800.0,      # smoothed rchar+wchar B/s = active
     "agent_io_clip": 1000.0,    # single-poll io clipped to this before EMA
@@ -133,6 +135,10 @@ KNOB_INFO = [
     "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
+FRAME = 0.036             # audio, jam, games and splashes. Two full LCDs and
+                          # the pads stay under 480 reports a second, the
+                          # rate a 20 s soak ran without input gaps
+MIN_FRAME = 0.005         # a burst of events cannot spin the loop faster
 LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
 AGENT_TURN_SECS = 4        # each robot's turn on a shared workspace
 RELIEF_SECS = 3.5         # celebration after a ws drops to idle
@@ -257,16 +263,40 @@ def _norm(s: str) -> str:
 
 
 def load_config() -> dict:
-    cfg = dict(DEFAULTS)
+    cfg = {}
     try:
         with open(CONFIG_PATH, "rb") as fh:
-            cfg.update(tomllib.load(fh))
-    except OSError:
+            cfg = tomllib.load(fh)
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError) as e:
+        print(f"config.toml: {e}", file=sys.stderr, flush=True)
+    cfg = _checked(cfg)
     for k in ("agent_comms", "agent_classes", "browser_classes",
               "terminal_classes"):
         cfg[k] = set(cfg[k])
     return cfg
+
+
+def _button_table(specs: dict) -> dict:
+    """Keep usable buttons. One bad port must not take the pads down."""
+    table = {}
+    for name, spec in specs.items():
+        problem = None
+        if not isinstance(spec, dict):
+            problem = "not a table"
+        elif "port" in spec and not (type(spec["port"]) is int
+                                     and 0 < spec["port"] < 65536):
+            problem = "port must be 1-65535"
+        elif type(spec.get("wait_s", 20)) not in (int, float):
+            problem = "wait_s must be a number"
+        elif any(not isinstance(spec.get(k, ""), str) for k in ("run", "open", "serve")):
+            problem = "commands must be text"
+        if problem:
+            print(f"buttons.toml: {name}: {problem}", file=sys.stderr, flush=True)
+        else:
+            table[name] = spec
+    return table
 
 
 def dim(rgb, f):
@@ -277,13 +307,35 @@ def boost(rgb):
     return tuple(min(127, int(v * 1.7) + 12) for v in rgb)
 
 
+def _checked(cfg: dict) -> dict:
+    """Drop config values of the wrong type instead of crashing on them later."""
+    out = dict(DEFAULTS)
+    for key, value in cfg.items():
+        default = DEFAULTS.get(key)
+        number = isinstance(default, float) and type(value) in (int, float)
+        if key not in DEFAULTS or not (number or isinstance(value, type(default))) \
+                or (key in ("poll_interval", "tick") and value <= 0):
+            print(f"config.toml: ignoring {key} = {value!r}", file=sys.stderr, flush=True)
+            continue
+        out[key] = value
+    return out
+
+
 class App:
+    # Class-level so that partially built instances in tests can use them.
+    _wake = threading.Event()        # something visible changed, paint now
+    _desktop_moved = False           # Hyprland reported a focus or window change
+    _led_mode = "control"
+    _jam = None
+
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
                  use_screens: bool = True):
         self.dev = dev
         self.cfg = cfg
         self.use_screens = use_screens
         self.stop = threading.Event()
+        self._wake = threading.Event()
+        self._last_errors: dict[str, str] = {}
         self.meter = usage.CpuMeter()
         self.sys = stats.SystemStats()
         self.sys_sample = stats.Sample()
@@ -331,6 +383,9 @@ class App:
         self._audio = audio.AudioMode(dev, self.font_s, self.font)
         self._jam = (jam.JamMode(dev, self.font_s, self.font)
                      if jam else None)
+        if self._jam is not None:
+            self._jam.on_hit = self._wake.set
+        dev.urgent_pads = self._urgent_pads
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
         self._splashes = splash.prepare()
@@ -361,6 +416,7 @@ class App:
         self._has_player = False                 # an MPRIS player exists
         self._player_playing = False             # ...and reports Playing
         self._media_at = 0.0                     # last MPRIS poll (~2s)
+        self._poll_at = 0.0                      # last full desktop poll
         self._button_specs: dict = {}
         self._buttons_mtime = 0.0
         self._btn_flash: dict[str, float] = {}   # display btn -> flash until
@@ -408,7 +464,7 @@ class App:
     def _look(self, direction: tuple[int, int]) -> None:
         """Hands on a control — direct the idle robot."""
         self._look_dir = direction
-        self._look_until = time.time() + 1.6
+        self._look_until = clock.now() + 1.6
 
     def _on_pad_pressure(self, idx: int, pressure: float) -> None:
         """Continuous pressure stream — only jam mode listens; cost is
@@ -417,6 +473,7 @@ class App:
             self._jam.on_pressure(idx, pressure)
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
+        self._wake.set()
         if down:
             self._boot_at = None
         if self._screens_off:
@@ -439,7 +496,7 @@ class App:
             # voxtype types after we send stop, so an immediate Enter
             # would submit before the text lands. Idle double-tap is a
             # plain Enter (green flash). Never touches focus.
-            now = time.time()
+            now = clock.now()
             if down:
                 gap = now - self._last_pad_tap.get(idx, -1)
                 self._last_pad_tap[idx] = now
@@ -480,7 +537,7 @@ class App:
         if mon is None:
             return
         slot = idx + 1
-        now = time.time()
+        now = clock.now()
         self._pad_held[idx] = now
         # a real second tap is >120ms out; closer together is pad bounce
         gap = now - self._last_pad_tap.get(idx, -1)
@@ -501,7 +558,7 @@ class App:
         """Pad held >=600ms -> open browser on that pad's workspace."""
         if self._screens_off or self._mode != "control":
             return                      # locked / non-control pads don't hold
-        now = time.time()
+        now = clock.now()
         mon = self.focused_monitor()
         if mon is None:
             self._pad_held.clear()
@@ -609,9 +666,12 @@ class App:
         try:
             with open(MODES_PATH, "rb") as fh:
                 conf = tomllib.load(fh).get("modes", {})
+            if not isinstance(conf, dict):
+                raise ValueError("[modes] must be a table")
         except FileNotFoundError:
             pass
-        except (OSError, tomllib.TOMLDecodeError) as e:
+        except (OSError, ValueError) as e:
+            conf = {}
             print(f"modes.toml: {e}", file=sys.stderr, flush=True)
         out = []
         for name in MODE_ORDER:
@@ -672,7 +732,10 @@ class App:
             # symmetric ends of the same cycle
             i = -1 if direction > 0 else 0
         self._mode = self._modes[(i + direction) % len(self._modes)]
-        self._splash_until = time.time() + splash.DURATION
+        if self._mode == "jam" and self._jam is not None:
+            # A finger lifted in another mode never reported here.
+            self._jam.reset_input()
+        self._splash_until = clock.now() + splash.DURATION
         self._screen_hash = [None, None]
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
@@ -696,11 +759,25 @@ class App:
             try:
                 hypr.send_media_play()
                 # Allow the stream to cork before refreshing the LED.
-                self._media_at = time.time() - 1.0
+                self._media_at = clock.now() - 1.0
             except Exception as e:
                 print(f"play failed: {e}", file=sys.stderr, flush=True)
 
+    def _drain_play(self):
+        while self._play_requests:
+            self._process_play()
+
+    def _poll_player(self):
+        p = mpris.pick_player()
+        playing = p is not None and mpris.audible(p)
+        self._has_player, self._player_playing = p is not None, playing
+        if self.cfg["browser_agent_cpu"] > 0:
+            self._browser_media = any(
+                mpris.status(n) == "Playing" for n in mpris.players()
+                if _mpris_browser(n, self.cfg["browser_classes"]))
+
     def _on_button(self, name: str, down: bool) -> None:
+        self._wake.set()
         if down:
             self._boot_at = None
         if self._screens_off:
@@ -718,11 +795,12 @@ class App:
             return
         if name == "play":
             if down:
-                self._play_flash_at = time.time() + 0.4
+                self._play_flash_at = clock.now() + 0.4
                 self._audio._play_flash_at = self._play_flash_at
                 # One toggle per down edge. Never wait for D-Bus or mpv
                 # on the HID thread while pressure reports are arriving.
                 self._play_requests.append(name)
+                jobs.submit("transport", "play", self._drain_play)
             return
         if self._mode == "jam":
             self._jam.on_button(name, down)
@@ -736,13 +814,13 @@ class App:
             # already refocused would make us close the wrong window.
             if down:
                 self._jog_down = True
-                self._jog_dirty = time.time() - self._last_jog_at < 0.35
+                self._jog_dirty = clock.now() - self._last_jog_at < 0.35
             else:
                 if not self._jog_down:
                     return  # the press belonged to another mode or was cancelled
                 dirty = self._jog_dirty
                 self._jog_down = False
-                self._jog_mute_until = time.time() + 0.15
+                self._jog_mute_until = clock.now() + 0.15
                 if not dirty:
                     try:
                         if not self.state.clients:
@@ -756,7 +834,7 @@ class App:
                         # returns, activewindow may already be cleared
                         self._follow_key, self._follow_ctx = \
                             self._active_win_key()
-                        self._follow_at = time.time() + 0.4
+                        self._follow_at = clock.now() + 0.4
                         print("jog click: close window",
                               file=sys.stderr, flush=True)
                         hypr.close_active()
@@ -774,13 +852,13 @@ class App:
                           flush=True)
                     hypr.dictation("stop")
                     self._dictation = False
-                    self._dict_stopped_at = time.time()
+                    self._dict_stopped_at = clock.now()
                 else:
                     print("dictation start (rec)", file=sys.stderr,
                           flush=True)
                     hypr.dictation("start")
                     self._dictation = True
-                    self._dictation_at = time.time()
+                    self._dictation_at = clock.now()
             except Exception as e:
                 print(f"dictation failed: {e}",
                       file=sys.stderr, flush=True)
@@ -791,7 +869,7 @@ class App:
             # flashes once so the sweep visibly kicked in
             if not down:
                 return
-            now = time.time()
+            now = clock.now()
             if now - self._erase_last > 0.9:
                 self._erase_count = 0
             self._erase_last = now
@@ -843,7 +921,7 @@ class App:
         decides direction, so reversing mid-turn works; `idle` without
         ticks disengages.
         """
-        now = time.time()
+        now = clock.now()
         if now - self._enc_last_tick.get(idx, 0.0) > idle:
             self._enc_accum[idx] = 0.0
             self._enc_engaged.discard(idx)
@@ -905,8 +983,8 @@ class App:
         if mt != self._buttons_mtime:
             try:
                 with open(BUTTONS_PATH, "rb") as fh:
-                    self._button_specs = tomllib.load(fh)
-            except (OSError, tomllib.TOMLDecodeError) as e:
+                    self._button_specs = _button_table(tomllib.load(fh))
+            except (OSError, ValueError) as e:
                 print(f"buttons.toml: {e}", file=sys.stderr, flush=True)
             self._buttons_mtime = mt   # retry only on the next save
         return self._button_specs
@@ -945,7 +1023,7 @@ class App:
         if not isinstance(spec, dict):
             print(f"button {name}: unbound", file=sys.stderr, flush=True)
             return
-        self._btn_flash[name] = time.time() + 0.4
+        self._btn_flash[name] = clock.now() + 0.4
         run, open_cmd = spec.get("run"), spec.get("open")
         port, serve = spec.get("port"), spec.get("serve")
         wait = float(spec.get("wait_s", 20))
@@ -976,9 +1054,9 @@ class App:
 
     def _serve_then_open(self, name, port, open_cmd, wait) -> None:
         try:
-            deadline = time.time() + wait
-            while time.time() < deadline and not self._port_up(port):
-                time.sleep(0.4)
+            deadline = clock.now() + wait
+            while clock.now() < deadline and not self._port_up(port):
+                self.stop.wait(0.4)
             if self._port_up(port):
                 print(f"button {name}: open (after serve)",
                       file=sys.stderr, flush=True)
@@ -1017,6 +1095,8 @@ class App:
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
                     self._pad_held.clear()
+                    if self._jam is not None:
+                        self._jam.reset_input()
                     if self._dictation:
                         self._dictation = False
                         try:
@@ -1032,7 +1112,7 @@ class App:
             if self._mode == "audio":
                 # knob 8 also pops the EQ overlay — its DIM/LK column
                 # shows the brightness bar while it does
-                self._audio._eq_at = time.time()
+                self._audio._eq_at = clock.now()
                 self._audio._last_eq_band = 7
             return
         if self._mode == "audio":
@@ -1109,7 +1189,7 @@ class App:
                     print(f"move mon failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 0:
-            now = time.time()
+            now = clock.now()
             if self._jog_down:
                 self._jog_dirty = True      # twist during press -> not a click
                 return
@@ -1122,6 +1202,7 @@ class App:
             # rotation (delta), not one step per report — a report can
             # carry several counts when the wheel moves fast.
             self._jog_dir += delta
+            self._wake.set()
 
     def _move_window_ws(self, direction: int) -> None:
         st = hypr.poll()
@@ -1207,7 +1288,7 @@ class App:
         # fresh poll: self.state.active_win lags focus changes up to 0.5s,
         # so a first turn after a pad/group/mouse focus anchored stale.
         st = hypr.poll()
-        now = time.time()
+        now = clock.now()
         # Freeze the ordering while the walk is "in progress". The anchor
         # is the window the last step placed — focus still sits there,
         # it was stolen back within ~0.8s, or it moved to *another window
@@ -1271,7 +1352,7 @@ class App:
               file=sys.stderr, flush=True)
         hypr.focus_window(nxt.address)
         self._jog_win = nxt.address
-        self._jog_step_at = time.time()
+        self._jog_step_at = clock.now()
 
     # -- state poll ------------------------------------------------------------
 
@@ -1288,6 +1369,7 @@ class App:
 
     def _poll_agents(self, cpu, now, mono):
         cfg, meter = self.cfg, self.meter
+        shown = clock.now()  # `now` is wall time, for comparing file dates
         names = cfg["agent_comms"] | set(cfg["browser_agent_hosts"].values())
         # Keep process identity until *after* deciding who is busy. A busy
         # editor, another terminal or a web tab cannot speak for a CLI.
@@ -1345,7 +1427,7 @@ class App:
             if not same or working:
                 self._relief_until.pop(ws, None)
             elif self.ws_state.get(ws) == "active":
-                self._relief_until[ws] = now + RELIEF_SECS
+                self._relief_until[ws] = shown + RELIEF_SECS
             if not same or working != (self.ws_state.get(ws) == "active"):
                 state = "active" if working else "idle"
                 print(f"ws {ws} {','.join(sorted(agents[ws]))}: {state}",
@@ -1355,7 +1437,7 @@ class App:
         self._identities = identities
         self.ws_agents, self.ws_state = agents, active
         self._relief_until = {ws: end for ws, end in self._relief_until.items()
-                              if ws in agents and end > now}
+                              if ws in agents and end > shown}
 
     def _local_busy(self, root, pid, name, hist, cpu, unique, now, mono):
         cfg, meter = self.cfg, self.meter
@@ -1567,7 +1649,7 @@ class App:
         if self._mode == "games":
             self._games.update_pads()
             return
-        if time.time() < self._erase_flash_at:
+        if clock.now() < self._erase_flash_at:
             # one orange all-pads blink confirms the VRAM sweep — the
             # erase button's own led is single-color white hardware
             for i in range(16):
@@ -1580,8 +1662,8 @@ class App:
                 # listens, a brief green flash on the Enter tap
                 if self._dictation:
                     rgb = (DICTATION_LIVE
-                           if int(time.time() * 2) % 2 else (0, 0, 0))
-                elif time.time() < self._dict_flash_until:
+                           if int(clock.now() * 2) % 2 else (0, 0, 0))
+                elif clock.now() < self._dict_flash_until:
                     rgb = DICTATION_FLASH
                 else:
                     rgb = (0, 0, 0)
@@ -1640,21 +1722,25 @@ class App:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
         # CONTROL is the mode key — keep it lit white in both modes
+        if self._mode != self._led_mode:
+            # Each mode only paints its own buttons. Without this, PAD MODE
+            # stayed lit in every other mode after leaving Jam in FixVel.
+            self._led_mode = self._mode
+            for name in (*maschine.BUTTON_LED_INDEX, *maschine.MISC_LED_INDEX):
+                self.dev.set_button_led(name, 0)
         self.dev.set_button_led("control", 30)
-        if self._mode != "games":
-            self.dev.set_button_led("transport_right", 0)  # clear Games NEXT
         if self._mode == "audio":
             self._audio.update_buttons()
             return
         if self._mode in ("control", "jam"):
-            self._play_led(time.time())
+            self._play_led(clock.now())
         if self._mode == "jam":
             self._jam.update_buttons()
             return
         if self._mode == "games":
             self._games.update_buttons()
             return
-        now = time.time()
+        now = clock.now()
         if now - self._ports_at > 0.75:        # port probes, ~1Hz
             self._ports_at = now
             self._port_state = {
@@ -1850,7 +1936,10 @@ class App:
     def update_screens(self, force: bool = False) -> None:
         if not self.use_screens or self._screens_off:
             return
-        t = time.time()
+        t = clock.now()
+        now = time.monotonic()
+        if all(now - self._disp_at[d] < 0.033 for d in (0, 1)):
+            return  # neither panel is due, a pad hit only needed its LED
         left = lcd.Canvas()
         right = lcd.Canvas()
         if t < self._splash_until:
@@ -1999,6 +2088,8 @@ class App:
         """An unplug loses release edges. Never replay a hold after reconnect."""
         self._pad_held.clear()
         self._last_pad_tap.clear()
+        if self._jam is not None:
+            self._jam.reset_input()
         self._jog_down = self._jog_dirty = False
         self._jog_dir = self._erase_count = 0
         self._look_until = 0.0
@@ -2017,7 +2108,12 @@ class App:
         self._begin_boot()
         reader.start()
         threading.Thread(target=self._sleep_watch, daemon=True).start()
-        last_poll = 0.0
+        threading.Thread(target=hypr.watch, args=(self.stop, self._desktop_event),
+                         daemon=True).start()
+        # Everything alive now stays alive. Leaving it out of the collector
+        # keeps long GC pauses away from the mixer.
+        gc.collect()
+        gc.freeze()
 
         while not self.stop.is_set():
             if self.dev.dead:
@@ -2030,89 +2126,112 @@ class App:
                 print(f"reconnected on {self.dev.path}", flush=True)
                 self._begin_boot()
 
-            now = time.time()
-            if self._follow_at and now >= self._follow_at:
-                self._follow_at = 0.0
-                try:
-                    self._jog_after_close()
-                except Exception as e:
-                    print(f"follow focus failed: {e}",
-                          file=sys.stderr, flush=True)
+            started = time.monotonic()
+            try:
+                period = self._frame()
+            except Exception as e:
+                # A drawing bug should cost a frame, not the controller.
+                self._log_once("frame", e)
+                period = 0.25
+            # Paint as soon as a pad, button or the desktop asks for it.
+            spent = time.monotonic() - started
+            self.stop.wait(max(0.0, MIN_FRAME - spent))
+            self._wake.wait(max(0.0, period - max(spent, MIN_FRAME)))
 
-            if now - last_poll >= self.cfg["poll_interval"]:
-                last_poll = now
-                try:
-                    self.poll()
-                except Exception as e:
-                    print(f"poll failed: {e}", file=sys.stderr, flush=True)
+    def _log_once(self, what: str, error: Exception) -> None:
+        text = f"{type(error).__name__}: {error}"
+        if self._last_errors.get(what) != text:
+            self._last_errors[what] = text
+            print(f"{what} failed: {text}", file=sys.stderr, flush=True)
+            if not isinstance(error, (OSError, ValueError)):
+                traceback.print_exc()
 
-            if self.sleeping:
-                time.sleep(self.cfg["tick"])
-                continue
-            self._process_play()
-            if now - self._media_at > 2.0:
-                self._media_at = now
-                try:
-                    p = mpris.pick_player()
-                    self._has_player = p is not None
-                    self._player_playing = (
-                        self._has_player and mpris.audible(p))
-                    if self.cfg["browser_agent_cpu"] > 0:
-                        self._browser_media = any(
-                            mpris.status(n) == "Playing"
-                            for n in mpris.players()
-                            if _mpris_browser(
-                                n, self.cfg["browser_classes"]))
-                except Exception:
-                    pass
-            if self._mode == "audio":
-                self._audio.tick(now)
-            elif self._mode == "jam":
-                self._jam.tick(now)
-            elif self._mode == "games":
-                self._games.tick(now)
-            self._pad_long_press()
-            self._watch_dictation(now)
-            # queued encoder work — the reader thread only accumulates;
-            # subprocess spawning happens here, once per tick at most
-            if self._jog_dir:
-                d, self._jog_dir = self._jog_dir, 0
-                try:
-                    self._jog_cycle(d)
-                except Exception as e:
-                    print(f"jog failed: {e}", file=sys.stderr, flush=True)
-            if self._vol_acc:
-                acc, self._vol_acc = self._vol_acc, 0.0
-                try:
-                    # omarchy script, not raw wpctl: it resolves through
-                    # the EQ sink to the real device AND shows the OSD,
-                    # like the keyboard's volume keys
-                    hypr.output_volume(int(round(acc)))
-                except Exception as e:
-                    print(f"volume failed: {e}",
-                          file=sys.stderr, flush=True)
-            if self._b_pending and now - self._bwrite_at > 1.0:
-                self._save_brightness()
-            self._recover_output()
-            if self._boot_frame():
-                time.sleep(0.025)
-                continue
-            self.update_pads()
-            self.update_groups()
-            self._buttons()          # pick up buttons.toml edits
-            self.update_buttons()
-            self.update_screens()
-            self.dev.flush_leds()
-            # audio & jam run ~40Hz — fast beat probing for the
-            # spectrum, live hit flashes for the pads; display uploads
-            # stay capped below (MK2 input-side stalls under a 50Hz
-            # two-screen report flood)
-            time.sleep(0.025 if self._mode in ("audio", "jam", "games") else
-                       self.cfg["tick"])
+    def _desktop_event(self) -> None:
+        self._desktop_moved = True
+        if self._mode == "control":
+            self._wake.set()
+
+    def _urgent_pads(self) -> bool:
+        """Between two LCD strips: light a pad that was struck just now.
+        Waiting for both panels would add up to 16 ms to every hit."""
+        if self._mode != "jam" or self._jam is None or not self._wake.is_set():
+            return False
+        self._jam.update_pads()
+        return True
+
+    def _poll_desktop(self, now: float) -> None:
+        """Only Control shows the desktop. Jam gets the time instead."""
+        if self._mode != "control":
+            self._poll_at = 0.0  # refresh at once on the way back
+            return
+        try:
+            if now - self._poll_at >= self.cfg["poll_interval"]:
+                self._poll_at = now
+                self._desktop_moved = False
+                self.poll()
+            elif self._desktop_moved:
+                self._desktop_moved = False
+                self.state = hypr.poll()
+            self._last_errors.pop("poll", None)
+        except Exception as e:
+            self._log_once("poll", e)
+
+    def _frame(self) -> float:
+        """One pass over inputs, LEDs and screens. Returns the time to the next."""
+        self._wake.clear()
+        now = clock.now()
+        if self._follow_at and now >= self._follow_at:
+            self._follow_at = 0.0
+            try:
+                self._jog_after_close()
+            except Exception as e:
+                print(f"follow focus failed: {e}", file=sys.stderr, flush=True)
+        if self.sleeping:
+            return 0.2
+        self._poll_desktop(now)
+        if now - self._media_at > 2.0 and self._mode in ("control", "jam"):
+            self._media_at = now
+            jobs.submit("media", "player poll", self._poll_player)
+        if self._mode == "audio":
+            self._audio.tick(now)
+        elif self._mode == "jam":
+            self._jam.tick(now)
+        elif self._mode == "games":
+            self._games.tick(now)
+        self._pad_long_press()
+        if self._dictation and now - self._dict_check_at >= 0.8:
+            jobs.submit("dictation", "dictation status",
+                        lambda: self._watch_dictation(clock.now()))
+        # queued encoder work — the reader thread only accumulates
+        if self._jog_dir:
+            d, self._jog_dir = self._jog_dir, 0
+            try:
+                self._jog_cycle(d)
+            except Exception as e:
+                print(f"jog failed: {e}", file=sys.stderr, flush=True)
+        # Keep the fraction. A slow turn collects less than half a percent
+        # per tick, and dropping it made the knob ignore slow turns.
+        steps = round(self._vol_acc)
+        if steps:
+            self._vol_acc -= steps
+            hypr.nudge_volume(steps)
+        if self._b_pending and now - self._bwrite_at > 1.0:
+            self._save_brightness()
+        self._recover_output()
+        if self._boot_frame():
+            return 0.025
+        self.update_pads()
+        self.update_groups()
+        self._buttons()          # pick up buttons.toml edits
+        self.update_buttons()
+        self.dev.flush_leds()    # light first, both LCDs take 16 ms
+        self.update_screens()
+        busy = self._mode != "control" or now < self._splash_until
+        return FRAME if busy else self.cfg["tick"]
 
     def _save_brightness(self) -> None:
         self._b_pending = False
-        self._bwrite_at = time.time()
+        self._bwrite_at = clock.now()
         try:
             os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
             with open(STATE_PATH, "w") as fh:

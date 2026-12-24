@@ -1,0 +1,321 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The display loop, background lanes and the desktop connection."""
+
+import os
+import socket
+import tempfile
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from quant_pads import app, audio, clock, engine, hypr, jobs, lcd, maschine, mpris, stats
+
+
+def device():
+    with mock.patch.object(maschine.os, "open", return_value=99), \
+            mock.patch.object(maschine.MaschineMK2, "_display_cfg", return_value=(25, 35)):
+        dev = maschine.MaschineMK2("dummy")
+    dev.sent = []
+    dev._write = lambda data: dev.sent.append(data) or True
+    return dev
+
+
+class LaneTest(unittest.TestCase):
+    def test_waiting_job_is_replaced_and_errors_do_not_stop_the_lane(self):
+        lane, gate, done, ran = jobs.Lane("test"), threading.Event(), threading.Event(), []
+        started = threading.Event()
+        def blocker():
+            started.set()
+            gate.wait(2)
+        lane.submit("a", blocker)
+        self.assertTrue(started.wait(2))
+        lane.submit("gain", lambda: ran.append(1))
+        lane.submit("gain", lambda: ran.append(2))
+        lane.submit("bad", lambda: 1/0)
+        lane.submit("last", done.set)
+        gate.set()
+        self.assertTrue(done.wait(2))
+        self.assertEqual(ran, [2])
+
+    @mock.patch.object(hypr, "output_volume")
+    def test_volume_steps_add_up_while_the_helper_is_busy(self, output):
+        with mock.patch.object(hypr.jobs, "submit"):
+            for step in (1, 2, 0, -1, 3):
+                hypr.nudge_volume(step)
+        hypr._apply_volume()
+        output.assert_called_once_with(5)
+
+
+class HyprlandTest(unittest.TestCase):
+    def serve(self, replies):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        os.makedirs(folder + "/hypr/test")
+        self.enterContext(mock.patch.dict(os.environ, {
+            "XDG_RUNTIME_DIR": folder, "HYPRLAND_INSTANCE_SIGNATURE": "test"}))
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(folder + "/hypr/test/.socket.sock")
+        server.listen()
+        self.asked = []
+        def run():
+            for reply in replies:
+                peer, _ = server.accept()
+                with peer:
+                    self.asked.append(peer.recv(65536).decode())
+                    peer.sendall(reply.encode())
+        threading.Thread(target=run, daemon=True).start()
+
+    def test_poll_is_one_batch(self):
+        self.serve(['[{"id":0,"name":"DP-1","x":0,"y":0,"focused":true,'
+                    '"activeWorkspace":{"id":3}}]\n\n\n[]\n\n\n'
+                    '[{"address":"0x1","pid":5,"class":"Foot","title":"a\\n\\n\\nb",'
+                    '"at":[1,2],"workspace":{"id":3}}]\n\n\n{"address":"0x1"}'])
+        state = hypr.poll()
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual((state.monitors[0].active_ws, state.active_win), (3, "0x1"))
+        self.assertEqual(state.clients[0].title, "a\n\n\nb")
+
+    def test_missing_window_is_a_failure(self):
+        # The repl answers "ok" to any chunk that returns nothing.
+        self.serve(["ok", "fail", "sent"])
+        got = [hypr.send_shortcut("space", "address:0x1") for _ in range(3)]
+        self.assertEqual(got, [False, False, True])
+        self.assertTrue(all("return " in q for q in self.asked))
+
+    @mock.patch.object(hypr.subprocess, "run")
+    def test_only_an_unreachable_socket_falls_back(self, run):
+        run.return_value.stdout = "reply"
+        with mock.patch.object(hypr, "_request", return_value=""):
+            hypr.close_active()  # sent, answer lost: never send it twice
+        run.assert_not_called()
+        with mock.patch.object(hypr, "_request", return_value=None):
+            hypr.close_active()
+        run.assert_called_once()
+
+    def test_silent_compositor_keeps_the_last_desktop(self):
+        with mock.patch.object(hypr, "_query", return_value=["", "", "", ""]):
+            self.assertRaises(ValueError, hypr.poll)
+
+
+class MetadataTest(unittest.TestCase):
+    def read(self, text):
+        with mock.patch.object(mpris, "_get", return_value=text):
+            return mpris.metadata("org.mpris.MediaPlayer2.test")
+
+    def test_quotes_and_escapes(self):
+        got = self.read(r'''(<{'xesam:title': <"Don't Stop">, 'xesam:album': <"say \"it's\" \u0142">,'''
+                        r''' 'xesam:artist': <["Guns N' Roses", 'A [live], B']>}>,)''')
+        self.assertEqual(got["title"], "Don't Stop")
+        self.assertEqual(got["album"], 'say "it\'s" ł')
+        self.assertEqual(got["artist"], "Guns N' Roses, A [live], B")
+
+    def test_empty_fields(self):
+        got = self.read("(<{'xesam:title': <''>, 'xesam:artist': <@as []>}>,)")
+        self.assertEqual((got["title"], got["artist"], got["album"]), ("", "", ""))
+
+
+class ConfigTest(unittest.TestCase):
+    def load(self, text, loader, target):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as f:
+            f.write(text)
+            f.flush()
+            with mock.patch.object(app, target, f.name):
+                return loader()
+
+    def test_broken_or_mistyped_config_falls_back(self):
+        for text in ("tick = ", 'tick = "fast"', "tick = 0", "agent_comms = 3", "nope = 1"):
+            cfg = self.load(text, app.load_config, "CONFIG_PATH")
+            self.assertEqual(cfg["tick"], app.DEFAULTS["tick"], text)
+            self.assertIn("claude", cfg["agent_comms"])
+        self.assertEqual(self.load("tick = 1", app.load_config, "CONFIG_PATH")["tick"], 1)
+
+    def test_bad_button_does_not_hide_the_good_ones(self):
+        a = app.App.__new__(app.App)
+        a._buttons_mtime, a._button_specs = 0, {}
+        text = ('display1 = 4\n[display2]\nport = "80"\n[display3]\nport = 99999\n'
+                '[display4]\nwait_s = "x"\n[display5]\nrun = 5\n[display6]\nrun = "ls"\n')
+        self.assertEqual(list(self.load(text, a._buttons, "BUTTONS_PATH")), ["display6"])
+
+    def test_modes_must_be_a_table(self):
+        a = app.App.__new__(app.App)
+        a._jam = object()
+        self.assertEqual(self.load("modes = 3", a._enabled_modes, "MODES_PATH"),
+                         list(app.MODE_ORDER))
+
+
+class LoopTest(unittest.TestCase):
+    def setUp(self):
+        self.submit = self.enterContext(mock.patch.object(app.jobs, "submit"))
+        self.poll = self.enterContext(mock.patch.object(app.App, "poll"))
+        self.enterContext(mock.patch.object(app, "BUTTONS_PATH", "/nonexistent"))
+        self.enterContext(mock.patch.object(app, "STATE_PATH", "/nonexistent/x"))
+        self.enterContext(mock.patch.object(app.threading, "Thread"))
+        self.dev = device()
+        self.a = app.App(self.dev, app.load_config())
+
+    def test_desktop_is_left_alone_while_drumming(self):
+        self.a._frame()
+        self.assertEqual(self.poll.call_count, 1)
+        self.a._mode = "jam"
+        with mock.patch.object(app.hypr, "poll") as light:
+            self.a._desktop_event()
+            for _ in range(3):
+                self.a._frame()
+            light.assert_not_called()
+        self.assertEqual(self.poll.call_count, 1)
+        self.a._mode = "control"
+        self.a._frame()
+        self.assertEqual(self.poll.call_count, 2)
+
+    def test_desktop_event_repaints_without_the_full_poll(self):
+        self.a._frame()
+        state = hypr.State()
+        with mock.patch.object(app.hypr, "poll", return_value=state) as light:
+            self.a._desktop_event()
+            self.assertTrue(self.a._wake.is_set())
+            self.a._frame()
+            light.assert_called_once()
+        self.assertIs(self.a.state, state)
+        self.assertEqual(self.poll.call_count, 1)
+
+    def test_strike_reaches_its_pad_between_lcd_strips(self):
+        self.a._mode = "jam"
+        self.a._frame()
+        self.dev.sent.clear()
+        write = self.dev._write
+        def strike(data):
+            if len(self.dev.sent) == 3:
+                self.a._jam._flash[5] = 1
+                self.a._jam.on_hit()
+                self.a._wake.set()
+            return write(data)
+        self.dev._write = strike
+        self.dev.send_display(0, bytes(2048))
+        self.assertEqual([d[0] for d in self.dev.sent],
+                         [0xe0]*4 + [0x80] + [0xe0]*4)
+
+    def test_leds_come_before_screens(self):
+        self.a._frame()
+        kinds = [d[0] for d in self.dev.sent]
+        self.assertLess(kinds.index(0x80), kinds.index(0xe0))
+
+    def test_buttons_of_the_last_mode_go_dark(self):
+        self.a._mode = "jam"
+        self.a._jam._padmode = "fix"
+        self.a.update_buttons()
+        lamp = maschine.BUTTON_LED_INDEX["pad_mode"]
+        self.assertTrue(self.dev._button_leds[lamp])
+        for mode in ("games", "control", "audio"):
+            self.a._mode = "jam"
+            self.a.update_buttons()
+            self.a._mode = mode
+            self.a.update_buttons()
+            self.assertFalse(self.dev._button_leds[lamp], mode)
+
+    def test_slow_knob_turns_still_change_the_volume(self):
+        with mock.patch.object(app.hypr, "nudge_volume") as nudge:
+            for _ in range(20):
+                self.a._on_encoder(1, 1)
+                self.a._frame()
+        self.assertEqual(sum(c.args[0] for c in nudge.call_args_list), 3)
+
+    def test_drawing_error_costs_one_frame(self):
+        with mock.patch.object(self.a, "_begin_boot"), mock.patch.object(app.gc, "freeze"), \
+                mock.patch.object(app.traceback, "print_exc") as trace:
+            calls = []
+            def frame():
+                calls.append(1)
+                if len(calls) == 4:
+                    self.a.stop.set()
+                self.a._wake.set()
+                raise KeyError("x")
+            self.a._frame = frame
+            with mock.patch.object(self.a._wake, "wait"):
+                self.a.run()
+        self.assertEqual(len(calls), 4)
+        trace.assert_called_once()
+
+    def test_switching_to_jam_forgets_held_pads(self):
+        j = self.a._jam
+        j._prev_p[3] = j._pst[3].smooth = 0.6
+        self.a._mode = "audio"
+        self.a._switch_mode(1)
+        self.assertEqual((self.a._mode, j._prev_p[3], j._pst[3].smooth), ("jam", 0, 0))
+
+
+class ClockTest(unittest.TestCase):
+    def test_system_clock_steps_are_invisible(self):
+        before = clock.now()
+        with mock.patch("time.time", return_value=0):
+            self.assertGreaterEqual(clock.now(), before)
+
+
+class StreamRecoveryTest(unittest.TestCase):
+    def test_mixer_keeps_trying_until_pipewire_returns(self):
+        e = engine.Engine()
+        tries = []
+        class Proc:
+            stdin = open(os.devnull, "wb")
+            poll = staticmethod(lambda: None)
+            terminate = kill = staticmethod(lambda: None)
+            wait = staticmethod(lambda timeout=0: 0)
+        self.addCleanup(Proc.stdin.close)
+        def reopen():
+            tries.append(1)
+            if len(tries) < 3:
+                return False
+            e._proc = Proc()
+            return True
+        e._open_stream = reopen
+        e._feed_pipe = e._stop.set
+        with mock.patch.object(e._stop, "wait", return_value=False):
+            e._mix_loop()
+        self.assertEqual(len(tries), 3)
+
+    def test_hits_from_the_previous_mode_are_not_replayed(self):
+        e = engine.Engine()
+        e.trigger(None, 1, 0, -1, 0.5)
+        with mock.patch.object(e, "_open_stream", return_value=True), \
+                mock.patch.object(engine.threading, "Thread"):
+            e.start()
+        self.assertEqual(e._trig_q, [])
+
+
+class NvmlTest(unittest.TestCase):
+    def test_driver_loss_falls_back_to_the_tool(self):
+        with mock.patch.object(stats, "Nvml") as nvml, \
+                mock.patch.object(stats.shutil, "which", return_value="nvidia-smi"), \
+                mock.patch.object(stats.glob, "glob", return_value=[]), \
+                mock.patch.object(stats.subprocess, "run") as run:
+            nvml.return_value.sample.return_value = [(35.0, 1024.0, 24576.0)]
+            monitor = stats.SystemStats()
+            self.assertEqual(monitor._gpus(), [stats.Gpu("G0", 35, 1024, 24576)])
+            run.assert_not_called()
+            nvml.return_value.sample.side_effect = OSError("lost")
+            run.return_value.stdout = "10, 1, 2\n"
+            self.assertEqual(monitor._gpus(), [stats.Gpu("G0", 10, 1, 2)])
+
+
+class RasterTest(unittest.TestCase):
+    def test_clipping_matches_single_pixels(self):
+        font = lcd.Font([bytes([0b10100001]*8)]*256, 8, 8)
+        for x in (-260, -13, -3, 0, 7, 249, 255, 300):
+            for y in (-9, -3, 0, 60, 70):
+                fast, slow = lcd.Canvas(), lcd.Canvas()
+                fast.text(x, y, "ab", font)
+                for i in range(2):
+                    for row in range(8):
+                        for bit in (0, 2, 7):
+                            slow.set(x + 9*i + bit, y + row)
+                self.assertEqual(fast.buf, slow.buf, (x, y))
+                fast.fill_rect(x, y, 20, 9)
+                fast.fill_rect(x + 2, y + 1, 5, 4, False)
+                for dy in range(9):
+                    for dx in range(20):
+                        slow.set(x+dx, y+dy, not (2 <= dx < 7 and 1 <= dy < 5))
+                self.assertEqual(fast.buf, slow.buf, (x, y))
+
+
+if __name__ == "__main__":
+    unittest.main()

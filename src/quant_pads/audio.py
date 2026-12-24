@@ -30,7 +30,7 @@ import threading
 import time
 import tomllib
 
-from . import eq, hypr, lcd, mpris, console, spectrum, ui
+from . import clock, console, eq, hypr, jobs, lcd, mpris, spectrum, ui
 
 BUTTONS_PATH = os.path.expanduser(
     "~/.config/quant_pads/audio_buttons.toml")
@@ -124,6 +124,7 @@ class AudioMode:
         self._btn_specs: dict = {}
         self._buttons_mtime = 0.0
         self._scroll_at = 0.0
+        self._skips: list[bool] = []
 
     # -- lifecycle --------------------------------------------------------------
 
@@ -145,7 +146,7 @@ class AudioMode:
         try:
             if name == "main":                       # jog click -> mute
                 print("audio: mute toggle", file=sys.stderr, flush=True)
-                hypr.output_mute()
+                jobs.submit("volume", "mute", hypr.output_mute)
             elif name in ("transport_left", "transport_right",
                           "master_left", "master_right"):
                 secs = -SEEK_SECS if name.endswith("left") else SEEK_SECS
@@ -160,11 +161,11 @@ class AudioMode:
                 prev = name == "browse_left"
                 print(f"audio: {'prev' if prev else 'next'} track",
                       file=sys.stderr, flush=True)
-                if not hypr.track_stream(prev):
-                    (mpris.prev_track if prev else mpris.next_track)()
+                self._skips.append(prev)
+                jobs.submit("transport", "skip", self._skip)
                 # we know a track change is coming — poll fast for a
                 # few seconds so the cassette flip lands promptly
-                self._watch_track_until = time.time() + 4.0
+                self._watch_track_until = clock.now() + 4.0
             elif name.startswith("display"):
                 self._display_button(name)
             # groups + browse + everything else: unbound in audio mode
@@ -176,6 +177,12 @@ class AudioMode:
         """Pads only carry the spectrum — play/pause is the PLAY
         button, handled globally in app.py for both modes."""
         _ = idx, down, pressure
+
+    def _skip(self) -> None:
+        while self._skips:
+            prev = self._skips.pop(0)
+            if not hypr.track_stream(prev):
+                (mpris.prev_track if prev else mpris.next_track)()
 
     def _seek(self, secs: float) -> None:
         """Seek with verify + fallbacks: relative Seek, then absolute
@@ -207,7 +214,7 @@ class AudioMode:
         # position drifts with playback; a real Seek lands ~secs away,
         # a swallowed one stays near pos0 (+playback time)
         if abs((pos1 - pos0) - secs) < 3.0:
-            self._pos, self._pos_at = pos1, time.time()
+            self._pos, self._pos_at = pos1, clock.now()
             return
         # stage 2: absolute SetPosition — some players (Flowtunes)
         # ignore relative Seek but honor it
@@ -221,12 +228,12 @@ class AudioMode:
         if pos2 is None:
             return
         if abs(pos2 - target) < 3.0:
-            self._pos, self._pos_at = pos2, time.time()
+            self._pos, self._pos_at = pos2, clock.now()
             return
         # stage 3: send_shortcut straight into a YouTube window — no
         # focus needed. YTM maps h/l to -/+10s (j is Next there!),
         # youtube.com maps j/l to -/+10s.
-        self._pos, self._pos_at = pos2, time.time()   # snap to truth
+        self._pos, self._pos_at = pos2, clock.now()   # snap to truth
         try:
             st = hypr.poll()
             yts = [c for c in st.clients
@@ -253,7 +260,7 @@ class AudioMode:
                 if abs((pos3 - pos2) - secs) < 3.0 or \
                         abs(pos3 - pos2) >= 5.0:
                     # native step is +-10s; accept a clear move either way
-                    self._pos, self._pos_at = pos3, time.time()
+                    self._pos, self._pos_at = pos3, clock.now()
                     print(f"audio: seek via send_shortcut '{key}' "
                           f"-> {yt.title[:40]}", file=sys.stderr,
                           flush=True)
@@ -272,7 +279,7 @@ class AudioMode:
             return
         if not 1 <= idx <= 7:                        # knob 8 is brightness
             return
-        self._eq_at = time.time()        # pop the EQ overlay instantly
+        self._eq_at = clock.now()        # pop the EQ overlay instantly
         self._last_eq_band = idx - 1
         acc = self._enc_accum.get(idx, 0.0) + delta
         if abs(acc) < EQ_STEP_TICKS:
@@ -283,13 +290,13 @@ class AudioMode:
         self._gains[band] = max(
             -EQ_MAX_DB, min(EQ_MAX_DB,
                             self._gains[band] + (1.0 if acc > 0 else -1.0)))
-        try:
-            if self.eq.set_band(band, self._gains[band]):
-                print(f"eq band {band + 1} "
-                      f"({eq.BANDS[band][1]:.0f}Hz) {self._gains[band]:+.0f}dB",
-                      file=sys.stderr, flush=True)
-        except Exception as e:
-            print(f"eq failed: {e}", file=sys.stderr, flush=True)
+        jobs.submit("eq", f"eq band {band + 1}", lambda: self._send_gain(band))
+
+    def _send_gain(self, band: int) -> None:
+        if self.eq.set_band(band, self._gains[band]):
+            print(f"eq band {band + 1} "
+                  f"({eq.BANDS[band][1]:.0f}Hz) {self._gains[band]:+.0f}dB",
+                  file=sys.stderr, flush=True)
 
     # -- per-tick housekeeping (called by App.run) --------------------------------
 
@@ -321,36 +328,39 @@ class AudioMode:
         self._track = candidate
         self._watch_track_until = 0.0
 
+    def _refresh(self, now: float) -> None:
+        try:
+            # Pick once. A source change between independent selections
+            # could otherwise attach one player's title to another's audio.
+            source = mpris.pick_player()
+            meta = mpris.metadata(source) if source else {}
+            self._playing = bool(source and mpris.audible(source))
+            self._observe_track(source, meta)
+            if meta != self._meta:
+                self._scroll_at = now
+            self._meta = meta
+            asked = clock.now()
+            pos = mpris.position(source) if source else None
+            if pos is not None:
+                self._pos, self._pos_at = pos, asked
+        except Exception:
+            self._pending_track = None
+        self.eq.recover_default()
+        self.eq.enforce_volume()
+
     def tick(self, now: float) -> None:
         if self._vol_acc:
-            acc, self._vol_acc = self._vol_acc, 0.0
-            try:
-                hypr.output_volume(int(round(acc)))
-            except Exception as e:
-                print(f"audio volume failed: {e}",
-                      file=sys.stderr, flush=True)
+            steps = round(self._vol_acc)
+            self._vol_acc -= steps  # keep the fraction for slow turns
+            hypr.nudge_volume(steps)
         # our own next/prev arms a fast-poll window so the deck
         # flips ~0.4s after the skip, instead of waiting for two regular polls
         poll_iv = 0.2 if now < self._watch_track_until else 0.5
         if now - self._meta_at > poll_iv:
             self._meta_at = now
-            try:
-                # Pick once. A source change between independent selections
-                # could otherwise attach one player's title to another's audio.
-                source = mpris.pick_player()
-                meta = mpris.metadata(source) if source else {}
-                self._playing = bool(source and mpris.audible(source))
-                self._observe_track(source, meta)
-                if meta != self._meta:
-                    self._scroll_at = now
-                self._meta = meta
-                pos = mpris.position(source) if source else None
-                if pos is not None:
-                    self._pos, self._pos_at = pos, now
-            except Exception:
-                self._pending_track = None
-            self.eq.recover_default()
-            self.eq.enforce_volume()
+            # About twenty D-Bus and pactl calls. On the display loop they
+            # held back the spectrum for 100 ms, twice a second.
+            jobs.submit("audio", "now playing", lambda: self._refresh(now))
         # the tape is a cassette PLAYING A SONG, not a VU meter: it
         # rolls steadily whenever music progresses and pauses with the
         # player — quiet passages, tape hiss and silent intros are
@@ -415,7 +425,7 @@ class AudioMode:
             self.dev.set_group_rgb(gi, 0, 0, 0)
 
     def update_buttons(self) -> None:
-        now = time.time()
+        now = clock.now()
         for i in range(1, 9):
             name = f"display{i}"
             lit = now < self._btn_flash.get(name, 0.0)
@@ -472,7 +482,7 @@ class AudioMode:
             print(f"audio button {name}: unbound",
                   file=sys.stderr, flush=True)
             return
-        self._btn_flash[name] = time.time() + 0.4
+        self._btn_flash[name] = clock.now() + 0.4
         try:
             print(f"audio button {name}: {cmd}",
                   file=sys.stderr, flush=True)

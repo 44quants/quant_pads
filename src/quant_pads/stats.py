@@ -3,13 +3,14 @@
 
 """System stats for the left LCD: CPU, RAM, GPU/VRAM, NET, DSK.
 
-GPU combines DRM sysfs and nvidia-smi (cached binary).
+GPU combines DRM sysfs and NVML, with nvidia-smi as the fallback.
 Rate metrics (net/disk) auto-scale: the bar's max follows a decaying
 peak so the display stays readable at any throughput.
 """
 
 from __future__ import annotations
 
+import ctypes
 import glob
 import os
 import shutil
@@ -40,6 +41,49 @@ class Sample:
     disk_max: float = 1.0
 
 
+class _Memory(ctypes.Structure):
+    """nvmlMemory_v2_t, the layout behind nvidia-smi's memory.used."""
+    _fields_ = [("version", ctypes.c_uint), ("total", ctypes.c_ulonglong),
+                ("reserved", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
+                ("used", ctypes.c_ulonglong)]
+
+
+class _Utilization(ctypes.Structure):
+    _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+
+
+class Nvml:
+    """The driver library behind nvidia-smi. Starting that tool cost 40 ms
+    per poll, all of it on the loop that paints the pads."""
+
+    def __init__(self):
+        self._lib = ctypes.CDLL("libnvidia-ml.so.1")
+        self._call("nvmlInit_v2")
+        count = ctypes.c_uint()
+        self._call("nvmlDeviceGetCount_v2", ctypes.byref(count))
+        self._devices = []
+        for i in range(count.value):
+            device = ctypes.c_void_p()
+            self._call("nvmlDeviceGetHandleByIndex_v2", i, ctypes.byref(device))
+            self._devices.append(device)
+
+    def _call(self, name, *args):
+        code = getattr(self._lib, name)(*args)
+        if code:
+            raise OSError(f"{name}: {code}")
+
+    def sample(self) -> list[tuple[float, float, float]]:
+        """(utilization %, used MiB, total MiB) per device."""
+        rows = []
+        for device in self._devices:
+            util = _Utilization()
+            memory = _Memory(version=ctypes.sizeof(_Memory) | 2 << 24)
+            self._call("nvmlDeviceGetUtilizationRates", device, ctypes.byref(util))
+            self._call("nvmlDeviceGetMemoryInfo_v2", device, ctypes.byref(memory))
+            rows.append((float(util.gpu), memory.used / 1048576, memory.total / 1048576))
+        return rows
+
+
 def _read_int(path: str) -> int | None:
     try:
         with open(path) as fh:
@@ -55,6 +99,10 @@ class SystemStats:
         self._net_max = 1.0
         self._disk_max = 1.0
         self._nvidia_smi = shutil.which("nvidia-smi")
+        try:
+            self._nvml = Nvml() if self._nvidia_smi else None
+        except (OSError, AttributeError):
+            self._nvml = None
         # Anchor the pattern to card nodes. HDMI/DP connectors also expose
         # a device symlink. Order by card number so card10 follows card9.
         cards = [path for path in glob.glob("/sys/class/drm/card[0-9]*")
@@ -105,6 +153,15 @@ class SystemStats:
                 vram_used=used / 1048576.0,
                 vram_total=total / 1048576.0,
             ))
+        if self._nvml:
+            try:
+                for util, used, total in self._nvml.sample():
+                    rows.append(Gpu(f"G{len(rows)}", util, used, total))
+                return rows
+            except (OSError, AttributeError) as e:
+                print(f"nvml: {e}, using nvidia-smi", flush=True)
+                self._nvml = None
+                del rows[len(self._amdgpu):]
         if self._nvidia_smi:
             try:
                 out = subprocess.run(
@@ -170,7 +227,7 @@ class SystemStats:
     # -- main -----------------------------------------------------------------
 
     def sample(self) -> Sample:
-        now = time.time()
+        now = time.monotonic()
         dt = now - self._prev_t if self._prev_t else 0.0
         self._prev_t = now
         s = Sample(cpu=self._cpu(), gpus=self._gpus())

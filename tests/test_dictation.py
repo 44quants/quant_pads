@@ -18,7 +18,7 @@ class DictationTest(unittest.TestCase):
         a._pad_held, a._last_pad_tap = {}, {}
         a.focused_monitor = Mock()
         a.stop = threading.Event()
-        self.clock = self.enterContext(patch.object(app.time, "time", return_value=100))
+        self.clock = self.enterContext(patch.object(app.clock, "now", return_value=100))
         self.command = self.enterContext(patch.object(app.hypr, "dictation"))
         self.status = self.enterContext(patch.object(app.subprocess, "run"))
         self.enter = self.enterContext(patch.object(app.hypr, "send_enter"))

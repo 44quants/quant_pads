@@ -82,8 +82,9 @@ class RobotTest(unittest.TestCase):
                 self.assertLess(x, 0, name)
         self.assertEqual(app.LOOK_ENCODERS[0], app.LOOK_BUTTONS["main"])
 
+    @patch.object(app.jobs, "submit")  # PLAY would reach the real player
     @patch.object(app.hypr, "dictation")
-    def test_transport_jog_and_pad_events(self, dictate):
+    def test_transport_jog_and_pad_events(self, dictate, submit):
         a = app.App.__new__(app.App)
         a._screens_off = a._dictation = False
         a._mode = "control"

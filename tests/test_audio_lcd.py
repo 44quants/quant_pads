@@ -248,6 +248,7 @@ class TestCassetteChanges(unittest.TestCase):
     @mock.patch.object(audio, "mpris")
     def test_tick_uses_one_audible_source_per_poll(self, player):
         self.m.eq = mock.Mock()
+        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job: job()))
         player.pick_player.return_value = "other"
         player.metadata.return_value = {"title": "One"}
         player.position.return_value = 10

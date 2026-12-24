@@ -23,6 +23,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
         _dictation=False,
     )
     st._mode_changed = threading.Event()
+    st._jam = mock.Mock()
     return st
 
 
@@ -39,6 +40,8 @@ class PlayTransportTest(unittest.TestCase):
         a._audio, a._jam, a._games = mock.Mock(), mock.Mock(), mock.Mock()
         a._play_requests = app_mod.deque()
         a.dev = mock.Mock()
+        # A real lane would toggle whatever is playing on this desktop.
+        self.submit = self.enterContext(mock.patch.object(app_mod.jobs, "submit"))
 
     @mock.patch.object(app_mod.hypr, "send_media_play")
     def test_one_toggle_per_press_off_the_reader(self, toggle):
@@ -49,8 +52,9 @@ class PlayTransportTest(unittest.TestCase):
             a._on_button("play", False)
         toggle.assert_not_called()
         a._jam.on_button.assert_not_called()
-        for _ in range(4):
-            a._process_play()
+        self.assertEqual(self.submit.call_count, 3)
+        for _ in range(2):
+            a._drain_play()
         self.assertEqual(toggle.call_count, 3)
 
     def test_game_and_locked_controls(self):
@@ -116,7 +120,7 @@ class ModeCycleDirectionTest(unittest.TestCase):
         st.dev = dev
         st._look = mock.Mock()
         st._screens_off = False
-        st._jam = None
+        st._wake = threading.Event()
         st._switch_mode = lambda direction=1:             app_mod.App._switch_mode(st, direction)
         app_mod.App._on_button(st, "control", True)
         self.assertEqual(st._mode, "control")
@@ -212,7 +216,8 @@ class RapidSwitchTest(unittest.TestCase):
 
         st._audio = types.SimpleNamespace(
             enter=lambda wanted: calls.append("enter audio"), exit=exit_audio)
-        st._jam = types.SimpleNamespace(enter=lambda: calls.append("enter jam"))
+        st._jam = types.SimpleNamespace(enter=lambda: calls.append("enter jam"),
+                                        reset_input=lambda: None)
         st._games = types.SimpleNamespace(enter=lambda: calls.append("enter games"))
         st._mode_objs = lambda name: app_mod.App._mode_objs(st, name)
         steps = iter((1, 1))

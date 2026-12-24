@@ -100,6 +100,8 @@ class MaschineMK2:
     _next_write = 0.0
     _reader_stop: threading.Event | None = None
     brightness = 1.0              # global LED dimmer (encoder 8)
+    # Asked between LCD strips. True after repainting pads that can't wait.
+    urgent_pads: Callable[[], bool] = staticmethod(lambda: False)
 
     def __init__(self, path: str):
         self.path = path
@@ -325,15 +327,20 @@ class MaschineMK2:
             self.dead = True
             return False
 
+    def _flush_pads(self) -> bool:
+        if self._pad_leds_dirty:
+            self._pad_leds_dirty = False
+            if not self._write(b"\x80" + bytes(self._pad_leds)):
+                self._pad_leds_dirty = True
+                return False
+        return True
+
     def flush_leds(self) -> None:
         if self.dead:
             return
         with self._wlock:
-            if self._pad_leds_dirty:
-                self._pad_leds_dirty = False
-                if not self._write(b"\x80" + bytes(self._pad_leds)):
-                    self._pad_leds_dirty = True
-                    return
+            if not self._flush_pads():
+                return
             if self._group_leds_dirty:
                 self._group_leds_dirty = False
                 if not self._write(b"\x81" + bytes(self._group_leds)):
@@ -364,6 +371,8 @@ class MaschineMK2:
         rid = 0xE0 | display
         with self._wlock:
             for chunk in range(8):
+                if self.urgent_pads() and not self._flush_pads():
+                    return False
                 hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
                 # HID reports are indivisible. A short write needs a fresh
                 # frame on a later tick, never a headerless remainder.

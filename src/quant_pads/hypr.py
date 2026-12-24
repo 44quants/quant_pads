@@ -16,13 +16,47 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 from dataclasses import dataclass, field
 
-from . import mpris
+from . import jobs, mpris
+
+
+def _socket_path(name: str) -> str:
+    return os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "hypr",
+        os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "-"), name)
+
+
+def _request(message: str) -> str | None:
+    """Ask the compositor directly, the way hyprctl does on the wire.
+
+    A full desktop poll takes 0.1 ms here against 11 ms for four hyprctl
+    processes. None means the request never reached Hyprland, so running
+    hyprctl instead is safe. A reply lost after sending returns "":
+    repeating a dispatch could close two windows.
+    """
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(2)
+        try:
+            sock.connect(_socket_path(".socket.sock"))
+        except OSError:
+            return None
+        reply = bytearray()
+        try:
+            sock.sendall(message.encode())
+            while chunk := sock.recv(65536):
+                reply += chunk
+        except OSError:
+            return ""
+        return reply.decode("utf-8", "replace")
 
 
 def _hyprctl(*args: str) -> str:
+    reply = _request(f"/repl {args[1]}" if args[0] == "repl" else f"j/{args[0]}")
+    if reply is not None:
+        return reply
     try:
         out = subprocess.run(
             ["hyprctl", *args], capture_output=True, text=True, timeout=5
@@ -34,6 +68,46 @@ def _hyprctl(*args: str) -> str:
 
 def _repl(lua: str) -> str:
     return _hyprctl("repl", lua)
+
+
+def _query(*names: str) -> list[str]:
+    """One consistent snapshot of several JSON queries."""
+    reply = _request("[[BATCH]]" + ";".join(f"j/{n}" for n in names))
+    if reply:
+        parts = [part for part in reply.split("\n\n\n") if part.strip()]
+        if len(parts) == len(names):
+            return parts
+    return [_hyprctl(n, "-j") for n in names]
+
+
+# Titles are left out. Agent spinners rewrite them several times a second
+# and the regular poll picks them up soon enough.
+_EVENTS = {b"workspace", b"focusedmon", b"activewindow", b"openwindow",
+           b"closewindow", b"movewindow", b"monitoradded", b"monitorremoved",
+           b"moveworkspace"}
+
+
+def watch(stop, changed) -> None:
+    """Call changed() as soon as the desktop layout or focus moves."""
+    while not stop.is_set():
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.connect(_socket_path(".socket2.sock"))
+                sock.settimeout(1)
+                pending = b""
+                while not stop.is_set():
+                    try:
+                        chunk = sock.recv(4096)
+                    except TimeoutError:
+                        continue
+                    if not chunk:
+                        break
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    if any(line.split(b">>", 1)[0] in _EVENTS for line in lines):
+                        changed()
+        except OSError:
+            pass
+        stop.wait(2)
 
 
 @dataclass
@@ -91,10 +165,13 @@ def _blocks() -> dict[str, int]:
 
 
 def poll() -> State:
+    """Raises ValueError without an answer, so callers keep the last state."""
     st = State()
     blocks = _blocks()
+    monitor_json, ws_json, client_json, active_json = _query(
+        "monitors", "workspaces", "clients", "activewindow")
 
-    monitors = json.loads(_hyprctl("monitors", "-j") or "[]")
+    monitors = json.loads(monitor_json)
     # group letters follow the physical layout, top-left to bottom-right
     monitors.sort(key=lambda m: (m["y"], m["x"]))
     for pos, m in enumerate(monitors):
@@ -111,7 +188,7 @@ def poll() -> State:
         )
 
     try:
-        for ws in json.loads(_hyprctl("workspaces", "-j") or "[]"):
+        for ws in json.loads(ws_json or "[]"):
             if ws["id"] > 0:
                 st.ws_windows[ws["id"]] = ws.get("windows", 0)
                 st.ws_monitor[ws["id"]] = ws.get("monitor", "")
@@ -119,7 +196,7 @@ def poll() -> State:
         pass
 
     try:
-        for c in json.loads(_hyprctl("clients", "-j") or "[]"):
+        for c in json.loads(client_json or "[]"):
             ws_id = c.get("workspace", {}).get("id", 0)
             cli = Client(
                 address=c.get("address", ""),
@@ -142,7 +219,7 @@ def poll() -> State:
 
     try:
         st.active_win = (
-            json.loads(_hyprctl("activewindow", "-j") or "{}").get("address", "")
+            json.loads(active_json or "{}").get("address", "")
         )
     except json.JSONDecodeError:
         pass
@@ -249,10 +326,12 @@ def send_shortcut(key: str, window: str) -> bool:
     """
     spec = ("{ key = " + json.dumps(key) + ", mods = 0, window = "
             + json.dumps(window) + " }")
+    # The repl discards io.write and answers "ok" to any chunk without a
+    # value, so only a returned string can report a missing window.
     out = _repl(
         "local r = hl.dispatch(hl.dsp.send_shortcut(" + spec + "));"
-        " if r then io.write(r.ok and 'ok' or 'fail') end")
-    return out.strip().endswith("ok")
+        " return r and r.ok and 'sent' or 'fail'")
+    return out.strip() == "sent"
 
 
 def output_volume(delta_pct: int) -> None:
@@ -264,6 +343,24 @@ def output_volume(delta_pct: int) -> None:
     subprocess.run(
         ["omarchy-audio-output-volume", f"{delta_pct:+d}"],
         capture_output=True, timeout=3)
+
+
+_volume_steps: list[int] = []
+
+
+def nudge_volume(steps: int) -> None:
+    """Queue a volume change. The OSD helper runs a dozen processes, long
+    enough to freeze the pads while a wheel is turning."""
+    if steps:
+        _volume_steps.append(steps)
+        jobs.submit("volume", "volume", _apply_volume)
+
+
+def _apply_volume() -> None:
+    total = 0
+    while _volume_steps:
+        total += _volume_steps.pop(0)
+    output_volume(total)
 
 
 def output_mute() -> None:

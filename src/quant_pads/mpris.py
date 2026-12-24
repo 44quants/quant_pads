@@ -22,6 +22,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import time
 
 
@@ -52,6 +53,22 @@ def _get(dest: str, prop: str,
                  iface="org.freedesktop.DBus.Properties")
 
 
+# GVariant text switches to double quotes as soon as a string contains an
+# apostrophe. Matching only '...' showed "Don't Stop" as an empty title.
+_LITERAL = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r",
+            "t": "\t", "v": "\v"}
+
+
+def _unquote(literal: str) -> str:
+    def expand(m):
+        if code := m[1] or m[2]:
+            return chr(int(code, 16)) if int(code, 16) <= 0x10FFFF else "?"
+        return _ESCAPES.get(m[3], m[3])
+    return re.sub(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))",
+                  expand, literal[1:-1], flags=re.S)
+
+
 def players() -> list[str]:
     """MPRIS bus names, sorted."""
     out = subprocess.run(
@@ -68,9 +85,10 @@ def _norm(s: str) -> str:
     return "".join(c for c in s.lower() if c.isalnum())
 
 
+_pick_lock = threading.RLock()    # the poller and transport share the target
 _last_player: str | None = None   # last active or commanded player
 _prev_active: set[str] = set()    # candidates seen by the last pick
-_stream_at = 0.0
+_stream_at = float("-inf")
 _stream_cache: tuple = ()
 _stream_clock: dict = {}          # 'stream:app' -> [pos s, since|None, media]
 _stream_len: dict = {}            # 'stream:app' -> (media, duration s)
@@ -83,7 +101,7 @@ def _sink_inputs() -> tuple:
     pid joins via the client list; /proc/<pid>/cmdline then gives the
     media file."""
     global _stream_at, _stream_cache
-    now = time.time()
+    now = time.monotonic()
     if now - _stream_at < 1.0:
         return _stream_cache
     try:
@@ -159,6 +177,11 @@ def pick_player() -> str | None:
     else the first. With nothing live the target sticks to the last
     source while it's registered, else falls back to the first.
     """
+    with _pick_lock:
+        return _pick_player()
+
+
+def _pick_player() -> str | None:
     global _last_player, _prev_active
     inputs = _sink_inputs()
     names = players()
@@ -266,18 +289,12 @@ def metadata(p: str | None = None) -> dict:
     out = _get(p, "Metadata")
 
     def field(key: str) -> str:
-        m = re.search(
-            r"'" + key + r"':\s*<(?:\[[^\]]*\]|'([^']*)')>", out)
+        m = re.search(rf"'{key}':\s*<(?:({_LITERAL})|\[((?:{_LITERAL}|[,\s])*)\])>", out)
         if not m:
             return ""
-        val = m.group(1)
-        if val is None:                    # list value (artist)
-            inner = re.search(
-                r"'" + key + r"':\s*<\[([^\]]*)\]>", out)
-            if inner:
-                vals = re.findall(r"'([^']*)'", inner.group(1))
-                val = ", ".join(v for v in vals if v)
-        return val or ""
+        if m[1]:
+            return _unquote(m[1])
+        return ", ".join(v for v in map(_unquote, re.findall(_LITERAL, m[2])) if v)
 
     length = 0.0
     # gdbus prints int64 as '<int64 202980000>' — match digits after
@@ -435,13 +452,13 @@ def _stream_length(name: str, media: str, pid: int | None) -> float:
     IPC when the socket exists, else ffprobe on its argv media file;
     cached per media name, unknowns retried every ~30s."""
     hit = _stream_len.get(name)
-    if hit and hit[0] == media and (hit[1] or time.time() - hit[2] < 30):
+    if hit and hit[0] == media and (hit[1] or time.monotonic() - hit[2] < 30):
         return hit[1]
     dur = stream_state(name).get("len", 0.0)
     if not dur:
         path = _stream_path(pid)
         dur = _ffprobe(path) if path else 0.0
-    _stream_len[name] = (media, dur, time.time())
+    _stream_len[name] = (media, dur, time.monotonic())
     return dur
 
 
