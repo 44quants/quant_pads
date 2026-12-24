@@ -320,6 +320,18 @@ class FilterEQ:
             return False
         return True
 
+    def gains(self) -> list[float] | None:
+        """What the chain applies right now. Its daemon outlives this app,
+        and a respawned one starts flat, so neither side can assume."""
+        if self._id is None:
+            return None
+        out = _run(["pw-cli", "enum-params", str(self._id), "Props"])
+        found = dict(re.findall(r'"(\w+):Gain"\s+Float (-?[\d.]+)', out))
+        try:
+            return [float(found[band[0]]) for band in BANDS]
+        except KeyError:
+            return None
+
     def recover_default(self) -> None:
         """Repair a stale output link or bypass an unusable EQ."""
         if _run(["pactl", "get-default-sink"]).strip() != IN_NODE:

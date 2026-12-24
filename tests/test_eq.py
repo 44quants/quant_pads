@@ -3,9 +3,35 @@
 
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from quant_pads import eq
+from quant_pads import audio, eq
+
+
+class GainSyncTest(unittest.TestCase):
+    PROPS = "".join(f'  String "{b[0]}:Freq"\n  Float {b[1]}\n'
+                    f'  String "{b[0]}:Gain"\n  Float {g:.6f}\n'
+                    for b, g in zip(eq.BANDS, (3, -4, 0, 8, -12, 12, 1, 0)))
+
+    def test_reads_every_band(self):
+        chain = eq.FilterEQ()
+        chain._id = 93
+        with patch.object(eq, "_run", return_value=self.PROPS):
+            self.assertEqual(chain.gains(), [3, -4, 0, 8, -12, 12, 1, 0])
+        with patch.object(eq, "_run", return_value=""):
+            self.assertIsNone(chain.gains())
+
+    def test_new_app_adopts_and_new_daemon_is_restored(self):
+        m = audio.AudioMode(None, None, None)
+        m.eq, m.spectrum = Mock(), Mock()
+        m.eq.gains.return_value = [3.0] + [0.0] * 7
+        m.enter()
+        self.assertEqual(m._gains[0], 3)
+        m.eq.set_band.assert_not_called()
+        m.eq.gains.return_value = [0.0] * 8
+        m.enter()
+        self.assertEqual(m._gains[0], 3)
+        m.eq.set_band.assert_any_call(0, 3)
 
 
 class RoutingTest(unittest.TestCase):

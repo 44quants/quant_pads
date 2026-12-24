@@ -96,6 +96,7 @@ class AudioMode:
         self.spectrum = spectrum.SpectrumAnalyzer()
         self.eq = eq.FilterEQ()
         self._gains = [0.0] * 8          # per-band dB, knob order
+        self._gains_synced = False
         self._vol_acc = 0.0
         self._enc_accum: dict[int, float] = {}
         self._meta: dict = {}
@@ -133,6 +134,22 @@ class AudioMode:
         # App's mode worker already runs off the HID reader. Keep route
         # ordered with exit so a slow start cannot steal Jam's default.
         self.eq.route(wanted=wanted)
+        self._sync_gains()
+
+    def _sync_gains(self) -> None:
+        """Agree with the EQ daemon, whichever of us restarted."""
+        ours = list(self._gains)
+        applied = self.eq.gains()
+        if applied is None:
+            return
+        first, self._gains_synced = not self._gains_synced, True
+        if applied == ours:
+            return
+        if first and not any(ours):
+            self._gains = applied            # we are new, the daemon is not
+        else:
+            for band in range(7):            # the daemon came back flat
+                self._send_gain(band)
 
     def exit(self) -> None:
         self.spectrum.stop()

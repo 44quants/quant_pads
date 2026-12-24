@@ -87,10 +87,7 @@ def find_hidraw(vid: int = NI_VID, pid: int = MK2_PID) -> str | None:
         except OSError:
             continue
         if want in uevent:
-            path = f"/dev/{name}"
-            if os.access(path, os.R_OK | os.W_OK):
-                return path
-            return path  # caller reports the permission error
+            return f"/dev/{name}"  # caller reports the permission error
     return None
 
 
