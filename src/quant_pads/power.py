@@ -9,11 +9,16 @@ from .splash import _disc, _line
 
 FPS = 15
 BOOT = 30
-BYE = 21
+BYE = 31
 # Arrival beats, shared by both screens and the pads.
 WAKE = 15     # the visor scan opens into two eyes
 SHOCK = 17    # a ring leaves the helmet and starts the meters
 SHADES = 23   # sunglasses land
+# Farewell beats.
+EXIT = 9      # LOGOUT tears into EXIT 0
+DISSOLVE = 17 # the wave ends and both screens turn back into bits
+COLLAPSE = 27 # CRT power-down
+_KEYS = (12, 9, 14, 7, 10, 5)  # pads struck while LOGOUT is typed
 BLANK = bytes(lcd.ROW_BYTES * lcd.HEIGHT)
 _BITS = ((".##.", "#..#", "#..#", "#..#", "#..#", ".##."),
          ("..#.", ".##.", "..#.", "..#.", "..#.", ".###"))
@@ -37,21 +42,70 @@ def _assemble(c, f, seed):
             c.fill_rect(col*8, edge-1, 7, 2)
 
 
+def _dissolve(c, f, seed):
+    """The arrival in reverse: columns erode downwards as bits fly up."""
+    if f < DISSOLVE:
+        return
+    for col in range(32):
+        key = (col * 37 + seed) ^ (col * 93 >> 2)
+        edge = max(0, min(64, (f-DISSOLVE)*9 - 8 + key * 13 % 21))
+        for y in range(edge):
+            c.buf[y * lcd.ROW_BYTES + col] = 0
+        for bit in range(4):
+            y = (key - f * (4 + key % 4) + bit * 9) % 94 - 12
+            if y + 6 <= edge:
+                digit = (key * 7 + bit * 3 + f // 3) % 2
+                console.stamp(c, col * 8 + 2, y, _BITS[digit])
+        if 0 < edge < 64:
+            c.fill_rect(col*8, edge, 7, 2)
+
+
+def _tear(c, f):
+    """Slide bands of the title sideways while the text changes."""
+    if not EXIT-1 <= f <= EXIT+2:
+        return
+    reach = (10, 26, 14, 5)[f-EXIT+1]
+    for band in range(12, 52, 5):
+        shift = round(reach * math.sin(band*2.3 + f*1.9))
+        for y in range(band, band+5):
+            base = y * lcd.ROW_BYTES
+            row = int.from_bytes(c.buf[base:base+lcd.ROW_BYTES], "big")
+            row = row >> shift if shift >= 0 else row << -shift
+            c.buf[base:base+lcd.ROW_BYTES] = (
+                row & (1 << lcd.WIDTH) - 1).to_bytes(lcd.ROW_BYTES, "big")
+
+
 def _badge(c, f, bye):
-    if bye:
+    if bye and f < EXIT:
+        # A shell prompt, one letter per frame, with a block cursor.
+        for i in range(14):
+            c.fill_rect(12 + min(i, 13-i)*2, 18 + i*2, 5, 2)
+        typed = "LOGOUT"[:f]
+        lcd.logo_text(c, typed, 42, 18, 5, 4)
+        if f != EXIT-2:
+            c.fill_rect(42 + 30*len(typed), 18, 20, 28)
+    elif bye:
         lcd.logo_text(c, "EXIT 0", 23, 14, 6, 5)
     else:
         lcd.logo_text(c, "QUANT PADS", 10, 18, 4, 4)
     for y in (5, 57):
         c.fill_rect(10, y, 236, 1)
         for side in (-1, 1):
-            d = (f if bye else BOOT-1-f) * 112 // (16 if bye else BOOT-1)
+            d = (min(f, 16) if bye else BOOT-1-f) * 112 // (16 if bye else BOOT-1)
             c.fill_rect(124 + side*(112-d), y-2, 8, 5)
 
 
 def _agent(c, f, bye):
     if bye:
-        robot.draw(c, "idle", 1 + f/FPS, "wave", f/16, 0, offset=82)
+        robot.draw(c, "idle", 1 + f/FPS, "wave", min(1, f/16), 0, offset=82)
+        _dissolve(c, f, 73)
+        # The sunglasses hang in mid-air for a moment, then drop.
+        y = 19 + round(math.sin(2 * (1 + min(f, DISSOLVE-1)/FPS)))
+        if f >= COLLAPSE-4:
+            y = (21, 27, 37, 48)[f-COLLAPSE+4]
+        if f >= DISSOLVE:
+            c.fill_rect(103, y-3, 51, 18, False)
+        robot.sunglasses(c, 128, y)
         return
     x = 128
     y = 12 + round(1.5 * math.sin(f * 0.5))
@@ -143,9 +197,20 @@ def _pads(f, bye):
         row, col = divmod(i, 4)
         radius = math.hypot(row-1.5, col-1.5)
         if bye:
-            # Drain the cyan scan inwards, in sync with the CRT collapse.
-            age = f - (1.5 - abs(col-1.5))*3 - row
-            level = max(0, 1 - abs(age-9)/7) * min(1, (BYE-1-f)/4)
+            if f < EXIT:
+                # Every typed letter hits a pad and leaves a short trail.
+                hit = _KEYS.index(i) + 1 if i in _KEYS else BYE
+                level = max(0.2, 1 - (f-hit)/4 if f >= hit else 0)
+            elif f < DISSOLVE:
+                level = max(0.2, 1 - abs(f-EXIT-radius*2)/2.5)
+            elif f < COLLAPSE:
+                # Bits stream up each column with the ones on screen.
+                age = (f - DISSOLVE + (2, 5, 0, 3)[col]) % 7 - (3-row)*1.6
+                level = max(0.08, 1 - abs(age-0.5)/2.5)
+            else:
+                # Close on the four center pads with the CRT dot.
+                level = max(0, (1, 0.8, 0.5, 0)[f-COLLAPSE]
+                            - max(0, radius-0.8)*(f-COLLAPSE+1)*0.4)
             yield (30*level**3, 110*level**2, 125*level)
         elif f < SHOCK:
             age = ((f - (2, 5, 0, 3)[col]) % 10) - row*1.6
@@ -165,15 +230,18 @@ def frames(bye=False):
     result = []
     for f in range(BYE if bye else BOOT):
         left, right = lcd.Canvas(), lcd.Canvas()
-        if bye and f >= 17:
+        if bye and f >= COLLAPSE:
             # CRT power-down, from a bright slit to a single dot.
-            width, height = ((218, 6), (156, 2), (46, 2), (4, 2))[f-17]
+            width, height = ((218, 6), (156, 2), (46, 2), (4, 2))[f-COLLAPSE]
             for c in (left, right):
                 c.fill_rect(128-width//2, 32-height//2, width, height)
         else:
             _badge(left, f, bye)
             _agent(right, f, bye)
-            if not bye:
+            if bye:
+                _tear(left, f)
+                _dissolve(left, f, 17)
+            else:
                 _gleam(left, f)
                 _assemble(left, f, 17)
                 _assemble(right, f, 73)

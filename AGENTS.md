@@ -619,6 +619,9 @@ transform cost several-fold (this mistake was made twice).
   with QUANT PADS and EXIT 0 on the left. The arrival must not wink: the
   user asked for a cooler greeting. A visor scan opens both eyes, a ring
   starts the level meters, then sunglasses land and stay on.
+- The farewell mirrors it: LOGOUT is typed and tears into EXIT 0 while
+  the robot waves in its sunglasses, then both screens dissolve upwards
+  into bits, the sunglasses fall, and the CRT collapses to a dot.
 - Keep the robot on the Control splash and agent workspaces, including
   idle eye tracking. Jam pairs the current title with the original robot
   drummer on the right LCD during entry. The robot also hosts Games from setup through the

@@ -30,12 +30,13 @@ You can play or switch again immediately.
 
 On startup or USB reconnect, falling bits reveal the robot while blue
 lights run down the pads. Its visor scans, both eyes open, and a
-shockwave starts the level meters and ripples across the pads before
-its sunglasses drop into place. A pad, button or encoder takes over
-immediately. On a normal service stop,
-the robot waves beside `EXIT 0`. Cyan light drains from the
-pads as both displays shrink to a dot. The controller clears the screens
-and LEDs and switches off both backlights before closing the device.
+shockwave starts the level meters and ripples across the pads before its
+sunglasses drop into place. A pad, button or encoder takes over
+immediately. On a normal service stop, the left screen types `LOGOUT`,
+tears into `EXIT 0`, and the robot waves in its sunglasses. Both screens
+dissolve back into rising bits, the sunglasses drop, and everything
+shrinks to a dot. The controller clears the screens and LEDs and
+switches off both backlights before closing the device.
 
 ![Startup and shutdown on both LCDs, alongside the 16 pads](examples/power.gif)
 

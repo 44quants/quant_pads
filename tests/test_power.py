@@ -54,6 +54,7 @@ class PowerTest(unittest.TestCase):
         for f in range(17):
             still = lcd.Canvas()
             robot.draw(still, "idle", 1 + f/power.FPS, "", 0, 0, offset=82)
+            robot.sunglasses(still, 128, 19 + round(math.sin(2 * (1 + f/power.FPS))))
             actual = self.a._farewell[f][1]
             changed = {(8*(i%32)+x, i//32)
                        for i, (a, b) in enumerate(zip(still.buf, actual))
@@ -66,6 +67,13 @@ class PowerTest(unittest.TestCase):
                                     for x, y in changed))
             if 4 <= f <= 12:
                 self.assertTrue(any(x > 165 and y < 31 for x, y in changed))
+
+    def test_farewell_dissolves_to_falling_sunglasses(self):
+        for f, y in ((power.DISSOLVE + 5, 18), (power.COLLAPSE - 1, 48)):
+            shades = lcd.Canvas()
+            robot.sunglasses(shades, 128, y)
+            right = self.a._farewell[f][1]
+            self.assertTrue(all(a & b == a for a, b in zip(shades.buf, right)))
 
     def test_pad_drain_before_blackout(self):
         for _, _, pads in self.a._farewell:
