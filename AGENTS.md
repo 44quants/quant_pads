@@ -627,3 +627,20 @@ transform cost several-fold (this mistake was made twice).
   pad column 2. The jog, transport (including REC), groups and the whole
   SCENE–MUTE strip are to its left. Display buttons are above the eyes.
   Track PLAY before its early return in the button handler.
+
+## Input and transport regression checks
+
+- One HID report can contain both SHIFT and CONTROL, or a jog release
+  and the last turn. Publish SHIFT before callbacks and process the turn
+  before releasing the jog. Require a matching Control press. An empty
+  cached client list can mean a failed poll. Only a fresh explicit []
+  confirms shutdown. Always mock shutdown and close_active in tests.
+- A disconnected MK2 loses release edges. Clear holds on unplug and
+  invalidate the closed descriptor before retrying. Other threads can
+  reuse its number while the device is absent.
+- Consume a dictation hold once. Otherwise the recorder timeout becomes
+  a new start on the next tick. A failed status poll is unknown. A result
+  from an earlier take must never stop or submit a newer one.
+- An absent stream PID and a failed mpv probe both produce None, which
+  used to pass the equality check. Require a positive PID. Match IPC
+  replies by request_id, since events can precede a split reply.
