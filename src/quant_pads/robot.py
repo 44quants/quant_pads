@@ -135,13 +135,14 @@ def sunglasses(c, x, y):
 def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0,
          agent=""):
     """Helmet and expression shared by the desktop and mode splashes."""
+    helmet(c, x, y, t, mode == "active", agent)
+    _face(c, x, y, mode, t, gesture, phase, gaze, gaze_y)
+
+
+def helmet(c, x, y, t, active, agent=""):
+    """Everything that tells one agent from another, without a face."""
     fill = c.fill_rect
     rounded = partial(_rounded, c)
-
-    active = mode == "active"
-    cheer = mode == "relief"
-    looking = gesture == "look"
-    asleep = gesture == "doze"
     tick = int(t * 10)
     persona = personas.PERSONAS.get(agent)
     if persona is None:
@@ -170,6 +171,16 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0,
         rounded(x - 26, y + 4, 53, 27, False)
     if persona:
         personas.draw(c, persona, x, y, t, active)
+
+
+def _face(c, x, y, mode, t, gesture, phase, gaze, gaze_y):
+    fill = c.fill_rect
+    rounded = partial(_rounded, c)
+    active = mode == "active"
+    cheer = mode == "relief"
+    looking = gesture == "look"
+    asleep = gesture == "doze"
+    tick = int(t * 10)
     # Visor, cheeks and a tiny mouth.
     if gesture in _VISORS and phase >= 0.9:
         gesture = "grin"

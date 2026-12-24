@@ -24,6 +24,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
     )
     st._mode_changed = threading.Event()
     st._jam = mock.Mock()
+    st._audio = mock.Mock()
     return st
 
 
@@ -215,7 +216,8 @@ class RapidSwitchTest(unittest.TestCase):
             switch(st)  # Jam -> Games while teardown runs
 
         st._audio = types.SimpleNamespace(
-            enter=lambda wanted: calls.append("enter audio"), exit=exit_audio)
+            enter=lambda wanted: calls.append("enter audio"), exit=exit_audio,
+            end_party=lambda: None)
         st._jam = types.SimpleNamespace(enter=lambda: calls.append("enter jam"),
                                         reset_input=lambda: None)
         st._games = types.SimpleNamespace(enter=lambda: calls.append("enter games"))
@@ -237,7 +239,8 @@ class RapidSwitchTest(unittest.TestCase):
                 self.assertFalse(wanted())
                 switch(st, -1)
 
-        st._audio = types.SimpleNamespace(enter=enter, exit=lambda: calls.append("exit"))
+        st._audio = types.SimpleNamespace(enter=enter, exit=lambda: calls.append("exit"),
+                                          end_party=lambda: None)
         st._jam = st._games = None
         st._mode_objs = lambda name: app_mod.App._mode_objs(st, name)
         switch(st)

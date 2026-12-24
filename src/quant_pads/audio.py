@@ -14,6 +14,7 @@ rendering. In this mode:
     PLAY button    -> play/pause (also in control mode; app.py)
     transport < >  -> seek -/+5s          browse < > -> prev/next track
     master   < >   -> seek -/+5s (arrows under the jog wheel)
+    SWING          -> agent party on both screens (party.py)
     groups         -> disabled
     display1..8    -> audio_buttons.toml (music apps)
 
@@ -30,7 +31,7 @@ import threading
 import time
 import tomllib
 
-from . import clock, console, eq, hypr, jobs, lcd, mpris, spectrum, ui
+from . import clock, console, eq, hypr, jobs, lcd, mpris, party, spectrum, ui
 
 BUTTONS_PATH = os.path.expanduser(
     "~/.config/quant_pads/audio_buttons.toml")
@@ -56,6 +57,7 @@ SEEK_SECS = 5.0
 EQ_STEP_TICKS = 24          # encoder ticks per 1dB step
 EQ_MAX_DB = 12.0
 EQ_OVERLAY_S = 2.0          # bars stay up this long after last turn
+SWING_LED = 14              # just enough to invite a press
 
 
 def _pad_idx(col: int, row: int) -> int:
@@ -89,6 +91,8 @@ def reel_omegas(t_pos: float) -> tuple[float, float]:
 
 
 class AudioMode:
+    party = None                         # party.Party while SWING is on
+
     def __init__(self, dev, font_s, font):
         self.dev = dev
         self.font_s = font_s
@@ -155,6 +159,21 @@ class AudioMode:
         self.spectrum.stop()
         self.eq.unroute()
 
+    # -- SWING -------------------------------------------------------------------
+
+    def _swing(self) -> None:
+        guests = self.party
+        if guests is None:
+            guests = self.party = party.Party(self.font_s, clock.now())
+            self.spectrum.listener = guests.feed
+        else:
+            guests.wanted = not guests.wanted   # the display loop acts on it
+
+    def end_party(self) -> None:
+        """Drop everything at once. A mode switch waits for nobody."""
+        self.spectrum.listener = None
+        self.party = None
+
     # -- input -------------------------------------------------------------------
 
     def on_button(self, name: str, down: bool) -> None:
@@ -183,6 +202,8 @@ class AudioMode:
                 # we know a track change is coming — poll fast for a
                 # few seconds so the cassette flip lands promptly
                 self._watch_track_until = clock.now() + 4.0
+            elif name == "swing":
+                self._swing()
             elif name.startswith("display"):
                 self._display_button(name)
             # groups + browse + everything else: unbound in audio mode
@@ -458,6 +479,10 @@ class AudioMode:
         else:
             led = 0
         self.dev.set_button_led("play", led)
+        # A glimmer says SWING does something here. Full while they dance.
+        guests = self.party
+        on = guests is not None and guests.wanted
+        self.dev.set_button_led("swing", 127 if on else SWING_LED)
 
     # -- display buttons (audio_buttons.toml: run/open/label) ---------------------
 
@@ -543,10 +568,26 @@ class AudioMode:
         return f"{s // 60}:{s % 60:02d}"
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
-        """Now playing: title marquee, artist/album, progress bar."""
         if t - self._eq_at < EQ_OVERLAY_S:
             self._draw_eq(c, 0)
-            return
+        elif not self._draw_party(c, t, 0):
+            self._draw_playing(c, t)
+
+    def _draw_party(self, c: lcd.Canvas, t: float, half: int) -> bool:
+        guests = self.party         # a mode switch can clear it any time
+        if guests is None:
+            return False
+        guests.frame(t, self._levels)
+        if guests.done:
+            if self.party is guests:
+                self.end_party()
+            return False
+        ui_screen = (self._draw_playing, self._draw_tape)[half]
+        c.buf[:] = guests.screen(half, t, lambda under: ui_screen(under, t))
+        return True
+
+    def _draw_playing(self, c: lcd.Canvas, t: float) -> None:
+        """Now playing: title marquee, artist/album, progress bar."""
         f = self.font_s
         meta = self._meta
         if not meta:
@@ -629,10 +670,13 @@ class AudioMode:
                 c.set(cx-x, cy-y)
 
     def draw_right(self, c: lcd.Canvas, t: float) -> None:
-        """The screen is the deck's window: a cassette fills it."""
         if t - self._eq_at < EQ_OVERLAY_S:
             self._draw_eq(c, 1)
-            return
+        elif not self._draw_party(c, t, 1):
+            self._draw_tape(c, t)
+
+    def _draw_tape(self, c: lcd.Canvas, t: float) -> None:
+        """The screen is the deck's window: a cassette fills it."""
         # A compact cassette with a paper label and a striped shell.
         c.frame_rect(1, 1, 254, 62)
         for x in (1, 254):
@@ -753,7 +797,8 @@ class AudioMode:
         buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]
         knobs = [band[3] for band in eq.BANDS[:7]] + ["DIM/LK"]
         ui.rails(c, self.font_s, buttons, knobs[half*4:half*4+4])
-        rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ  +/-12 dB"), ("8", "Dim / lock")]
+        rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ  +/-12 dB"),
+                 ("SWING", "Agent party")]
                 if half == 0 else
                 [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause")])
         ui.keys(c, self.font_s, rows, y=12, height=39, split=73)

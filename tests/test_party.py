@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""SWING: beat tracking, choreography and the party's life cycle."""
+
+import gc
+import math
+import random
+import threading
+import unittest
+import weakref
+from unittest import mock
+
+from quant_pads import app, audio, clock, groove, lcd, maschine, moves, party, personas, robot
+from quant_pads import spectrum, stage
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+FONT = lcd.load_font(max_height=9)
+STEP = 0.008
+
+
+def drums(bpm, seconds, kick=(0, 1), snare=(1,), hats=(0.5, 1.5), start=0.0):
+    """Band levels per hop for a two-beat pattern, like the analyzer's."""
+    beat = 60 / bpm
+    hops = []
+    for i in range(int(seconds / STEP)):
+        t = i * STEP - start
+
+        def ring(places, tau):
+            since = min(((t/beat - p) % 2) * beat for p in places) if places else 9
+            return math.exp(-since / tau) if t >= 0 else 0
+        k, s, h = ring(kick, 0.09), ring(snare, 0.07), ring(hats, 0.03)
+        hops.append([0.9*k, 0.6*k + 0.2*s, 0.15*k + 0.8*s, 0.6*h + 0.4*s, 0.4*h])
+    return hops
+
+
+def listen(g, hops, at=100.0):
+    for i, levels in enumerate(hops):
+        g.feed(levels, at + i*STEP)
+    return at + len(hops)*STEP
+
+
+@unittest.skipIf(np is None, "beat tracking needs numpy")
+class GrooveTest(unittest.TestCase):
+    def test_finds_tempo_and_predicts_the_next_kicks(self):
+        for bpm in (76, 92, 122, 140):
+            with self.subTest(bpm=bpm):
+                g = groove.Groove(STEP)
+                end = listen(g, drums(bpm, 12))
+                self.assertTrue(g.locked)
+                self.assertAlmostEqual(60 / g.period, bpm, delta=bpm * 0.015)
+                beat = 60 / bpm
+                ahead = 100 + math.ceil((end - 100) / beat + 2) * beat
+                off = (g.beat(ahead) + 0.5) % 1 - 0.5
+                self.assertLess(abs(off) * beat, 0.035)
+
+    def test_snare_falls_on_odd_beats(self):
+        for snare in (0, 1):
+            g = groove.Groove(STEP)
+            listen(g, drums(100, 16, kick=(1 - snare,), snare=(snare,)))
+            at = 100 + (20 + snare) * 0.6
+            self.assertEqual(round(g.beat(at)) % 2, 1)
+
+    def test_no_beat_in_silence_or_a_drone(self):
+        for level in (0.0, 0.6):
+            g = groove.Groove(STEP)
+            listen(g, [[level]*5] * 1500)
+            self.assertFalse(g.locked)
+            self.assertLess(g.drive, 0.2)
+
+    def test_tempo_follows_a_new_track(self):
+        g = groove.Groove(STEP)
+        end = listen(g, drums(90, 12))
+        listen(g, drums(131, 16), end)
+        self.assertAlmostEqual(60 / g.period, 131, delta=3)
+
+    def test_break_holds_the_count_and_the_drop_is_felt_once(self):
+        g = groove.Groove(STEP)
+        beat = 0.5
+        end = listen(g, drums(120, 16))
+        before = g.drops
+        end = listen(g, drums(120, 8, kick=(), snare=()), end)
+        self.assertTrue(g.breakdown)
+        off = (g.beat(100 + 47*beat) + 0.5) % 1 - 0.5
+        self.assertLess(abs(off), 0.15, "turned around on the offbeat hats")
+        listen(g, drums(120, 6), end)
+        self.assertEqual(g.drops, before + 1)
+        self.assertFalse(g.breakdown)
+
+    def test_drive_ranks_hard_over_gentle(self):
+        soft = [[v*0.45 for v in hop] for hop in drums(74, 12, hats=())]
+        feel = []
+        for hops in (soft, drums(140, 12, hats=(0.25, 0.5, 0.75, 1.25, 1.5, 1.75))):
+            g = groove.Groove(STEP)
+            listen(g, hops)
+            feel.append(g.drive)
+        self.assertGreater(feel[1], feel[0] + 0.15)
+
+    def test_a_gap_starts_over(self):
+        g = groove.Groove(STEP)
+        end = listen(g, drums(120, 8))
+        g.feed([0]*5, end + 3)
+        self.assertFalse(g.period)
+
+
+class MovesTest(unittest.TestCase):
+    def test_every_step_is_continuous_and_stays_near_the_dancer(self):
+        for name, move in moves.MOVES.items():
+            for i in range(0, 640):
+                pose = move(i / 40, 1.0)
+                for x, y, shape in pose.hands:
+                    self.assertTrue(-60 < x < 60 and -2 < y < 58, (name, x, y))
+                    self.assertNotEqual(shape, "f2", name)      # a rude finger
+
+    def test_nods_land_on_the_beat(self):
+        self.assertAlmostEqual(moves.hit(7), 1)
+        self.assertAlmostEqual(moves.hit(6.999), 1, delta=0.02)
+        self.assertLess(moves.hit(6.6), 0.05)
+
+    def test_nobody_copies_a_step_and_calm_music_gets_calm_steps(self):
+        rng = random.Random(3)
+        for _ in range(200):
+            taken = {"nod", "float", "chin"}
+            step = moves.pick(rng, "claude", 0.2, taken)
+            self.assertIn(step, moves.CALM)
+            self.assertNotIn(step, taken)
+        self.assertIn(moves.pick(rng, "amp", 0.9, ()), moves.HOT)
+
+    def test_everyone_has_a_taste(self):
+        self.assertEqual(set(moves.TASTE), set(personas.PERSONAS))
+        for liked in moves.TASTE.values():
+            self.assertLessEqual(set(liked), set(moves.MOVES))
+
+
+class StageTest(unittest.TestCase):
+    def test_a_robot_crosses_both_screens_and_the_bezel(self):
+        def draw(c, x, y):
+            robot.helmet(c, x, y, 0, False, "claude")
+        sprite = stage.Sprite(draw)
+        want = lcd.Canvas()
+        draw(want, 100, 14)
+        st = stage.Stage()
+        st.put(sprite, 100, 14)
+        self.assertEqual(st.panel(0), want.buf)
+        self.assertFalse(any(st.panel(1)))
+        st.clear()
+        st.put(sprite, 100 + lcd.WIDTH + stage.GAP, 14)
+        self.assertEqual(st.panel(1), want.buf)
+        st.clear()
+        for x in (-500, -127, stage.WIDTH + 127, stage.WIDTH + 500):
+            st.put(sprite, x, 14)
+        self.assertFalse(any(st.panel(0)) or any(st.panel(1)))
+
+    def test_silhouettes_hide_what_is_behind(self):
+        st = stage.Stage()
+        st.bar(0, 0, 256, 64)
+        st.put(stage.Sprite(lambda c, x, y: None, ((-5, 0, 11, 10),)), 100, 20)
+        out = lcd.Canvas()
+        out.buf[:] = st.panel(0)
+        self.assertEqual(out.buf[lcd.ROW_BYTES*25 + 100//8] >> (7 - 100 % 8) & 1, 0)
+
+    def test_the_sprite_cache_is_bounded(self):
+        cache = stage.Sprites(limit=5)
+        for i in range(20):
+            cache.get(i, lambda c, x, y: None)
+        self.assertEqual(len(cache.kept), 5)
+
+
+class Hall:
+    """A party on a scripted clock with scripted music."""
+
+    def __init__(self, hops=None, seed=1):
+        self.t = 5000.0
+        self.hops = hops or []
+        self.fed = 0
+        self.party = party.Party(FONT, self.t, random.Random(seed))
+        self.began = self.t
+
+    def run(self, seconds, watch=None):
+        for _ in range(round(seconds / 0.036)):
+            self.t += 0.036
+            levels = [0.0]*4
+            while self.fed < len(self.hops) and self.began + self.fed*STEP <= self.t:
+                levels = self.hops[self.fed]
+                self.party.groove.feed(levels, self.began + self.fed*STEP)
+                self.fed += 1
+            self.party.frame(self.t, list(levels[:4]))
+            for half in (0, 1):
+                self.party.screen(half, self.t, lambda c: c.fill_rect(0, 0, 256, 64))
+            if watch:
+                watch(self.party)
+        return self.party
+
+
+class PartyTest(unittest.TestCase):
+    def test_they_listen_before_they_dance(self):
+        states = {}
+
+        def watch(p):
+            for d in p.dancers:
+                seen = states.setdefault(id(d), [])
+                if not seen or seen[-1] != d.state:
+                    seen.append(d.state)
+        hall = Hall(drums(120, 20))
+        p = hall.run(2, watch)
+        self.assertFalse(any(d.state == "dance" for d in p.dancers))
+        hall.run(16, watch)
+        if np is not None:
+            self.assertTrue(any(d.state == "dance" for d in p.dancers))
+        for seen in states.values():
+            self.assertNotEqual(seen[:2], ["walk", "dance"])
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_the_floor_stays_varied_and_alive(self):
+        names, places, crossed, same = set(), {}, set(), 0
+        frames = [0]
+
+        def watch(p):
+            nonlocal same
+            frames[0] += 1
+            steps = [d.step for d in p.dancers if d.state == "dance" and
+                     d is not p.dj and p.pos - d.changed > 1 and d.step != "nod"]
+            same += len(steps) != len(set(steps))
+            self.assertLessEqual(len(p.dancers), party.CAST + 1)
+            for d in p.dancers:
+                names.add(d.name)
+                was = places.setdefault(id(d), d.x < 268)
+                if was != (d.x < 268):
+                    crossed.add(d.name)
+        Hall(drums(126, 90), seed=5).run(88, watch)
+        self.assertGreater(len(names), party.CAST)      # guests come and go
+        self.assertTrue(crossed)                        # and visit the other screen
+        self.assertLess(same, frames[0] * 0.05)
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_the_shared_beat_never_runs_back_and_meets_the_kick(self):
+        hall, last = Hall(drums(120, 30)), [0.0]
+
+        def watch(p):
+            self.assertGreaterEqual(p.pos, last[0])
+            last[0] = p.pos
+        p = hall.run(24, watch)
+        off = p.pos - (hall.t - hall.began + party.LEAD) / 0.5
+        self.assertLess(abs((off + 0.5) % 1 - 0.5) * 0.5, 0.04)
+
+    def test_silence_puzzles_them_without_a_crash(self):
+        hall = Hall(drums(120, 12))
+        hall.run(12)
+        p = hall.run(6)
+        self.assertFalse(any(d.state == "dance" for d in p.dancers))
+
+    def test_everyone_leaves_and_can_be_called_back(self):
+        hall = Hall(drums(120, 40))
+        p = hall.run(10)
+        p.wanted = False
+        hall.run(0.4)
+        self.assertFalse(p.done)
+        p.wanted = True
+        hall.run(3)
+        self.assertFalse(any(d.leaving for d in p.dancers))
+        self.assertGreaterEqual(len(p.dancers), 3)
+        p.wanted = False
+        hall.run(party.EXIT + 0.1)
+        self.assertTrue(p.done)
+
+    def test_the_normal_screen_rises_back_complete(self):
+        hall = Hall()
+        p = hall.run(3)
+        self.assertEqual(p._curtain(hall.t), 0)
+        p.wanted = False
+        hall.run(party.EXIT)
+        p.stage.clear()
+        self.assertEqual(p.screen(0, hall.t, lambda c: c.fill_rect(0, 0, 256, 64)),
+                         b"\xff" * 2048)
+
+
+class SwingButtonTest(unittest.TestCase):
+    def mode(self):
+        dev = mock.MagicMock(brightness=1.0)
+        m = audio.AudioMode(dev, FONT, lcd.load_font())
+        return m, dev
+
+    def led(self, dev):
+        return [c.args[1] for c in dev.set_button_led.call_args_list
+                if c.args[0] == "swing"][-1]
+
+    def test_swing_glimmers_shines_and_glimmers_again(self):
+        m, dev = self.mode()
+        m.update_buttons()
+        self.assertTrue(0 < self.led(dev) < 30)
+        m.on_button("swing", True)
+        m.on_button("swing", False)
+        m.update_buttons()
+        self.assertEqual(self.led(dev), 127)
+        m.on_button("swing", True)
+        m.update_buttons()
+        self.assertTrue(0 < self.led(dev) < 30)
+
+    def test_the_last_one_out_frees_everything(self):
+        m, dev = self.mode()
+        now = clock.now()
+        m.on_button("swing", True)
+        gone = weakref.ref(m.party)
+        for i in range(160):
+            if i == 60:
+                m.on_button("swing", True)
+            for draw in (m.draw_left, m.draw_right):
+                draw(lcd.Canvas(), now + i*0.036)
+        self.assertIsNone(m.party)
+        self.assertIsNone(m.spectrum.listener)
+        gc.collect()
+        self.assertIsNone(gone())
+        plain, after = lcd.Canvas(), lcd.Canvas()
+        m._draw_tape(plain, now)
+        m.draw_right(after, now)
+        self.assertEqual(plain.buf, after.buf)
+
+    def test_a_mode_switch_ends_the_party_at_once(self):
+        a = app.App.__new__(app.App)
+        a._mode, a._modes, a._pad_held = "audio", ["audio", "control"], {}
+        a._mode_changed, a._dictation = threading.Event(), False
+        a._audio, _ = self.mode()
+        a._audio.on_button("swing", True)
+        self.assertIsNotNone(a._audio.party)
+        with mock.patch("builtins.print"):
+            a._switch_mode()
+        self.assertIsNone(a._audio.party)
+        self.assertIsNone(a._audio.spectrum.listener)
+
+    @unittest.skipIf(np is None, "needs the analyzer")
+    def test_the_capture_thread_and_the_dancers_share_a_clock(self):
+        m, _ = self.mode()
+        m.on_button("swing", True)
+        t = np.arange(spectrum.RATE // 4) / spectrum.RATE
+        tone = (20000 * np.sin(2*np.pi*60*t)).astype("<i2").repeat(2)
+        m.spectrum._feed(tone.tobytes())
+        self.assertTrue(m.party.groove.playing(clock.now()))
+        self.assertLess(abs(m.party.groove._now - clock.now()), 0.5)
+
+    def test_a_failing_listener_never_stops_the_meters(self):
+        a = spectrum.SpectrumAnalyzer()
+        a.listener = mock.Mock(side_effect=RuntimeError("boo"))
+        with mock.patch("builtins.print"):
+            a._feed(bytes(spectrum.HOP * spectrum.FRAME_BYTES * 3))
+        self.assertIsNone(a.listener)
+        self.assertIsNotNone(a._data_at)
+
+    def test_swing_led_exists_on_the_hardware(self):
+        self.assertIn("swing", maschine.BUTTON_LED_INDEX)
+
+
+if __name__ == "__main__":
+    unittest.main()

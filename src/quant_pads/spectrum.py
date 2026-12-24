@@ -156,6 +156,7 @@ class SpectrumAnalyzer:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._reset()
+        self.listener = None        # called per hop with levels and their age
         self._source: str | None = None
         self._warned = False
 
@@ -349,6 +350,14 @@ class SpectrumAnalyzer:
             with self._lock:
                 self._advance(levels, changes)
                 self._data_at = now
+            listener = self.listener
+            if listener is not None:
+                try:
+                    # The rest of this chunk was heard after this hop.
+                    listener(levels, len(self._pcm) // size * STEP)
+                except Exception as e:
+                    self.listener = None    # a party must not stop the meters
+                    print(f"spectrum: listener dropped: {e!r}", flush=True)
 
     def _advance(self, levels, changes):
         """One audio hop. A rise can extend an attack, a plateau cannot."""

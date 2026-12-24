@@ -209,6 +209,8 @@ shows the mode name and the right plays a short animation (~1.5s).
   does — the player gets `SetPosition`, then a `h`/`l` -/+10s key
   is sent straight to the YouTube window, no focus needed);
   **browse < >** — previous/next track.
+- **SWING** — throws a party for the agents, see below. The button
+  glimmers while it waits and shines while they dance.
 - **Group buttons** — disabled.
 - **display1..display8** — bound in
   `~/.config/quant_pads/audio_buttons.toml` — same file style as
@@ -218,6 +220,32 @@ shows the mode name and the right plays a short animation (~1.5s).
 `SHIFT` still peeks — in audio mode the cheat sheet shows the audio
 button captions up top, the EQ band frequencies under each knob, and
 the transport legend in the middle.
+
+### The agent party
+
+![Agents walk in, find the beat and dance across both screens](examples/party.gif)
+
+Press **SWING** and the info and tape screens sink away. Agents walk in
+from both sides, put on headphones, hold a hand to one ear and watch the
+raw sound on their visors. Once the tracker finds the beat, the tempo
+appears on their faces and they start to dance, small nods first.
+
+- Everyone shares one beat and picks their own step for it: conducting,
+  finger snaps, live coding, the Robot, air drums, glow sticks, horns.
+  Two agents avoid doing the same step at once.
+- The energy of the track chooses the steps. Lo-fi gets swaying and
+  chin-stroking, techno gets fists in the air. Music without a beat
+  makes them float.
+- When the kick drops out, some raise their hands with the tension. When
+  it comes back, everybody jumps and it rains bits.
+- They glance at each other, answer glances, wave at newcomers, stroll
+  between the screens and leave for a break. One of them runs the decks,
+  scratching along with the real snare, until the next DJ takes over.
+- Pause the music and they wonder who touched the cable.
+
+Press **SWING** again and they walk off as the normal screens rise back.
+Switching modes ends the party at once. Pads, EQ, volume and transport
+keep working. Finding the beat needs NumPy.
 
 ### How the EQ works
 
@@ -245,7 +273,8 @@ and saves brief peaks for the next pad and LCD refresh. Without NumPy,
 the fallback uses a single 32 ms window with a 16 ms step.
 
 The mode lives in
-`audio.py` + `mpris.py` + `spectrum.py` + `eq.py`, kept separable from
+`audio.py` + `mpris.py` + `spectrum.py` + `eq.py` (plus `party.py`,
+`moves.py`, `stage.py` and `groove.py` for SWING), kept separable from
 the workspace controller.
 
 ## Jam mode
@@ -454,6 +483,10 @@ src/quant_pads/
   spectrum.py  stereo monitor capture, spectrum and pad envelopes
   eq.py        filter-chain EQ daemon: provisioning + band gains
   audio.py     Hypr Audio mode: handlers, screens, spectrum pads
+  groove.py    beat tracking on the live spectrum
+  party.py     SWING: the cast, the direction and the painting
+  moves.py     dance steps as functions of the beat
+  stage.py     cached sprites on one canvas across both LCDs
   synth.py     Jam sample playback and synthesis (numpy)
   engine.py    Jam mixer: voice stealing, pw-cat stream
   kits.py      the eight kit definitions as data

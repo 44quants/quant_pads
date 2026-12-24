@@ -724,6 +724,7 @@ class App:
         cycles backward — with three modes the long way round is
         two presses, and backing out of a wrong mode should be one."""
         old = self._mode
+        self._audio.end_party()         # nobody follows into the next mode
         try:
             i = self._modes.index(old)
         except ValueError:

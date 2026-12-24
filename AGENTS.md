@@ -684,3 +684,22 @@ transform cost several-fold (this mistake was made twice).
   display thread overwrote strikes landing at the same moment.
 - The EQ daemon outlives the app. `_sync_gains` adopts its gains after an
   app restart and restores ours after a daemon restart.
+
+## SWING, the agent party
+
+- `groove.py` predicts the beat, dancers never react to it. `party.LEAD`
+  covers display and capture lag. Tune only that if nods look late.
+  Checked on 24 local tracks and synthetic loops from 76 to 174 BPM: the
+  right tempo or its half, found in about 3 s.
+- Three rules in the tracker are load-bearing: a better tempo must win
+  for 3 s before it replaces the current one, an offbeat hat cannot turn
+  the count around, and the count is held while the kick is away.
+- `Spectrum.listener` gets the age of a hop, not a time. The capture
+  thread uses time.monotonic() and the app uses clock.now(). An offline
+  harness that patches both to the same value hides a mix-up.
+- The HID thread only flips `Party.wanted` or drops the party. All cast
+  changes happen in `frame()`. A mode switch calls `end_party()`.
+- Sprites are rows of integers, rasterized once per pose. Both screens
+  take about 0.6 ms a frame. Keep live drawing to `Stage.bar`.
+- Hand shapes are finger bits. Never use f2, it is a middle finger.
+- Keep confetti behind the dancers. In front it reads as broken pixels.
