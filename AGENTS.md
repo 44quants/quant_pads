@@ -534,6 +534,8 @@ transform cost several-fold (this mistake was made twice).
 
 ## Jam startup crackle
 
+- Splash scenes are written in beats (ten a second) and sampled at 24 fps.
+  Poses take a fractional beat, so index tables with int(f) or `_between`.
 - Test from the first frame with the splash and normal LCD rendering
   running alongside the mixer. An audio-only test missed this. The static
   logo used to cost 18 ms per frame and caused 20 ms delivery gaps.
