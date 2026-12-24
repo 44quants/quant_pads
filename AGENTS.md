@@ -581,7 +581,10 @@ transform cost several-fold (this mistake was made twice).
 - Headless OpenCode can set time_suspended and time_busy to the same
   millisecond at launch, then update the session while both run and
   serve are quiet. Accept a tie only with later session progress.
-  A newer suspension or idle timestamp still ends the busy signal.
+  Interactive OpenCode also stamped suspension 1 ms AFTER busy, with
+  the new assistant reply created 14 ms after suspension. Check the
+  latest message by seq in that session. An older reply updated after
+  suspension doesn't count. A subsequent idle still ends the turn.
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
 

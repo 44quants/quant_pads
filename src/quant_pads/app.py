@@ -1408,23 +1408,35 @@ class App:
                     filters = ["directory = ?"]
                     if "time_archived" in columns:
                         filters.append("time_archived IS NULL")
-                    if "time_suspended" in columns:
-                        # Headless run can stamp busy and suspended together
-                        # at launch, then keep working. Require later progress
-                        # for that tie. A newer suspension still wins.
-                        filters.append(
-                            "(time_suspended IS NULL OR time_busy > time_suspended"
-                            " OR (time_busy = time_suspended AND time_updated > time_suspended))"
-                        )
-                    query = ("SELECT time_busy, time_idle, time_updated FROM session_v2 WHERE "
-                             + " AND ".join(filters))
+                    suspended_col = "time_suspended" if "time_suspended" in columns else "NULL"
+                    id_col = "id" if "id" in columns else "NULL"
+                    query = (f"SELECT time_busy, time_idle, time_updated, {suspended_col}, {id_col}"
+                             " FROM session_v2 WHERE " + " AND ".join(filters))
                     known = False
                     for cwd in cwds:
-                        for busy, idle, updated in db.execute(query, (cwd,)):
+                        for busy, idle, updated, suspended, sid in db.execute(query, (cwd,)):
                             known |= busy is not None or idle is not None
-                            if (busy and busy > (idle or 0)
-                                    and max(busy, updated or 0) >= cutoff):
+                            if not busy or busy <= (idle or 0) or max(busy, updated or 0) < cutoff:
+                                continue
+                            if suspended is None or busy > suspended:
                                 return True
+                            # Headless startup can stamp busy and suspended together.
+                            if busy == suspended and (updated or 0) > suspended:
+                                return True
+                            # Interactive startup can stamp suspension 1 ms AFTER
+                            # busy. Require a reply begun after that marker. An
+                            # update to an older reply cannot undo a real pause.
+                            if sid is not None and suspended > busy:
+                                try:
+                                    row = db.execute(
+                                        "SELECT type, time_created FROM session_message"
+                                        " WHERE session_id=? ORDER BY seq DESC LIMIT 1", (sid,)
+                                    ).fetchone()
+                                except sqlite3.OperationalError:
+                                    # Older schemas lack the message sequence.
+                                    continue
+                                if row and row[0] == "assistant" and row[1] > suspended:
+                                    return True
                     return False if known else None
                 # Older databases: only unfinished work from the latest
                 # assistant message counts. Abandoned tool rows expire.

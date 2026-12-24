@@ -473,7 +473,9 @@ returns to blue when all are idle. The terminal uses the same decision.
   pad red through quiet thinking and tool calls. Each poll checks for
   appended events, caching only offsets, sizes and activity flags.
 - **OpenCode** uses busy and idle timestamps for sessions matching
-  the process working directory. Two instances in the same directory
+  the process working directory. If OpenCode marks a session suspended
+  during startup, a new assistant reply after that marker confirms work.
+  Two instances in the same directory
   can share a status. Older databases use recent unfinished assistant
   messages and tools. Abandoned OpenCode work and silent Codex turns
   expire after 30 minutes without updates.

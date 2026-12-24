@@ -194,6 +194,38 @@ class ControlTest(unittest.TestCase):
                 db.close()
 
     @patch("quant_pads.app.os.readlink", return_value="/repo")
+    def test_opencode_reply_after_startup_suspension(self, _):
+        self.m.agents = {10: (1, "opencode")}
+        start = int(time.time()*1000) - 30_000
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                app, "OPENCODE_DB", tmp+"/db"):
+            db = sqlite3.connect(app.OPENCODE_DB)
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE session_v2(id,directory,time_busy,time_idle,time_updated,time_suspended);
+                CREATE TABLE session_message(session_id,seq,type,time_created);
+            """)
+            db.execute("INSERT INTO session_v2 VALUES (1,'/repo',?,?,?,?)",
+                       (start, start-11136, start+254, start+1))
+            db.execute("INSERT INTO session_message VALUES (2,1,'assistant',?)", (start+15,))
+            db.commit()
+            self.assertFalse(self.poll())
+            db.execute("INSERT INTO session_message VALUES (1,72,'assistant',?)", (start+15,))
+            db.commit()
+            self.assertEqual(self.poll(3), {11})
+            db.execute("UPDATE session_v2 SET time_suspended=?", (start+30,))
+            db.commit()
+            self.assertFalse(self.poll())
+            db.execute("UPDATE session_v2 SET time_suspended=?", (start+1,))
+            db.execute("INSERT INTO session_message VALUES (1,80,'idle',?)", (start+300,))
+            db.commit()
+            self.assertFalse(self.poll())
+            db.execute("UPDATE session_v2 SET time_idle=?", (start+300,))
+            db.execute("DELETE FROM session_message WHERE seq=80")
+            db.commit()
+            self.assertFalse(self.poll())
+
+    @patch("quant_pads.app.os.readlink", return_value="/repo")
     def test_opencode_lifecycle(self, _):
         now = int(time.time()*1000)
         with tempfile.TemporaryDirectory() as tmp, patch.object(
