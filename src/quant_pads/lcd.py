@@ -17,6 +17,7 @@ import unicodedata
 WIDTH = 256
 HEIGHT = 64
 ROW_BYTES = WIDTH // 8
+_FULL = (1 << WIDTH) - 1
 
 PSF2_MAGIC = 0x864AB572
 PSF1_MAGIC = 0x0436
@@ -133,6 +134,7 @@ class Font:
         self.bpr = (width + 7) // 8  # bytes per glyph row
         self.ucmap = ucmap
         self._cache = {}
+        self._rows = {}
 
     def _index(self, cp: int) -> int | None:
         """Glyph index for a codepoint: the font's unicode table when
@@ -169,6 +171,17 @@ class Font:
             idx = 0
         self._cache[ch] = idx
         return self.glyphs[idx]
+
+    def rows(self, ch: str) -> tuple[int, ...]:
+        """One integer per scanline, short glyphs padded with blanks."""
+        rows = self._rows.get(ch)
+        if rows is None:
+            size = self.bpr * self.height
+            data = self.glyph(ch)[:size].ljust(size, b"\0")
+            rows = self._rows[ch] = tuple(
+                int.from_bytes(data[i:i + self.bpr], "big")
+                for i in range(0, size, self.bpr))
+        return rows
 
 
 def _load_psf(path: str) -> Font | None:
@@ -280,39 +293,53 @@ class Canvas:
             else:
                 self.buf[i] &= ~(0x80 >> (x & 7)) & 0xFF
 
+    def _blit(self, y: int, mask: int, on: bool) -> None:
+        """Merge one full-width row. Bit 255 is the leftmost pixel."""
+        i = ROW_BYTES * y
+        row = int.from_bytes(self.buf[i:i + ROW_BYTES], "big")
+        row = row | mask if on else row & ~mask
+        self.buf[i:i + ROW_BYTES] = row.to_bytes(ROW_BYTES, "big")
+
     def text(self, x: int, y: int, s: str, font: Font,
              on: bool = True) -> None:
         # NFC composes e+combining-accent sequences back into single
         # codepoints so the font's exact glyphs can claim them; the
         # expansions turn what one glyph never could (… ß æ) into ASCII
         s = display_text(s)
-        for ch in s:
-            g = font.glyph(ch)
-            for row in range(font.height):
-                for b in range(font.bpr):
-                    byte = g[row * font.bpr + b] if row * font.bpr + b < len(g) else 0
-                    for bit in range(8):
-                        if byte >> (7 - bit) & 1:
-                            self.set(x + b * 8 + bit, y + row, on)
-            x += font.width + 1
+        if not s:
+            return
+        # Compose each scanline as one integer and touch the framebuffer
+        # once per row. Pixel-by-pixel text held the GIL for most of a
+        # frame, right next to Jam's mixer.
+        rows = [font.rows(ch) for ch in s]
+        step = font.width + 1
+        glyph_w = 8 * font.bpr
+        # Position of the last glyph's right edge, counted from the
+        # panel's right edge. Negative values run off the screen.
+        shift = WIDTH - x - step * (len(s) - 1) - glyph_w
+        for dy in range(max(0, -y), min(font.height, HEIGHT - y)):
+            line = 0
+            for glyph in rows:
+                line = line << step | glyph[dy]
+            line = line << shift if shift >= 0 else line >> -shift
+            if line:
+                self._blit(y + dy, line & _FULL, on)
 
     def fill_rect(self, x: int, y: int, w: int, h: int,
                   on: bool = True) -> None:
+        left, right = max(0, x), min(x + w, WIDTH)
+        if left >= right:
+            return
+        mask = (1 << right - left) - 1 << WIDTH - right
         for yy in range(max(0, y), min(y + h, HEIGHT)):
-            for xx in range(max(0, x), min(x + w, WIDTH)):
-                self.set(xx, yy, on)
+            self._blit(yy, mask, on)
 
     def hbar(self, x: int, y: int, w: int, h: int, frac: float) -> None:
         """Horizontal bar, frac 0..1."""
-        fill = int(w * max(0.0, min(1.0, frac)))
-        for yy in range(y, y + h):
-            for xx in range(x, x + fill):
-                self.set(xx, yy)
+        self.fill_rect(x, y, int(w * max(0.0, min(1.0, frac))), h)
 
     def frame_rect(self, x: int, y: int, w: int, h: int) -> None:
-        for xx in range(x, x + w):
-            self.set(xx, y)
-            self.set(xx, y + h - 1)
-        for yy in range(y, y + h):
-            self.set(x, yy)
-            self.set(x + w - 1, yy)
+        self.fill_rect(x, y, w, 1)
+        self.fill_rect(x, y + h - 1, w, 1)
+        self.fill_rect(x, y, 1, h)
+        self.fill_rect(x + w - 1, y, 1, h)
