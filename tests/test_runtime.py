@@ -113,6 +113,20 @@ class HyprlandTest(unittest.TestCase):
             t.join(3)
         self.assertFalse(t.is_alive())
 
+    def test_malformed_entries_do_not_hide_the_rest(self):
+        monitor = '{"name":"A","activeWorkspace":{"id":4}}'
+        with mock.patch.object(hypr, "_query", return_value=[
+                f'[null,{{}},{{"name":"B","activeWorkspace":null}},{monitor}]', "null",
+                '[7,{"address":"0x1","workspace":null},{"address":"0x2","workspace":{"id":4}}]',
+                "null"]):
+            state = hypr.poll()
+        self.assertEqual([m.active_ws for m in state.monitors], [4])
+        self.assertEqual([c.address for c in state.clients], ["0x1", "0x2"])
+        self.assertEqual(state.active_win, "")
+        for bad in ("null", "{}", "[]", "[null]", "x"):
+            with mock.patch.object(hypr, "_query", return_value=[bad]*4):
+                self.assertRaises(ValueError, hypr.poll)
+
     def test_silent_compositor_keeps_the_last_desktop(self):
         with mock.patch.object(hypr, "_query", return_value=["", "", "", ""]):
             self.assertRaises(ValueError, hypr.poll)

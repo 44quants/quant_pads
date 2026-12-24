@@ -164,6 +164,12 @@ def _blocks() -> dict[str, int]:
     return blocks
 
 
+def _entries(text: str) -> list[dict]:
+    """The objects in a JSON list. One odd entry must not hide the others."""
+    rows = json.loads(text or "[]")
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
 def poll() -> State:
     """Raises ValueError without an answer, so callers keep the last state."""
     st = State()
@@ -171,9 +177,13 @@ def poll() -> State:
     monitor_json, ws_json, client_json, active_json = _query(
         "monitors", "workspaces", "clients", "activewindow")
 
-    monitors = json.loads(monitor_json)
+    monitors = [m for m in _entries(monitor_json) if m.get("name")
+                and isinstance(m.get("activeWorkspace"), dict)
+                and "id" in m["activeWorkspace"]]
+    if not monitors:
+        raise ValueError("no usable monitor in Hyprland's reply")
     # group letters follow the physical layout, top-left to bottom-right
-    monitors.sort(key=lambda m: (m["y"], m["x"]))
+    monitors.sort(key=lambda m: (m.get("y", 0), m.get("x", 0)))
     for pos, m in enumerate(monitors):
         st.monitors.append(
             Monitor(
@@ -181,23 +191,23 @@ def poll() -> State:
                 block=blocks.get(m["name"], pos),
                 active_ws=m["activeWorkspace"]["id"],
                 focused=m.get("focused", False),
-                x=m["x"],
-                y=m["y"],
+                x=m.get("x", 0),
+                y=m.get("y", 0),
                 group=chr(ord("A") + pos),
             )
         )
 
     try:
-        for ws in json.loads(ws_json or "[]"):
-            if ws["id"] > 0:
+        for ws in _entries(ws_json):
+            if ws.get("id", 0) > 0:
                 st.ws_windows[ws["id"]] = ws.get("windows", 0)
                 st.ws_monitor[ws["id"]] = ws.get("monitor", "")
-    except (json.JSONDecodeError, KeyError):
+    except ValueError:
         pass
 
     try:
-        for c in json.loads(client_json or "[]"):
-            ws_id = c.get("workspace", {}).get("id", 0)
+        for c in _entries(client_json):
+            ws_id = (c.get("workspace") or {}).get("id", 0)
             cli = Client(
                 address=c.get("address", ""),
                 pid=c.get("pid", 0),
@@ -214,14 +224,13 @@ def poll() -> State:
                 continue
             st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
             st.ws_klasses.setdefault(ws_id, set()).add(cli.klass)
-    except (json.JSONDecodeError, KeyError):
+    except ValueError:
         pass
 
     try:
-        st.active_win = (
-            json.loads(active_json or "{}").get("address", "")
-        )
-    except json.JSONDecodeError:
+        active = json.loads(active_json or "{}")
+        st.active_win = active.get("address") or "" if isinstance(active, dict) else ""
+    except ValueError:
         pass
 
     return st
