@@ -29,8 +29,10 @@ You can play or switch again immediately.
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
 
 On startup or USB reconnect, falling bits reveal the robot while blue
-lights run down the pads and ripple back out from the center. A pad,
-button or encoder takes over immediately. On a normal service stop,
+lights run down the pads. Its visor scans, both eyes open, and a
+shockwave starts the level meters and ripples across the pads before
+its sunglasses drop into place. A pad, button or encoder takes over
+immediately. On a normal service stop,
 the robot waves beside `EXIT 0`. Cyan light drains from the
 pads as both displays shrink to a dot. The controller clears the screens
 and LEDs and switches off both backlights before closing the device.

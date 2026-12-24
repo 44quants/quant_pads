@@ -616,7 +616,9 @@ transform cost several-fold (this mistake was made twice).
 ## LCD visual style
 
 - Keep the original binary robot arrival and hand wave on the right LCD,
-  with QUANT PADS and EXIT 0 on the left.
+  with QUANT PADS and EXIT 0 on the left. The arrival must not wink: the
+  user asked for a cooler greeting. A visor scan opens both eyes, a ring
+  starts the level meters, then sunglasses land and stay on.
 - Keep the robot on the Control splash and agent workspaces, including
   idle eye tracking. Jam pairs the current title with the original robot
   drummer on the right LCD during entry. The robot also hosts Games from setup through the

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Power animations on the MK2 display, pad and feature reports."""
+import math
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -30,6 +31,24 @@ class PowerTest(unittest.TestCase):
                 self.assertTrue(all(0 <= v <= 127 for rgb in pads for v in rgb))
         for i in range(16):
             self.assertGreater(max(max(p[i]) for _, _, p in self.a._arrival), 80)
+
+    def test_arrival_never_winks(self):
+        def crop(f, x, y, w, h):
+            buf = self.a._arrival[f][1]
+            return [[buf[r*32 + c//8] >> (7-c%8) & 1 for c in range(x, x+w)]
+                    for r in range(y, y+h)]
+
+        # Both eyes match on every frame until the sunglasses drop in.
+        for f in range(power.WAKE, power.SHADES - 3):
+            left, right = crop(f, 109, 8, 15, 29), crop(f, 133, 8, 15, 29)
+            # Compare eye rows only: the smile and cheeks are mirrored.
+            y = 12 + round(1.5 * math.sin(f * 0.5))
+            self.assertEqual(left[y:y+13], right[y:y+13])
+            self.assertTrue(any(map(any, left[y:y+13])))
+        still = lcd.Canvas()
+        robot.sunglasses(still, 128, 19)
+        final = self.a._arrival[-1][1]
+        self.assertTrue(all(a & b == a for a, b in zip(still.buf, final)))
 
     def test_wave_only_moves_the_right_mitt(self):
         for f in range(17):

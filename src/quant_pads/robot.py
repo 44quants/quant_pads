@@ -3,6 +3,7 @@
 
 """Pixel animation for the MK2's 256 x 64 monochrome agent display."""
 
+from functools import partial
 import math
 
 from . import console, lcd
@@ -109,18 +110,31 @@ def draw(c: lcd.Canvas, mode, t, gesture, phase, gaze, *, gaze_y=0, offset=0):
                 fill(hand + i - 1 + round(sway * dy / 2), hy - dy, 3, 1)
 
 
+def _rounded(c, x, y, w, h, on=True):
+    fill = c.fill_rect
+    fill(x + 4, y, w - 8, 1, on)
+    fill(x + 2, y + 1, w - 4, 1, on)
+    fill(x + 1, y + 2, w - 2, 2, on)
+    fill(x, y + 4, w, h - 8, on)
+    fill(x + 1, y + h - 4, w - 2, 2, on)
+    fill(x + 2, y + h - 2, w - 4, 1, on)
+    fill(x + 4, y + h - 1, w - 8, 1, on)
+
+
+def sunglasses(c, x, y):
+    c.fill_rect(x - 25, y, 51, 3)
+    for lens in (x - 22, x + 3):
+        _rounded(c, lens, y, 20, 15)
+        _rounded(c, lens + 2, y + 2, 16, 11, False)
+        for i in range(6):
+            c.fill_rect(lens + 9 - i, y + 4 + i, 2, 1)
+            c.fill_rect(lens + 13 - i, y + 4 + i, 1, 1)
+
+
 def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
     """Helmet and expression shared by the desktop and mode splashes."""
     fill = c.fill_rect
-
-    def rounded(x, y, w, h, on=True):
-        fill(x + 4, y, w - 8, 1, on)
-        fill(x + 2, y + 1, w - 4, 1, on)
-        fill(x + 1, y + 2, w - 2, 2, on)
-        fill(x, y + 4, w, h - 8, on)
-        fill(x + 1, y + h - 4, w - 2, 2, on)
-        fill(x + 2, y + h - 2, w - 4, 1, on)
-        fill(x + 4, y + h - 1, w - 8, 1, on)
+    rounded = partial(_rounded, c)
 
     active = mode == "active"
     cheer = mode == "relief"
@@ -186,13 +200,7 @@ def head(c, x, y, mode, t, gesture="", phase=0.0, gaze=0, gaze_y=0):
     if shades:
         # Drop the sunglasses, hold, then pop them back up.
         sy = y + 7 - round(17 * max(0, 1 - min(phase, 1 - phase) * 6))
-        fill(x - 25, sy, 51, 3)
-        for lens in (x - 22, x + 3):
-            rounded(lens, sy, 20, 15)
-            rounded(lens + 2, sy + 2, 16, 11, False)
-            for i in range(6):
-                fill(lens + 9 - i, sy + 4 + i, 2, 1)
-                fill(lens + 13 - i, sy + 4 + i, 1, 1)
+        sunglasses(c, x, sy)
 
     if asleep:
         for i in range(2):
