@@ -1024,14 +1024,15 @@ def _touch(x: np.ndarray, v: float) -> np.ndarray:
 
 def recorded(v: float, sample: str = "snare", tune: float = 1,
              decay: float = 1, drive: float = 0, attack: float = 0.5,
-             soft: bool = False, **_: float) -> np.ndarray:
+             soft: bool = False, take: int | None = None, **_: float) -> np.ndarray:
     """VCSL drum hits. Four-take instruments alternate within each dynamic."""
     level = 1.0
     if sample in ("marimba", "high", "bell", "clave", "tamb"):
         source = _blend(_DRUMS[sample + "0"], _DRUMS[sample + "1"], v)
     else:
-        take = _takes.get(sample, 0)
-        _takes[sample] = 1 - take
+        if take is None:
+            take = _takes.get(sample, 0)
+            _takes[sample] = 1 - take
         source = _DRUMS[sample + str(take)]
         level = _pair_gain(sample, take, 0 if soft else _accent(v))
         if not soft and sample + "2" in _DRUMS:
@@ -1045,7 +1046,8 @@ def recorded(v: float, sample: str = "snare", tune: float = 1,
         out *= np.exp(positions * (1 - 1 / decay) * (4 / len(source)))
     if attack != 0.5:
         out *= 1 + (attack - 0.5) * exp_decay(n, 6)
-    peak = np.max(np.abs(out))
+    # Rattles are as peaky as hats, see _bronze.
+    peak = np.max(np.abs(source if sample in ("shaker", "swish", "tamb") else out))
     out = _touch(out, min(1.0, v))
     # Darker is not louder. Undo what peak normalization would add.
     level = min(level * np.max(np.abs(out)) / peak, 1.0)
@@ -1055,11 +1057,15 @@ def recorded(v: float, sample: str = "snare", tune: float = 1,
 
 
 def layered(v: float, sample: str = "bass", body=kick_808,
-            blend: float = 0.35, rate: float = 1, **kw) -> np.ndarray:
-    """Keep the tuned electronic body under a recorded attack."""
+            blend: float = 0.35, rate: float = 1, take: int | None = None,
+            **kw) -> np.ndarray:
+    """Keep the tuned electronic body under a recorded attack.
+
+    Machine voices can hold one take. Two takes meet the body in different
+    phase, which made every other hit up to 1.4 dB weaker."""
     tone = body(v, **kw)
     hit = recorded(v, sample, tune=rate * kw.get("tune", 1),
-                   decay=0.58 * kw.get("decay", 1))
+                   decay=0.58 * kw.get("decay", 1), take=take)
     out = np.zeros(max(len(hit), len(tone)), dtype=np.float32)
     out[:len(tone)] = tone
     out[:len(hit)] += hit * blend

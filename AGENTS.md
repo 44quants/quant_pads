@@ -671,6 +671,10 @@ transform cost several-fold (this mistake was made twice).
 - Equal peaks are not equal loudness. Alternating takes are matched in
   `_match_takes` at five points of the soft/hard blend. Do not compare
   only the ends, a closed hat was 2 dB off halfway.
+- Peaky noise (hats, shaker, swish, tambourine) is leveled against the
+  source's peak. Resampling moves the rendered peak on every hit.
+- Machine layers can pin `take=0`. Tried and rejected for the rest:
+  polarity alignment of layers and a soft-clipped 808 clap.
 - `_touch` darkens light strokes and leaves full force untouched. It
   avoids np.convolve and np.linalg.norm because they wake the BLAS thread
   pool. That turned 1.5 ms renders into 15 ms ones.

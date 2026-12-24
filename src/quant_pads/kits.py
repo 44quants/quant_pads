@@ -94,7 +94,7 @@ KITS = [
     kit("BOOM BAP", (76, 19, 51), [
         voice("CRASH", s.cymbal_acoustic, tune=0.78,
               decay=0.53, gain=0.32),
-        hit("TAMB", "tamb", tune=0.78, gain=0.45),
+        hit("TAMB", "tamb", tune=0.78, gain=0.48),
         hit("STICK", "stick", tune=0.79, gain=1.08),
         dusty("CLAP", "clap", tune=0.83, decay=0.89, gain=0.86),
     ], [
@@ -107,7 +107,7 @@ KITS = [
         *hats(0.74, 0.63)),
 
     kit("PERCUSSION", (9, 75, 29), [
-        hit("TAMB", "tamb", pan=0.35, gain=0.50),
+        hit("TAMB", "tamb", pan=0.35, gain=0.54),
         hit("BELL", "bell", tune=0.79, pan=0.63, gain=0.7),
         hit("CLAVE", "clave", gain=1.05),
         hit("CLAP", "clap", tune=0.94, decay=0.77),
@@ -115,15 +115,15 @@ KITS = [
              (0.97, 0.66, 0.69, 0.76)),
         hit("BASS", "cajon", tune=0.88, gain=1.07),
         hit("SLAP", "slap", decay=0.86, gain=1.17),
-        hit("SHAKE", "shaker", gain=0.85),
-        hit("SWISH", "swish", tune=0.93, gain=0.6)),
+        hit("SHAKE", "shaker", gain=0.92),
+        hit("SWISH", "swish", tune=0.93, gain=0.63)),
 
     kit("ELECTRO", (5, 65, 87), [
         voice("CYM", s.cymbal_acoustic, plate=1, tune=1.18, decay=0.58, gain=0.39),
         hit("BELL", "bell", tune=1.24, decay=0.53, gain=0.68),
         layer("ZAP", "stick", s.zap, 0.51, pitch=0.24, gain=0.49),
         hit("CLAP", "clap", tune=1.3, decay=0.58),
-    ], [layer(f"FX{i+1}", "muted", s.blip, 0.72, pitch=pitch, rate=pitch*2,
+    ], [layer(f"FX{i+1}", "muted", s.blip, 0.72, take=0, pitch=pitch, rate=pitch*2,
               gain=gain, pan=0.32 + i*0.12)
         for i, (pitch, gain) in enumerate(((0.74, 0.51), (0.56, 0.53), (0.37, 0.57), (0.28, 0.6)))],
         layer("KICK", "cajon", s.punch, 0.51, tune=1.13, sweep=4.2, decay=0.62, drive=0.71, gain=0.73),
@@ -131,8 +131,8 @@ KITS = [
         *hats(1.18, 0.66, 0.98, 0.49)),
 
     kit("HOUSE", (35, 18, 95), metals(1.02, 0.88, plate=1) + [
-        hit("SHAKE", "shaker", pan=0.36, gain=0.84),
-        hit("TAMB", "tamb", pan=0.67, gain=0.47),
+        hit("SHAKE", "shaker", pan=0.36, gain=0.91),
+        hit("TAMB", "tamb", pan=0.67, gain=0.5),
     ], [
         hit("HI", "quinto", pan=0.35, decay=0.73, gain=0.62),
         hit("LOW", "conga", pan=0.62, decay=0.87, gain=0.64),
@@ -147,7 +147,7 @@ KITS = [
               (2/3, 0.56123, 0.5, 0.62996), (0.39, 0.36, 0.35, 0.38), decay=0.89),
         fills("D4 C4 A3 G3", "marimba marimba marimba marimba",
               (0.56123, 0.5, 0.42045, 0.37458), (0.38, 0.37, 0.35, 0.34), decay=0.69),
-        layer("KICK", "cajon", s.punch, 0.75, tune=1.234, sweep=3.5, decay=0.54, drive=0.08, gain=0.81),
+        layer("KICK", "cajon", s.punch, 0.75, take=0, tune=1.234, sweep=3.5, decay=0.54, drive=0.08, gain=0.81),
         hit("POP", "muted", tune=1.14, decay=0.74, gain=1.26),
         hit("TICK", "clave", tune=1.26, gain=1.06),
         hit("DING", "high", gain=0.38)),

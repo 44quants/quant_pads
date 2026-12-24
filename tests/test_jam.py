@@ -849,11 +849,22 @@ class TouchTest(unittest.TestCase):
                     continue  # the synthesized body varies on purpose
                 for v in (0.35, 0.6, 1):
                     levels = []
-                    for _ in range(8):
+                    for _ in range(16):
                         x = pad["fn"](v, **pad["kw"])
                         levels.append(synth._loudness(x) + 20*np.log10(np.abs(x).max()))
                     gap = abs(np.mean(levels[::2]) - np.mean(levels[1::2]))
                     self.assertLess(gap, 1.5, (kit["name"], pad["label"], v))
+
+    def test_machine_voices_hold_one_take(self):
+        pads = [p for kit in kits.KITS for p in kit["pads"][:12] if "take" in p["kw"]]
+        self.assertEqual(len(pads), 5)
+        for pad in pads:
+            levels = []
+            for _ in range(24):
+                x = pad["fn"](1, **pad["kw"])
+                levels.append(synth._loudness(x) + 20*np.log10(np.abs(x).max()))
+            gap = abs(np.mean(levels[::2]) - np.mean(levels[1::2]))
+            self.assertLess(gap, 0.6, pad["label"])
 
     def test_light_strokes_are_darker(self):
         def bright(sample, v):
