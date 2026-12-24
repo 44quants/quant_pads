@@ -78,6 +78,43 @@ def fake_mpv(props):
                 os.unlink(path)
 
 
+class MpvReplyTest(unittest.TestCase):
+    @mock.patch.object(mpris, "_mpv_query", return_value={})
+    def test_missing_pid_never_matches_failed_probe(self, query):
+        for pid in (None, 0, -1):
+            self.assertIsNone(mpris._mpv_sock(pid))
+        query.assert_not_called()
+
+    @mock.patch.object(mpris.socket, "socket")
+    def test_event_does_not_count_as_property_reply(self, connect):
+        sock = connect.return_value
+        sock.__enter__.return_value = sock
+        sock.recv.side_effect = [
+            b'{"event":"pause"}\n{"request_id":1,"error":"success","data":true}\n',
+            b'{"request_id":0,"error":"succ', b'ess","data":12}\n']
+        self.assertEqual(mpris._mpv_query("fake", "time-pos", "pause"),
+                         {"time-pos": 12, "pause": True})
+
+    @mock.patch.object(mpris, "_mpv_sock", return_value="fake")
+    @mock.patch.object(mpris, "_stream_pid", return_value=123)
+    @mock.patch.object(mpris.socket, "socket")
+    def test_command_ack_can_span_reads(self, connect, pid, path):
+        sock = connect.return_value
+        sock.__enter__.return_value = sock
+        sock.recv.side_effect = [
+            b'{"event":"pause"}\n', b'{"request_id":0,', b'"error":"success"}\n']
+        self.assertTrue(mpris.stream_command("stream:mpv", ["cycle", "pause"]))
+        sock.sendall.assert_called_once()
+
+    @mock.patch.object(mpris.socket, "socket")
+    def test_timeout_closes_socket(self, connect):
+        sock = connect.return_value
+        sock.__enter__.return_value = sock
+        sock.recv.side_effect = TimeoutError()
+        self.assertEqual(mpris._mpv_query("fake", "pid"), {})
+        sock.__exit__.assert_called_once()
+
+
 class DrumStreamTest(unittest.TestCase):
     def test_only_our_pw_cat_stream_is_excluded(self):
         rows = [{"properties": {"application.name": "pw-cat", "node.name": name}}

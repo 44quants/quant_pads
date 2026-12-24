@@ -301,8 +301,8 @@ def _stream_argv(pid: int | None) -> list:
     if not pid:
         return []
     try:
-        return [a for a in open(f"/proc/{pid}/cmdline", "rb").read()
-                .decode("utf-8", "replace").split("\0") if a]
+        with open(f"/proc/{pid}/cmdline", "rb") as stream:
+            return [a for a in stream.read().decode("utf-8", "replace").split("\0") if a]
     except OSError:
         return []
 
@@ -318,37 +318,47 @@ def _stream_path(pid: int | None) -> str | None:
 _MPV_SOCK = "/tmp/mpvsocket"
 
 
-def _mpv_query(path: str, *props: str) -> dict:
-    """{prop: value} from one mpv JSON-IPC exchange; {} on any
-    failure. mpv answers each 'get_property' line with a
-    request_id-matched reply."""
+def _mpv_exchange(path: str, commands: list[list]) -> dict[int, dict]:
+    """Collect complete, matching JSON replies. Events can arrive between them."""
+    requests = b"".join(
+        json.dumps({"command": cmd, "request_id": i}).encode() + b"\n"
+        for i, cmd in enumerate(commands))
+    replies = {}
+    deadline = time.monotonic() + 0.5
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(0.5)
-        s.connect(path)
-        s.sendall(b"".join(
-            json.dumps({"command": ["get_property", p],
-                        "request_id": i}).encode() + b"\n"
-            for i, p in enumerate(props)))
-        data = b""
-        while data.count(b"\n") < len(props):
-            chunk = s.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-        s.close()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.5)
+            sock.connect(path)
+            sock.sendall(requests)
+            pending = b""
+            while len(replies) < len(commands):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or len(pending) > 65536:
+                    break
+                sock.settimeout(remaining)
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                *lines, pending = (pending + chunk).split(b"\n")
+                for line in lines:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(reply, dict) or "error" not in reply:
+                        continue
+                    idx = reply.get("request_id")
+                    if type(idx) is int and 0 <= idx < len(commands):
+                        replies[idx] = reply
     except OSError:
-        return {}
-    out = {}
-    for line in data.splitlines():
-        try:
-            r = json.loads(line)
-        except ValueError:
-            continue
-        i = r.get("request_id", -1)
-        if r.get("error") == "success" and 0 <= i < len(props):
-            out[props[i]] = r.get("data")
-    return out
+        pass
+    return replies
+
+
+def _mpv_query(path: str, *props: str) -> dict:
+    replies = _mpv_exchange(path, [["get_property", p] for p in props])
+    return {props[i]: r.get("data") for i, r in replies.items()
+            if r["error"] == "success"}
 
 
 def _mpv_sock(pid: int | None) -> str | None:
@@ -356,6 +366,8 @@ def _mpv_sock(pid: int | None) -> str | None:
     argv when the launcher set one, else the mpv.conf convention
     /tmp/mpvsocket — verified by the instance's own 'pid' property so
     a stale or foreign socket can't impersonate it."""
+    if pid is None or pid <= 0:
+        return None
     cands = [a.split("=", 1)[1] for a in _stream_argv(pid)
              if a.startswith("--input-ipc-server=")]
     for path in cands + [_MPV_SOCK]:
@@ -402,16 +414,7 @@ def stream_command(name: str, cmd: list) -> bool:
     path = _mpv_sock(_stream_pid(name))
     if not path:
         return False
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(0.5)
-        s.connect(path)
-        s.sendall(json.dumps({"command": cmd}).encode() + b"\n")
-        r = json.loads(s.recv(4096).split(b"\n")[0])
-        s.close()
-        return r.get("error") == "success"
-    except (OSError, ValueError):
-        return False
+    return _mpv_exchange(path, [cmd]).get(0, {}).get("error") == "success"
 
 
 def _ffprobe(path: str) -> float:
