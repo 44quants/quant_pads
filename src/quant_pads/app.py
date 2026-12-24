@@ -1845,8 +1845,8 @@ class App:
                     labels.append(lab)
             if not labels:
                 console.draw(c, "idle", t)
-                ui.label(c, 98, 13, 155, f"WORKSPACE {ws}", self.font)
-                ui.label(c, 98, 39, 155, "No windows yet", f)
+                ui.label(c, 104, 13, 150, f"WORKSPACE {ws}", self.font)
+                ui.label(c, 104, 39, 150, "No windows yet", f)
                 return
             # Keep all seven rows for a busy workspace. Use spare space
             # for a title and larger type when there are fewer windows.
@@ -1899,7 +1899,7 @@ class App:
         for i, (icon, a, b) in enumerate((
             ("grp", "A-H  Monitor", "REC  Dictate"),
             ("jog", "Jog  Cycle", "Push Close"),
-            ("info", "Hold SHIFT", "Show help"),
+            ("full", "ENTER Full", "ERASE x3 VRAM"),
             ("lock", "0%   Lock", "100% Unlock"),
         )):
             y = y0 + 1 + i * 9
@@ -1923,9 +1923,11 @@ class App:
         elif kind == "lock":
             c.frame_rect(x + 2, y, 4, 4)
             c.fill_rect(x + 1, y + 3, 6, 5)
-        elif kind == "info":
+        elif kind == "full":
             c.frame_rect(x, y, 8, 8)
-            c.text(x + 3, y + 1, "i", self.font_s)
+            for d in (2, 3):       # gaps leave four corner brackets
+                c.fill_rect(x, y + d + 1, 8, 1, False)
+                c.fill_rect(x + d + 1, y, 1, 8, False)
 
     def _draw_splash(self, left: lcd.Canvas, right: lcd.Canvas,
                      t: float) -> None:

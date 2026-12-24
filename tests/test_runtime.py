@@ -186,7 +186,7 @@ class LoopTest(unittest.TestCase):
         write = self.dev._write
         def strike(data):
             if len(self.dev.sent) == 3:
-                self.a._jam._flash[5] = 1
+                self.a._jam._flash[5] = 1, app.time.monotonic()
                 self.a._jam.on_hit()
                 self.a._wake.set()
             return write(data)
@@ -194,6 +194,21 @@ class LoopTest(unittest.TestCase):
         self.dev.send_display(0, bytes(2048))
         self.assertEqual([d[0] for d in self.dev.sent],
                          [0xe0]*4 + [0x80] + [0xe0]*4)
+
+    def test_flash_starts_white_and_cools_into_the_kit_color(self):
+        j = self.a._jam
+        color = app.jam.kits.KITS[0]["color"]
+        shades = []
+        with mock.patch.object(app.jam.time, "monotonic") as now:
+            j._flash[7] = 1.0, 50
+            for elapsed in (0, 0.1, 5):
+                now.return_value = 50 + elapsed
+                j.update_pads()
+                shades.append(tuple(self.dev._pad_leds[21:24]))
+                self.assertEqual(j._flash[7], (1.0, 50))  # painting never edits it
+        self.assertGreater(min(shades[0]), min(shades[1]) + 40)
+        self.assertEqual(max(shades[1]), shades[1][color.index(max(color))])
+        self.assertLess(max(shades[2]), max(shades[1]))
 
     def test_leds_come_before_screens(self):
         self.a._frame()

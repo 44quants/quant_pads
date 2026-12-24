@@ -20,7 +20,7 @@ def kit(name, color, accents, fills, kick, snare, closed, opened):
 # Static gains calibrated across takes at FixVel and all three DynVel
 # layers. Compare the first 400 ms with K-weighting after pan and tanh.
 # Keep the backbeat forward and leave space for repeated hats and fills.
-def hats(tune, length, closed_gain=0.74, open_gain=0.41):
+def hats(tune, length, closed_gain=0.84, open_gain=0.43):
     return [
         voice(label, s.hat_acoustic, tune=tune, decay=length,
               pan=0.58, gain=gain, open_hat=opened)
@@ -76,7 +76,7 @@ KITS = [
         layer("KICK", "cajon", s.kick_909, 0.52, click=1.18, decay=0.88, drive=0.57, gain=0.53),
         layer("SNARE", "tight", s.backbeat, 1.1, tune=1.11, spread=0.12,
               snappy=0.77, decay=0.82, drive=0.64, gain=0.84),
-        *hats(1.13, 0.77, 0.81, 0.44)),
+        *hats(1.13, 0.77, 0.94, 0.47)),
 
     kit("BOX-8", (90, 20, 4), [
         voice("CYM", s.cymbal_acoustic, pan=0.35, gain=0.32, decay=0.8),
@@ -95,7 +95,7 @@ KITS = [
         voice("CRASH", s.cymbal_acoustic, tune=0.78,
               decay=0.53, gain=0.32),
         hit("TAMB", "tamb", tune=0.78, gain=0.45),
-        hit("STICK", "stick", tune=0.79, gain=0.95),
+        hit("STICK", "stick", tune=0.79, gain=1.08),
         dusty("CLAP", "clap", tune=0.83, decay=0.89, gain=0.86),
     ], [
         dusty("TOM", "rack", tune=1.09, decay=0.57, gain=0.61),
@@ -112,11 +112,11 @@ KITS = [
         hit("CLAVE", "clave", gain=1.05),
         hit("CLAP", "clap", tune=0.94, decay=0.77),
     ], fills("BONGO QUIN CONGA TUMBA", "bongo quinto conga tumba", (1, 1, 1, 1),
-             (0.95, 0.56, 0.66, 0.7)),
-        hit("BASS", "cajon", tune=0.88),
-        hit("SLAP", "slap", decay=0.86),
-        hit("SHAKE", "shaker", gain=0.75),
-        hit("SWISH", "swish", tune=0.93, gain=0.52)),
+             (0.97, 0.66, 0.69, 0.76)),
+        hit("BASS", "cajon", tune=0.88, gain=1.07),
+        hit("SLAP", "slap", decay=0.86, gain=1.17),
+        hit("SHAKE", "shaker", gain=0.85),
+        hit("SWISH", "swish", tune=0.93, gain=0.6)),
 
     kit("ELECTRO", (5, 65, 87), [
         voice("CYM", s.cymbal_acoustic, plate=1, tune=1.18, decay=0.58, gain=0.39),
@@ -128,13 +128,13 @@ KITS = [
         for i, (pitch, gain) in enumerate(((0.74, 0.51), (0.56, 0.53), (0.37, 0.57), (0.28, 0.6)))],
         layer("KICK", "cajon", s.punch, 0.51, tune=1.13, sweep=4.2, decay=0.62, drive=0.71, gain=0.73),
         layer("SNARE", "snare", s.snare_808, 0.86, tune=1.23, tone=0.35, snappy=0.92, decay=0.67, gain=1.1),
-        *hats(1.18, 0.66, 0.85, 0.46)),
+        *hats(1.18, 0.66, 0.98, 0.49)),
 
     kit("HOUSE", (35, 18, 95), metals(1.02, 0.88, plate=1) + [
-        hit("SHAKE", "shaker", pan=0.36, gain=0.74),
+        hit("SHAKE", "shaker", pan=0.36, gain=0.84),
         hit("TAMB", "tamb", pan=0.67, gain=0.47),
     ], [
-        hit("HI", "quinto", pan=0.35, decay=0.73, gain=0.53),
+        hit("HI", "quinto", pan=0.35, decay=0.73, gain=0.62),
         hit("LOW", "conga", pan=0.62, decay=0.87, gain=0.64),
         hit("RIM", "rim", tune=0.94),
         hit("CLAP", "clap", decay=1.14),
@@ -148,7 +148,7 @@ KITS = [
         fills("D4 C4 A3 G3", "marimba marimba marimba marimba",
               (0.56123, 0.5, 0.42045, 0.37458), (0.38, 0.37, 0.35, 0.34), decay=0.69),
         layer("KICK", "cajon", s.punch, 0.75, tune=1.234, sweep=3.5, decay=0.54, drive=0.08, gain=0.81),
-        hit("POP", "muted", tune=1.14, decay=0.74, gain=1.14),
+        hit("POP", "muted", tune=1.14, decay=0.74, gain=1.26),
         hit("TICK", "clave", tune=1.26, gain=1.06),
         hit("DING", "high", gain=0.38)),
 ]

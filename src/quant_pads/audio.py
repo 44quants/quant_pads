@@ -534,8 +534,8 @@ class AudioMode:
         meta = self._meta
         if not meta:
             console.draw(c, "idle", t, "standby")
-            ui.label(c, 96, 13, 158, "NO PLAYER", self.font)
-            ui.label(c, 96, 39, 158, "Start a track", f)
+            ui.label(c, 104, 13, 150, "NO PLAYER", self.font)
+            ui.label(c, 104, 39, 150, "Start a track", f)
             return
         elapsed = max(0, t - getattr(self, "_scroll_at", 0))
         self._marquee(c, 4, 4, lcd.WIDTH - 8,

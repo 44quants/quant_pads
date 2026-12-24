@@ -60,7 +60,8 @@ def draw(c, f, sample, now):
     if len(gpus) == 1:
         for x, name, rate in ((2, "NET", sample.net_rate), (130, "DSK", sample.disk_rate)):
             c.text(x, 38, name, f)
-            ui.label(c, x+31, 38, 92, _rate(rate), f, "right")
+            ui.label(c, x+31, 38, 90, _rate(rate), f, "right")
+        c.fill_rect(127, 36, 1, 12)
     for i, gpu in enumerate(visible):
         x = 2 + i%cols * 128
         y = 14 + (2*(i//cols)+1)*38//(2*rows) - 4

@@ -664,22 +664,67 @@ _FRAMES = np.arange(max(map(len, _METALS.values())), dtype=np.float64)
 _takes = {}
 
 
+def _loudness(x) -> float:
+    """Rough K-weighted level of the first 400 ms at unit peak, in dB."""
+    n = 32768
+    head = x[:int(0.4 * SR)] / np.max(np.abs(x))
+    weight = np.interp(np.fft.rfftfreq(n, 1 / SR), [0, 30, 60, 1000, 2000, 4000],
+                       [0, 0.2, 0.7, 1, 1.35, 1.55])
+    return 10 * np.log10(np.sum(np.abs(np.fft.rfft(head, n) * weight) ** 2))
+
+
+def _accent(velocity: float) -> float:
+    """How much of the hard take a stroke gets, from ghost to accent."""
+    t = min(1.0, max(0.0, (velocity - 0.25) / 0.70))
+    return t * t * (3 - 2 * t)
+
+
 def _blend(soft, hard, velocity):
     """Crossfade one matched pair of takes between ghost and accent."""
-    t = min(1.0, max(0.0, (velocity - 0.25) / 0.70))
-    if t == 0:
+    mix = _accent(velocity)
+    if mix == 0:
         return soft
-    if t == 1:
+    if mix == 1:
         return hard
     # Some drum takes have different natural tail lengths.
-    mix = t * t * (3 - 2 * t)
     out = np.zeros(max(len(soft), len(hard)))
     out[:len(soft)] = soft * (1 - mix)
     out[:len(hard)] += hard * mix
     return out
 
 
+_MIXES = np.linspace(0, 1, 5)
+
+
+def _match_takes(bank) -> dict:
+    """Gain per take that brings an alternating pair down to its quieter one.
+
+    Peaks say little about loudness. Equal strokes on a closed hat came out
+    2.4 dB apart and on a quinto 3.2 dB, so a steady roll limped. Halfway
+    between soft and hard the peaks add up differently again, so each pair
+    is matched at five points along the blend.
+    """
+    levels = {}
+    for key in bank:
+        name, take = key[:-1], int(key[-1])
+        if take < 2 and name + "1" in bank:
+            hard = bank.get(name + str(take + 2), bank[key])
+            size = min(len(bank[key]), len(hard), int(0.4 * SR))
+            levels[key] = np.array([_loudness(bank[key][:size] * (1 - mix) + hard[:size] * mix)
+                                    for mix in _MIXES])
+    return {key: 10 ** ((np.minimum(level, levels[key[:-1] + str(1 - int(key[-1]))])
+                         - level) / 20) for key, level in levels.items()}
+
+
+_TRIMS = _match_takes(_METALS)
+
+
+def _pair_gain(name: str, take: int, mix: float) -> float:
+    return float(np.interp(mix, _MIXES, _TRIMS[name + str(take)]))
+
+
 def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.ndarray:
+    level = 1.0
     if plate is None:
         take = _takes.get(kind, 0)
         _takes[kind] = 1 - take
@@ -687,6 +732,7 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
         # even on ghost notes so a lighter attack retains its sustain.
         blend = 0.75 + 0.25 * v if kind == "open" else v
         source = _blend(_METALS[kind + str(take)], _METALS[kind + str(take + 2)], blend)
+        level = _pair_gain(kind, take, _accent(blend))
     else:
         # Keep the instrument's pitch consistent throughout a ride pattern.
         # Blend stick dynamics on the same physical plate.
@@ -713,7 +759,11 @@ def _bronze(kind: str, v: float, tune: float, decay: float, plate=None) -> np.nd
     if decay < 1:
         fade = min(length // 2, SR // 40)
         out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32) ** 2
-    return _trim(_norm(out, 0.54 + 0.28 * v))
+    if kind in ("closed", "open"):
+        # Resampling clips a hat's narrow peak differently on every hit.
+        # Normalizing to that peak turned pitch scatter into level scatter.
+        level *= np.max(np.abs(out)) / np.max(np.abs(source))
+    return _trim(_norm(out, (0.54 + 0.28 * v) * level))
 
 
 def cymbal_acoustic(v: float, tune: float = 1, decay: float = 1,
@@ -935,16 +985,55 @@ with np.load(Path(__file__).with_name("drums.npz")) as _bank:
     _DRUMS = {key: _bank[key].astype(np.float64) / 32767 for key in _bank}
 
 
+def _prompt(x):
+    """Skip a slow swell. The shaker spoke 20 ms after the pad and the
+    swish 45 ms, late enough to drag any groove played on them."""
+    rise = int(np.argmax(np.abs(x) >= np.max(np.abs(x)) / 2))
+    x = x[max(0, rise - int(0.005 * SR)):].copy()
+    fade = int(0.003 * SR)
+    x[:fade] *= 0.5 - 0.5 * np.cos(np.pi * np.arange(fade) / fade)
+    return x
+
+
+for _key in _DRUMS:
+    if _key[:-1] in ("shaker", "swish"):
+        _DRUMS[_key] = _prompt(_DRUMS[_key])
+_TRIMS.update(_match_takes(_DRUMS))
+
+# Light strokes excite fewer overtones. Most of the bank holds one dynamic
+# per instrument, so without this a ghost note is just a quiet accent.
+def _touch(x: np.ndarray, v: float) -> np.ndarray:
+    """Darken light strokes. Full force leaves the recording untouched.
+
+    Slices instead of np.convolve and np.linalg.norm: BLAS wakes its thread
+    pool for those, which turned 1.5 ms renders into 15 ms ones.
+    """
+    dark = 0.8 * (1 - v) * float(_rng.uniform(0.85, 1.15))
+    if dark < 0.01 or len(x) < 16:
+        return x
+    soft = x
+    for gap in (1, 2, 3):  # [1 2 1]/4, widening
+        y = soft * 0.5
+        y[gap:] += soft[:-gap] * 0.25
+        y[:-gap] += soft[gap:] * 0.25
+        soft = y
+    soft = x + dark * (soft - x)
+    energy = float(np.square(soft).sum())
+    return soft * float(np.sqrt(np.square(x).sum() / max(1e-9, energy)))
+
+
 def recorded(v: float, sample: str = "snare", tune: float = 1,
              decay: float = 1, drive: float = 0, attack: float = 0.5,
              soft: bool = False, **_: float) -> np.ndarray:
     """VCSL drum hits. Four-take instruments alternate within each dynamic."""
+    level = 1.0
     if sample in ("marimba", "high", "bell", "clave", "tamb"):
         source = _blend(_DRUMS[sample + "0"], _DRUMS[sample + "1"], v)
     else:
         take = _takes.get(sample, 0)
         _takes[sample] = 1 - take
         source = _DRUMS[sample + str(take)]
+        level = _pair_gain(sample, take, 0 if soft else _accent(v))
         if not soft and sample + "2" in _DRUMS:
             source = _blend(source, _DRUMS[sample + str(take + 2)], v)
     scatter = 0.001 if sample in ("marimba", "high") else 0.006
@@ -956,9 +1045,13 @@ def recorded(v: float, sample: str = "snare", tune: float = 1,
         out *= np.exp(positions * (1 - 1 / decay) * (4 / len(source)))
     if attack != 0.5:
         out *= 1 + (attack - 0.5) * exp_decay(n, 6)
+    peak = np.max(np.abs(out))
+    out = _touch(out, min(1.0, v))
+    # Darker is not louder. Undo what peak normalization would add.
+    level = min(level * np.max(np.abs(out)) / peak, 1.0)
     if drive:
         out = np.tanh(out * (1 + drive))
-    return _trim(_norm(out, 0.68 + 0.26 * v))
+    return _trim(_norm(out, (0.68 + 0.26 * v) * level))
 
 
 def layered(v: float, sample: str = "bass", body=kick_808,

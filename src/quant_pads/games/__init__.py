@@ -329,7 +329,7 @@ class GamesMode:
         game = self._game
         if self._state == "setup" or game is None:
             self._host(c, t, "wink" if t % 4 < 0.5 else "")
-            ui.label(c, 96, 2, 158, "AB,EF  Pick game", f, "center")
+            ui.label(c, 96, 2, 158, "A B E F   Game", f, "center")
             fixed = getattr(cls, "PLAYERS_MIN", 1) == getattr(cls, "PLAYERS_MAX", 4)
             count = f"{cls.PLAYERS_MIN} players only" if fixed else f"JOG   Players  {self._players}"
             ui.label(c, 96, 16, 158, count, f, "center")
@@ -376,7 +376,7 @@ class GamesMode:
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
-                [("AB,EF", "Pick a game"), ("JOG", "Players / start"),
+                [("A B E F", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
         if not half and self._state == "running":
             rows.insert(2, ("JOG", "System volume"))

@@ -150,12 +150,11 @@ class PanelTest(unittest.TestCase):
     def test_jam_peek_legends(self):
         j = jam.JamMode(DEV, SMALL, BIG)
         j._last_hit_pad = 0
-        j._flash[0] = 1
         for active in (False, True):
             c = CheckedCanvas()
             j.draw_info(c, 0)
-            self.assertEqual(c.labels[:8], ["Reset 1", "Tune", "Reset 2", "Decay",
-                                            "Reset 3", "Attack", "Reset 4", "Snappy"])
+            self.assertEqual(c.labels[:8], ["Reset", "Tune", "Reset", "Decay",
+                                            "Reset", "Attack", "Reset", "Snappy"])
             self.assertEqual(c.labels[8:], [
                 "Pad 13 stays selected" if active else "A-H pick a kit. Hit a pad.",
                 "Shape sound with knobs 1-6", "Button above resets its knob",
@@ -163,9 +162,9 @@ class PanelTest(unittest.TestCase):
             self.assertFalse(any("~" in label for label in c.labels))
             c = CheckedCanvas()
             j.draw_info(c, 1)
-            self.assertEqual(c.labels[:4], ["Reset 5", "Drive", "Reset 6", "Pan"])
+            self.assertEqual(c.labels[:4], ["Reset", "Drive", "Reset", "Pan"])
             self.assertEqual(c.labels[4:8], ["Master", "Gain", "Unpin", "Dim/Lk"]
-                             if active else ["Gain", "Master", "Pin pad", "Dim/Lk"])
+                             if active else ["Gain", "Master", "Pin", "Dim/Lk"])
             self.assertFalse(any("~" in label for label in c.labels))
             self.assertIn("Turn 7 for pad volume" if active else "Press 7 for pad volume",
                           c.labels)
@@ -174,6 +173,29 @@ class PanelTest(unittest.TestCase):
             j.on_button("display8", True)
             j.on_button("display7", True)
             j.on_encoder(7, -12 * jam.KNOB_TICKS)
+
+    def test_jam_names_the_last_voice(self):
+        j = jam.JamMode(DEV, SMALL, BIG)
+        j._last_hit_pad, j._last_vel = 12, 0.5
+        c = CheckedCanvas()
+        j.draw_left(c, 0)
+        self.assertIn("P1 KICK", c.labels)
+        self.assertIn("+0.0dB", c.labels)
+        for idx, kit in enumerate(kits.KITS):
+            j._kit = idx
+            for pad in range(16):
+                j._pinned = pad
+                c = CheckedCanvas()
+                j.draw_left(c, 0)
+                self.assertFalse(any("~" in label for label in c.labels), kit["name"])
+
+    def test_no_label_is_cut_in_game_setup(self):
+        for slot in games.GAMES:
+            m = games.GamesMode(DEV, SMALL, BIG)
+            m._slot = slot
+            c = CheckedCanvas()
+            m.draw_right(c, 1)
+            self.assertFalse(any("~" in label for label in c.labels), c.labels)
 
     def test_jam_reset_prompts(self):
         j = jam.JamMode(DEV, SMALL, BIG)

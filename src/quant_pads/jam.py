@@ -71,6 +71,7 @@ KNOB_IDLE = 0.18
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.5
 FLASH_FADE = 0.166      # seconds for a hit flash to fall to 1/e
+SPARK_FADE = 0.035      # its white core, so a repeated hit always pops
 
 
 class _Strike:
@@ -134,8 +135,10 @@ class JamMode:
         self.engine = engine.Engine(lookahead=0.0)
         self._kit = kits.DEFAULT_KIT
         self._pst = [_PadState() for _ in range(16)]
-        self._flash = [0.0] * 16
-        self._faded_at = time.monotonic()
+        # (velocity, strike time) per pad. The glow is derived when painting:
+        # fading it in place could overwrite a strike landing meanwhile.
+        self._flash = [(0.0, 0.0)] * 16
+        self._last_vel = 0.0
         self.on_hit = lambda: None   # wakes the display loop
         self._vol_acc = 0.0
         self._turns = {}
@@ -238,7 +241,8 @@ class JamMode:
         if st.strike is not None:
             st.strike.observe(p, now)
             if now <= st.strike.deadline:
-                self._flash[idx] = max(0.25, st.strike.velocity)
+                self._last_vel = st.strike.velocity
+                self._flash[idx] = self._last_vel, self._flash[idx][1]
             st.strike = None
         st.pressure = p
         prev_p = self._prev_p[idx]
@@ -677,7 +681,8 @@ class JamMode:
         self.engine.trigger(lambda v, f=fn, k=kw: f(v, **k),
                             strike.resolve if strike else vel, idx, spec["group"], pan,
                             self._gains[self._kit][idx], when)
-        self._flash[idx] = max(0.25, vel)
+        self._last_vel = vel
+        self._flash[idx] = vel, time.monotonic()
         self._last_hit_pad = idx
         self.on_hit()
 
@@ -688,26 +693,23 @@ class JamMode:
             steps = round(self._vol_acc)
             self._vol_acc -= steps  # keep the fraction for slow turns
             hypr.nudge_volume(steps)
-        # A strike wakes the loop early, so fade by time and not by tick.
-        mono = time.monotonic()
-        fade = math.exp(-max(0.0, mono - self._faded_at) / FLASH_FADE)
-        self._faded_at = mono
-        for i in range(16):
-            self._flash[i] *= fade
 
     # -- LEDs -------------------------------------------------------------------
 
+    def _glow(self, pad: int, fade: float = FLASH_FADE) -> float:
+        vel, struck = self._flash[pad]
+        return max(0.25, vel) * math.exp((struck - time.monotonic()) / fade) if vel else 0.0
+
     def update_pads(self) -> None:
+        """A strike starts white hot and cools through the kit color."""
+        color = kits.KITS[self._kit]["color"]
+        full = maschine.LED_MAX / max(color)
         for i in range(16):
-            fam = kits.FAMILY_COLOR[kits.FAMILY[i]]
-            r, g, b = (c * GUIDE_DIM for c in fam)
-            if self._flash[i] > 0.02:
-                kc = kits.KITS[self._kit]["color"]
-                f = self._flash[i]
-                r = r * (1 - f) + kc[0] * f
-                g = g * (1 - f) + kc[1] * f
-                b = b * (1 - f) + kc[2] * f
-            self.dev.set_pad_rgb(i, r, g, b)
+            rest = kits.FAMILY_COLOR[kits.FAMILY[i]]
+            glow, spark = self._glow(i), 90 * self._glow(i, SPARK_FADE)
+            self.dev.set_pad_rgb(i, *(
+                r * GUIDE_DIM * (1 - glow) + k * full * glow + spark
+                for r, k in zip(rest, color)))
 
     def update_groups(self) -> None:
         for gi in range(8):
@@ -739,14 +741,15 @@ class JamMode:
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
         f = self.font_s
         # The little pad map tracks both hands, including simultaneous hits.
-        for i, level in enumerate(self._flash):
+        # Squares burst to the size of the strike and shrink as it fades.
+        for i in range(16):
             x, y = 3 + i%4*15, 3 + i//4*15
-            if level > 0.15:
-                c.fill_rect(x, y, 12, 12)
-            else:
-                c.frame_rect(x, y, 12, 12)
-                if i == self._target():
-                    c.fill_rect(x+4, y+4, 4, 4)
+            c.frame_rect(x, y, 12, 12)
+            size = 2 * round(6 * min(1, self._glow(i) * 1.1))
+            if i == self._target():
+                size = max(4, size)
+            if size:
+                c.fill_rect(x + 6 - size//2, y + 6 - size//2, size, size)
         mode = "DYN" if self._padmode == "dyn" else "FIX"
         ui.badge(c, 68, 3, 54, f"KIT {chr(65+self._kit)}", f)
         bus = "PAD GAIN" if self._gain_mode else f"DRV {self._drive:.2f}x"
@@ -759,10 +762,12 @@ class JamMode:
         elif self._edit_text and time.monotonic() - self._edit_flash < 2:
             ui.badge(c, 68, 47, 186, self._edit_text, f)
         elif pad >= 0:
-            target = "PIN" if self._pinned >= 0 else "PAD"
+            target = "PIN" if self._pinned >= 0 else "P"
             db = self._gain_db[self._kit][pad]
-            ui.label(c, 69, 49, 184,
-                     f"{target} {maschine.PAD_LABELS[pad]:02d}  Gain {db:+.1f}dB", f)
+            ui.label(c, 69, 45, 116, f"{target}{maschine.PAD_LABELS[pad]} "
+                     f"{kits.pad_label(self._kit, pad)}", f)
+            ui.label(c, 187, 45, 66, f"{db:+.1f}dB", f, "right")
+            ui.meter(c, 69, 57, 184, 5, self._last_vel)
         else:
             c.text(69, 49, "Hold SHIFT for help", f)
 
@@ -802,7 +807,7 @@ class JamMode:
         kit = chr(65+self._kit)
         now = time.monotonic()
         if half == 0:
-            buttons = [f"Reset {i}" for i in range(1, 5)]
+            buttons = ["Reset"] * 4
             knobs = ["Tune", "Decay", "Attack", "Snappy"]
             reset = f"ERASE twice resets kit {kit}"
             if now < self._erase_until:
@@ -815,8 +820,8 @@ class JamMode:
                 reset,
             ]
         else:
-            buttons = ["Reset 5", "Reset 6", "Master" if self._gain_mode else "Gain",
-                       "Unpin" if self._pinned >= 0 else "Pin pad"]
+            buttons = ["Reset", "Reset", "Master" if self._gain_mode else "Gain",
+                       "Unpin" if self._pinned >= 0 else "Pin"]
             knobs = ["Drive", "Pan", "Gain" if self._gain_mode else "Master", "Dim/Lk"]
             lines = [
                 "Turn 7 for pad volume" if self._gain_mode else "Press 7 for pad volume",

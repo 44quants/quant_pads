@@ -839,6 +839,43 @@ class KnobEditTest(unittest.TestCase):
         self.assertGreater(j.engine.master, base)
 
 
+class TouchTest(unittest.TestCase):
+    """What a drummer hears between two strokes of the same roll."""
+
+    def test_alternating_takes_are_equally_loud(self):
+        for kit in kits.KITS:
+            for pad in kit["pads"][:12]:
+                if pad["fn"] is synth.layered:
+                    continue  # the synthesized body varies on purpose
+                for v in (0.35, 0.6, 1):
+                    levels = []
+                    for _ in range(8):
+                        x = pad["fn"](v, **pad["kw"])
+                        levels.append(synth._loudness(x) + 20*np.log10(np.abs(x).max()))
+                    gap = abs(np.mean(levels[::2]) - np.mean(levels[1::2]))
+                    self.assertLess(gap, 1.5, (kit["name"], pad["label"], v))
+
+    def test_light_strokes_are_darker(self):
+        def bright(sample, v):
+            x = np.concatenate([synth.recorded(v, sample)[:9600] for _ in range(2)])
+            power = np.abs(np.fft.rfft(x)) ** 2
+            return power[len(power)//4:].sum() / power.sum()
+        for sample in ("rim", "snare", "stick", "clap"):
+            soft, middle, hard = (bright(sample, v) for v in (0.2, 0.6, 1))
+            self.assertLess(soft, middle, sample)
+            self.assertLess(middle, hard, sample)
+
+    def test_full_force_keeps_the_recording(self):
+        x = np.random.default_rng(1).standard_normal(500)
+        self.assertIs(synth._touch(x, 1.0), x)
+
+    def test_shakers_answer_at_once(self):
+        for sample in ("shaker", "swish"):
+            for _ in range(2):
+                x = np.abs(synth.recorded(1, sample))
+                self.assertLess(np.argmax(x > x.max() / 2) / synth.SR, 0.012)
+
+
 class KitIntegrityTest(unittest.TestCase):
     def test_full_force_pad_balance(self):
         # Peak-normalized short ticks and sustained notes can sound
