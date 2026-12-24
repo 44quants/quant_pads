@@ -695,9 +695,6 @@ class App:
             self._look(LOOK_BUTTONS[name])
         if name == "control":
             if down:
-                # SHIFT+CONTROL reverses the cycle. The chord reads
-                # shift-first like any modifier, and shift_held()
-                # lags at most one report behind that press.
                 self._switch_mode(-1 if self.dev.shift_held() else 1)
             return
         if self._mode == "games":
@@ -727,20 +724,19 @@ class App:
                 self._jog_down = True
                 self._jog_dirty = time.time() - self._last_jog_at < 0.35
             else:
+                if not self._jog_down:
+                    return  # the press belonged to another mode or was cancelled
                 dirty = self._jog_dirty
                 self._jog_down = False
                 self._jog_mute_until = time.time() + 0.15
                 if not dirty:
                     try:
-                        if self.state.monitors and \
-                                not self.state.clients:
-                            # nothing left to close — with no UI apps
-                            # anywhere the click powers the machine off
-                            # (monitors empty would mean the poll itself
-                            # failed, not that nothing is running)
-                            print("jog click: no windows — power off",
-                                  file=sys.stderr, flush=True)
-                            hypr.shutdown()
+                        if not self.state.clients:
+                            # A stale or failed clients poll also looks empty.
+                            if self.state.monitors and hypr.confirm_no_clients():
+                                print("jog click: no windows — power off",
+                                      file=sys.stderr, flush=True)
+                                hypr.shutdown()
                             return
                         # anchor BEFORE close: by the time close_active
                         # returns, activewindow may already be cleared

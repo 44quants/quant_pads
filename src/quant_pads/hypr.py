@@ -173,6 +173,14 @@ def close_active() -> None:
     _repl("hl.dispatch(hl.dsp.window.close())")
 
 
+def confirm_no_clients() -> bool:
+    """Only an explicit empty list confirms the desktop is still empty."""
+    try:
+        return json.loads(_hyprctl("clients", "-j")) == []
+    except json.JSONDecodeError:
+        return False
+
+
 def shutdown() -> None:
     """Power the system off — 'omarchy system shutdown' detaches via
     systemd-run, shows the shutdown cover, closes apps, poweroffs."""

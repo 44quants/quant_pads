@@ -293,5 +293,63 @@ class DisplayRecoveryTest(unittest.TestCase):
         self.assertEqual(self.counts, [160, 160])
 
 
+class ControlReportTest(unittest.TestCase):
+    def setUp(self):
+        self.dev = make_dev()
+        a = self.a = app.App.__new__(app.App)
+        a.dev = self.dev
+        a._screens_off = a._jog_down = a._jog_dirty = False
+        a._last_jog_at = a._jog_mute_until = 0
+        a._mode = "control"
+        a.state = app.hypr.State(monitors=[object()])
+        self.dev.on_button = a._on_button
+        self.dev.on_encoder = a._on_encoder
+        self.dev.dispatch(button_report())
+        self.main = maschine.BUTTON_BITS["main"]
+
+    def test_shift_control_uses_current_report(self):
+        with patch.object(self.a, "_switch_mode") as switch:
+            self.dev.dispatch(button_report(maschine.BUTTON_BITS["shift"],
+                                            maschine.BUTTON_BITS["control"]))
+            switch.assert_called_once_with(-1)
+            self.dev.dispatch(button_report(maschine.BUTTON_BITS["shift"]))
+            self.dev.dispatch(button_report(maschine.BUTTON_BITS["control"]))
+            switch.assert_called_with(1)
+
+    @patch.object(app.hypr, "_hyprctl", return_value="[]")
+    @patch.object(app.hypr, "shutdown")
+    @patch.object(app.hypr, "close_active")
+    def test_unmatched_and_twisted_releases_do_nothing(self, close, shutdown, query):
+        self.a._on_button("main", False)
+        self.dev.dispatch(button_report(self.main))
+        release = bytearray(button_report())
+        release[8] = 1
+        self.dev.dispatch(release)
+        close.assert_not_called()
+        shutdown.assert_not_called()
+        query.assert_not_called()
+
+    @patch.object(app.hypr, "shutdown")
+    @patch.object(app.hypr, "close_active")
+    def test_power_off_requires_fresh_empty_client_list(self, close, shutdown):
+        for reply in ("", "broken", "{}", "null", '[{"pid":1}]', "[]"):
+            with patch.object(app.hypr, "_hyprctl", return_value=reply):
+                self.dev.dispatch(button_report(self.main))
+                self.dev.dispatch(button_report())
+            self.assertEqual(shutdown.call_count, int(reply == "[]"), reply)
+        close.assert_not_called()
+
+    @patch.object(app.hypr, "shutdown")
+    @patch.object(app.hypr, "close_active")
+    def test_clean_click_still_closes_once(self, close, shutdown):
+        self.a.state.clients = [object()]
+        with patch.object(self.a, "_active_win_key", return_value=(None, None)):
+            self.dev.dispatch(button_report(self.main))
+            self.dev.dispatch(button_report())
+            self.a._on_button("main", False)
+        close.assert_called_once_with()
+        shutdown.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

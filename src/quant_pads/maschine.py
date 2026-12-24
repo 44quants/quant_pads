@@ -195,16 +195,26 @@ class MaschineMK2:
 
     def _dispatch_buttons(self, buf: bytes) -> None:
         cur = bytes(buf[1:8])
+        release_main = False
         if cur != self._prev_buttons:
-            diff = int.from_bytes(cur, "little") ^ int.from_bytes(
-                self._prev_buttons, "little"
-            )
-            for bit in range(len(BUTTON_NAMES)):
-                if diff >> bit & 1:
-                    down = bool(int.from_bytes(cur, "little") >> bit & 1)
-                    self.on_button(BUTTON_NAMES[bit], down)
+            bits = int.from_bytes(cur, "little")
+            diff = bits ^ int.from_bytes(self._prev_buttons, "little")
+            # A chord can arrive in one report. Callbacks must see its SHIFT.
             self._prev_buttons = cur
+            for bit, name in enumerate(BUTTON_NAMES):
+                if diff >> bit & 1:
+                    down = bool(bits >> bit & 1)
+                    if name == "main" and not down:
+                        release_main = True
+                    else:
+                        self.on_button(name, down)
 
+        # A final twist in the release report must cancel click-to-close.
+        self._dispatch_encoders(buf)
+        if release_main:
+            self.on_button("main", False)
+
+    def _dispatch_encoders(self, buf: bytes) -> None:
         # jog wheel: low nibble wraps at 16
         jog = buf[8] & 0x0F
         # encoders 1..8: u16 LE, wraps at 1024
