@@ -694,6 +694,9 @@ transform cost several-fold (this mistake was made twice).
 - Three rules in the tracker are load-bearing: a better tempo must win
   for 3 s before it replaces the current one, an offbeat hat cannot turn
   the count around, and the count is held while the kick is away.
+- The snare outvotes the kick on where the beat falls (`SNARE`). Pickup
+  kicks and bass had two of the 24 tracks dancing half a beat off. Judge
+  phase by where the snare lands, bass onsets are syncopated.
 - `Spectrum.listener` gets the age of a hop, not a time. The capture
   thread uses time.monotonic() and the app uses clock.now(). An offline
   harness that patches both to the same value hides a mix-up.

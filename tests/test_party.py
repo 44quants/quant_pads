@@ -63,6 +63,13 @@ class GrooveTest(unittest.TestCase):
             at = 100 + (20 + snare) * 0.6
             self.assertEqual(round(g.beat(at)) % 2, 1)
 
+    def test_pickup_kicks_do_not_pull_the_nod_off_the_snare(self):
+        # Two local tracks had them dancing half a beat late this way.
+        g = groove.Groove(STEP)
+        listen(g, drums(88, 24, kick=(0.5, 1.5), snare=(0, 1), hats=(0.5, 1.5)))
+        off = (g.beat(100 + 40 * 60/88) + 0.5) % 1 - 0.5
+        self.assertLess(abs(off), 0.1)
+
     def test_no_beat_in_silence_or_a_drone(self):
         for level in (0.0, 0.6):
             g = groove.Groove(STEP)

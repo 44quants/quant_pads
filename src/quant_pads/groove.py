@@ -20,6 +20,7 @@ SPAN = 8.2                      # seconds of onsets behind every estimate
 REFRESH = 0.36
 LOCK = 0.34                     # confidence that counts as having found the beat
 QUIET = 0.9                     # silence this long stops the music
+SNARE = 2.0                     # extra say of the snare in where the beat falls
 WEIGHTS = (1.0, 0.7, 0.8, 0.45)  # kick, bass, mid, high
 
 
@@ -45,7 +46,7 @@ class Groove:
         self._count = 0
         self._now = None
         self._rival = None
-        self._votes = self._doubt = 0
+        self._votes = self._doubt = self._astray = 0
         self._low = self._usual_low = 0.0
         self._gone = 0.0
         if np is not None:
@@ -163,7 +164,10 @@ class Groove:
         return back, total
 
     def _settle(self, env, bands, lag, clear, now):
-        soft = np.convolve(env + 0.8 * bands[0], (0.25, 0.5, 0.25), "same")
+        # Kick and snare decide where the beat is. A bass line may not.
+        # The snare matters most: pickup kicks are common, offbeat snares rare.
+        snare = np.maximum(0, bands[2] - 0.5 * bands[0])
+        soft = np.convolve(env + 0.8 * bands[0] + SNARE * snare, (0.25, 0.5, 0.25), "same")
         back, fold = self._fold(soft, lag, 64)
         k = int(fold.argmax())
         # Contrast between the beat and the space around it.
@@ -190,7 +194,11 @@ class Groove:
             passed = (beat - at) / self.period
             off = passed - round(passed)
             current = int(round((back[k] / lag + off) % 1 * 64)) % 64
-            if abs(off) > 0.2 and (self._gone > 0.8 or fold[k] < 1.3 * fold[current]):
+            lead = fold[k] / max(1e-9, fold[current])
+            # A wrong start must not last. Better for long also turns it.
+            self._astray = self._astray + 1 if abs(off) > 0.2 and lead > 1.1 else 0
+            if abs(off) > 0.2 and (self._gone > 0.8 or
+                                   lead < 1.3 and self._astray < 10):
                 # An offbeat hat is no reason to turn around, least of all
                 # in a break. Keep counting until the kick is back.
                 off = 0.0
