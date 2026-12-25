@@ -73,45 +73,161 @@ def _control_title(c, f):
             letter(ch, 5 + 35*i + offset, y + offset, 6, 5, on)
 
 
-def _control(c, f):
-    # A giant pointer clicks the desktop window into a good mood.
+SLAM = 9.5        # the beat when Control's robot hits ENTER
+
+
+def _digits(c, f, left, right):
+    """Binary rain between two columns, every stream at its own speed."""
+    for i in range(left // 6, right // 6 + 1):
+        x = 6*i + 1
+        if not left <= x <= right - 4:
+            continue
+        head = (i*37 % 90 + f*(9 + i*5 % 7)) % 90
+        for k in range(3 + i*7 % 5):
+            y = 7 * (int(head) // 7 - k)
+            if (i*5 + k + int(f)) % 3:
+                c.frame_rect(x, y, 4, 6)
+            else:
+                c.fill_rect(x + 2, y, 1, 6)
+
+
+def _agent(c, x, y, f, online):
+    """One agent's tile: asleep, then online and working, then done."""
     fill = c.fill_rect
-    for i in range(16):
-        x, y = 6 + i%4*14, 5 + i//4*14
-        if (i%4 + i//4 - int(f)) % 6 < 2:
-            fill(x, y, 11, 11)
+    c.frame_rect(x, y, 35, 30)
+    awake = f >= online
+    fill(x + 16, y + 3, 3, 3)
+    robot._rounded(c, x + 6, y + 5, 23, 16)
+    robot._rounded(c, x + 8, y + 7, 19, 12, False)
+    for side in (-1, 1):
+        ex = x + 17 + side*5
+        if not awake:
+            fill(ex - 2, y + 13, 5, 1)
+        elif f >= SLAM:
+            for i in range(-3, 4):
+                fill(ex + i, y + 11 + abs(i)*2//3, 1, 2)
         else:
-            c.frame_rect(x, y, 11, 11)
-    bot = lcd.Canvas()
-    robot.draw(bot, "active" if f < 9 else "relief", 1 + f/10, "",
-               max(0, f-9)/6, 0)
-    for row in range(64):
-        base = row * lcd.ROW_BYTES
-        c.buf[base+9:base+21] = bot.buf[base:base+12]
-    y = 9 + (4 if 9 <= f < 10 else 0)
-    fill(186, y, 63, 45)
-    fill(189, y+9, 57, 33, False)
-    for i in range(3):
-        fill(190 + i*5, y+3, 3, 3, False)
-    if f < 9:
-        for x in (205, 225):
-            fill(x, y+16, 5, 8)
-        fill(211, y+29, 13, 3)
+            fill(ex - 2, y + 10, 5, 6)
+            fill(ex + int(f + online) % 3 - 1, y + 12, 2, 2, False)
+    done = min(1, max(0, (f - online) / (SLAM - online)))
+    fill(x + 3, y + 24, 29, 1)
+    fill(x + 3, y + 23, round(29*done), 4)
+    if 0 <= f - online < 0.8:
+        _invert(c, x, y, 35, 30)
+
+
+def _invert(c, x, y, w, h):
+    left, right = max(0, x), min(lcd.WIDTH, x + w)
+    if left >= right:
+        return
+    mask = (1 << right - left) - 1 << lcd.WIDTH - right
+    for row in range(max(0, y), min(lcd.HEIGHT, y + h)):
+        i = row * lcd.ROW_BYTES
+        bits = int.from_bytes(c.buf[i:i + lcd.ROW_BYTES], "big") ^ mask
+        c.buf[i:i + lcd.ROW_BYTES] = bits.to_bytes(lcd.ROW_BYTES, "big")
+
+
+def _window(c, rect, f, seed, focused):
+    x, y, w, h = rect
+    if w < 8 or h < 8:
+        return
+    fill = c.fill_rect
+    fill(x, y, w, h, False)
+    c.frame_rect(x, y, w, h)
+    if focused:
+        fill(x, y, w, 6)
     else:
-        for x in (207, 227):
-            robot.smiling_eye(c, x, y+19)
-        fill(211, y+32, 13, 2)
-        for x in (209, 224):
-            fill(x, y+29, 2, 4)
-    d = abs(f-9)
-    x, y = round(199 - 3*d), round(33 + d)
-    # Draw an outline around the arrow where it crosses the window.
-    rows = [(0, i+1) for i in range(12)] + [(0, 7), (0, 4), (0, 3), (0, 2)]
-    rows += [(6+i//2, 4) for i in range(8)]
-    for pad in (1, 0):
-        for i, (dx, w) in enumerate(rows):
-            dy = i if i < 16 else i-6
-            fill(x + dx - pad, y + dy - pad, w + 2*pad, 1 + 2*pad, not pad)
+        fill(x, y + 5, w, 1)
+    for i in range(3):
+        fill(x + 3 + 4*i, y + 2, 2, 2, not focused)
+    # Source lines scroll up. The last one is still being typed.
+    rows = (h - 9) // 4
+    scroll = int(f*1.5) + seed
+    for i in range(rows):
+        n = scroll + i
+        indent = 3 + n*5 % 3 * 3
+        room = w - indent - 3
+        length = min(room, 8 + n*11 % 23)
+        if i == rows - 1:
+            length = round(length * (f*1.5 % 1))
+        fill(x + indent, y + 8 + 4*i, length, 2)
+        if length > 9:
+            fill(x + indent + 4 + n % 3, y + 8 + 4*i, 2, 2, False)
+
+
+# Tiles of a dwindle layout: (x, y, w, h) by window, one row per step.
+# A window that isn't open yet waits as a sliver on the edge it slides from.
+_TILES = (
+    (2,    ((184, 1, 71, 62), (255, 1, 0, 62), (255, 63, 0, 0))),
+    (4.5,  ((184, 1, 35, 62), (220, 1, 35, 62), (220, 63, 35, 0))),
+    (7,    ((184, 1, 35, 62), (220, 1, 35, 30), (220, 32, 35, 31))),
+    (10,   ((220, 1, 35, 30), (184, 32, 71, 31), (184, 1, 35, 30))),
+)
+
+
+def _tiles(f):
+    at = max(i for i, (beat, _) in enumerate(_TILES) if i == 0 or f >= beat)
+    beat, now = _TILES[at]
+    if at == 0:
+        return now
+    p = 1 - (1 - min(1, (f - beat) / 1.5))**3
+    return tuple(tuple(round(a + (b-a)*p) for a, b in zip(old, new))
+                 for old, new in zip(_TILES[at-1][1], now))
+
+
+def _control(c, f):
+    # The robot wakes four agents on its left, tiles the desktop on its
+    # right, then hits ENTER and everything answers at once.
+    fill = c.fill_rect
+    online = (2.5, 4, 5.5, 7)
+    for i, beat in enumerate(online):
+        _agent(c, 1 + i%2*36, 1 + i//2*32, f, beat)
+    focus = 0 if f < 4.5 else 1 if f < 7 else 2 if f < 10 else 1
+    tiles = _tiles(f)
+    for i in sorted(range(3), key=lambda i: i == focus):
+        _window(c, tiles[i], f, 4*i, i == focus)
+
+    # Bits run from the agents into the robot and out to the windows.
+    for i in range(4):
+        y = 12 + 11*i
+        for x, live in ((74, f >= online[i]), (165, f >= 2 + 1.5*i)):
+            if live:
+                fill(x, y, 17, 1)
+                fill(x + int(f*7 + 5*i) % 14, y - 1, 4, 3)
+
+    # ENTER tears a few scanlines. The robot is drawn later because a torn
+    # smile looks angry.
+    wave = f - SLAM
+    if 0 <= wave < 1.2:
+        for row in range(64):
+            shift = (0, 5, 0, -7, 3, 0, -4, 0)[(row//5 + int(f*2.4)) % 8]
+            i = row * lcd.ROW_BYTES
+            bits = int.from_bytes(c.buf[i:i + lcd.ROW_BYTES], "big")
+            bits = bits >> shift if shift >= 0 else bits << -shift
+            c.buf[i:i + lcd.ROW_BYTES] = (
+                bits & (1 << lcd.WIDTH) - 1).to_bytes(lcd.ROW_BYTES, "big")
+
+    if f < SLAM:
+        robot.draw(c, "active", 1 + f/10, "binary", f/BEATS, 0, offset=82)
+    else:
+        robot.draw(c, "relief", 1 + f/10, "shades",
+                   min(0.5, (f - SLAM)/10), 0, offset=82)
+
+    # Rain covers the panel until the scan opens it from the middle.
+    edge = round(128 * min(1, max(0, (f - 0.7) / 2.3)))
+    if edge < 128:
+        for x, w in ((0, 128 - edge), (128 + edge, 128 - edge)):
+            fill(x, 0, w, 64, False)
+        _digits(c, f, 0, 128 - edge)
+        _digits(c, f, 128 + edge, 256)
+        for x in (128 - edge, 126 + edge):
+            fill(x, 0, 2, 64)
+
+    # ENTER sends an inverted wave outwards.
+    if 0 <= wave < 2.6:
+        near = 36 + round(wave * 46)
+        for x in (128 - near - 16, 128 + near):
+            _invert(c, x, 0, 16, 64)
 
 
 def _audio(c, f):
