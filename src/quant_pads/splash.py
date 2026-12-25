@@ -25,12 +25,6 @@ def _line(c, x, y, u, v, size=2):
         c.fill_rect(x + round((u-x)*i/n), y + round((v-y)*i/n), size, size)
 
 
-def _between(key, f):
-    """Glide from one beat's pose to the next."""
-    k = int(f)
-    return tuple(a + (b-a)*(f-k) for a, b in zip(key(k), key(k+1)))
-
-
 def _title(c, mode, f):
     if mode == "control":
         _control_title(c, f)
@@ -200,7 +194,7 @@ def _control(c, f):
         robot.draw(c, "active", 1 + f/10, "binary", f/BEATS, 0, offset=82)
     else:
         robot.draw(c, "relief", 1 + f/10, "shades",
-                   min(0.5, (f - SLAM)/10), 0, offset=82)
+                   min(0.5, (f - SLAM)/3), 0, offset=82)
 
     # Rain covers the panel until the scan opens it from the middle.
     edge = round(128 * min(1, max(0, (f - 0.7) / 2.3)))
@@ -236,52 +230,156 @@ def _audio(c, f):
             prev = y
 
 
-def _jam(c, f):
-    # Alternate stick arcs, then crash both cymbals on the last beat.
-    robot.head(c, 128, 11 + int(f)%3, "idle", 1 + f/10,
-               "grin" if f >= 12 else "look", gaze_y=2 if f < 12 else 0)
+CRASH = 12        # the beat when Jam's drummer hits both cymbals
+# (beat, drum) per hand: a groove, a roll, then the crash.
+_STICKS = {
+    -1: ((4, "tom"), (6, "tom"), (8, "cymbal"), (9.6, "tom"), (10.8, "tom"),
+         (CRASH, "cymbal")),
+    1: ((3, "tom"), (5, "cymbal"), (7, "tom"), (9, "tom"), (10.2, "tom"),
+        (CRASH, "cymbal")),
+}
+_KICKS = (3, 5, 7, 9, 10.2, CRASH)
+_REACH = {"tom": (54, 40), "cymbal": (82, 23)}
+_NOTE = ("..####", "..#..#", "..#..#", "..#..#", "###.##", "###.##")
+
+
+def _since(beats, f):
+    """Beats since the last hit, or a large number before the first."""
+    return min((f - b for b in beats if b <= f), default=99)
+
+
+def _stick(side, f):
+    """Tip of one stick, relative to the drummer's middle."""
+    hits = _STICKS[side]
+    if f < 2:
+        # Twirl through the count-in.
+        a = f * math.pi
+        return 50 + 15*math.cos(a), 32 - 15*math.sin(a)
+    if f >= CRASH:
+        p = min(1, (f - CRASH) / 2)
+        return 82 - 8*p, 23 - 19*p
+    i = next(i for i, (beat, _) in enumerate(hits) if beat > f)
+    start, (x, y) = (hits[i-1][0], _REACH[hits[i-1][1]]) if i else (2, (65, 32))
+    end, (u, v) = hits[i][0], _REACH[hits[i][1]]
+    p = (f - start) / (end - start)
+    lift = min(24, 14*(end - start)) * 4*p*(1 - p)
+    return x + (u-x)*p, max(3, y + (v-y)*p - lift)
+
+
+def _fan(c, x, y, f, kind):
+    """A small robot in the crowd. It hops, then throws its arms up."""
     fill = c.fill_rect
+    party = f >= CRASH
+    y -= round((5 if party else 3) * abs(math.sin((f + kind) * math.pi/2)))
+    fill(x - 9, y - 1, 19, 20, False)
+    robot._rounded(c, x - 8, y, 17, 13)
+    robot._rounded(c, x - 6, y + 2, 13, 9, False)
+    if kind == 0:
+        fill(x, y - 4, 1, 4)
+        fill(x - 1, y - 5, 3, 2)
+    elif kind == 1:
+        for side in (-1, 1):
+            fill(x + side*5 - 1, y - 3, 3, 3)
+    else:
+        fill(x - 5, y - 2, 11, 2)
+    for side in (-1, 1):
+        ex = x + side*3
+        if party:
+            fill(ex - 1, y + 5, 3, 1)
+            c.set(ex - 2, y + 6)
+            c.set(ex + 2, y + 6)
+        else:
+            fill(ex - 1, y + 4, 2, 4)
+        if party:
+            fill(x + side*10 - 1, y - 4, 2, 12)
+    fill(x - 5, y + 14, 11, 12)
+
+
+def _jam(c, f):
+    # Twirl the sticks in a spotlight, play a groove and a roll for the
+    # crowd, then crash both cymbals and drop the sunglasses.
+    fill = c.fill_rect
+    crash = f >= CRASH
+    kick = _since(_KICKS, f)
+
+    # Every hit sends a note up behind the kit.
+    for side, hits in _STICKS.items():
+        for n, (beat, drum) in enumerate(hits):
+            age = f - beat
+            if 0.4 <= age < 4 and not crash:
+                x = 128 + side*(46 + n%3*8) + round(2*math.sin(age*3))
+                console.stamp(c, x - 3, round(32 - 10*age), _NOTE)
+
+    nod = round(3 * max(0, 1 - kick))
+    if crash:
+        robot.head(c, 128, 11, "relief", 1 + f/10, "shades",
+                   min(0.5, (f - CRASH)/2.5))  # quick: half-hidden smiles read as X X
+    else:
+        robot.head(c, 128, 11 + nod, "idle", 1.2 + f/10,
+                   "look" if f < 9 else "grin", gaze_y=2 if f > 2 else 0,
+                   gaze=0 if f < 2 else (-3, 3)[int(f/2) % 2])
+
     for side in (-1, 1):
         x = 128 + side*94
-        hit = f >= 12
-        tilt = 3 * math.cos((f-12)*2.4) * math.exp(-(f-12)*0.45) if hit else 0
-        fill(x-1, 28, 3, 33)
-        _line(c, x, 52, x-10, 60)
-        _line(c, x, 52, x+10, 60)
+        hits = _STICKS[side]
+        ring = _since([b for b, d in hits if d == "cymbal"], f)
+        size = 5 if crash else 3
+        tilt = size * math.cos(ring*2.4) * math.exp(-ring*0.45)
+        fill(x-1, 28, 3, 36)
         for i in range(-25, 26):
             fill(x+i, 26 + round(tilt*i/25) + abs(i)//8, 1, 4)
         fill(x-5, 23, 11, 4)
         fill(x-1, 20, 3, 3)
-        beat = (int(f) + (2 if side == 1 else 0)) % 4
+        # The skin dips under the stick and the hit flicks off the rim.
+        hit = _since([b for b, d in hits if d == "tom"], f)
         drum = 128 + side*45
-        top = 43 + (2 if beat == 0 and not hit else 0)
+        top = 43 + (3 if hit < 0.5 else 1 if hit < 0.9 else 0)
         fill(drum-22, top, 45, 61-top)
         fill(drum-20, top+4, 41, 59-top-4, False)
         for i in range(-2, 3):
             fill(drum+i*9, top+4, 3, 55-top)
-        hand = 128 + side*42
+        if hit < 0.9:
+            reach = 3 + round(hit*7)
+            for dx in (-14, 14):
+                lean = reach//2 if dx > 0 else -(reach//2)
+                _line(c, drum + dx, 40 - reach//2,
+                      drum + dx + lean, 37 - reach, 2)
+        for i in range(3):
+            _fan(c, 128 + side*(78 + 20*i), 49, f, (i + (side > 0)) % 3)
 
-        def tip(k):
-            if k == 11:
-                return 51, 4
-            if k >= 12:
-                return 82, 24 - (k-12)*7
-            pose = (k + (2 if side == 1 else 0)) % 4
-            return (58, 61, 50, 55)[pose], (40, 22, 6, 19)[pose]
-
-        reach, height = _between(tip, f)
-        tx, ty = 128 + side*round(reach), round(height)
-        if hit:
-            console.stamp(c, x-20, 5 + int(f)%3, robot.STAR)
-            console.stamp(c, x+12, round(11 - (f-12)*4), robot.STAR)
-        _disc(c, hand, 34, 6)
-        _line(c, hand, 34, tx, ty, 3)
-        _disc(c, tx+1, ty+1, 3)
-    for r, on in ((13, False), (12, True), (10, False)):
+    # The kick drum swells on every beat.
+    swell = 2 if kick < 0.5 else 1 if kick < 0.9 else 0
+    for r, on in ((13 + swell, False), (12 + swell, True), (10 + swell, False)):
         _disc(c, 128, 51, r, on)
     _line(c, 128, 44, 123, 51, 3)
     fill(124, 51, 9, 2)
     _line(c, 131, 51, 126, 57, 2)
+
+    for side in (-1, 1):
+        reach, height = _stick(side, f)
+        tx, ty = 128 + side*round(reach), round(height)
+        hand = 128 + side*(50 if f < 2 else 46)
+        grip = 32 if f < 2 else 34
+        _disc(c, hand, grip, 6)
+        _line(c, hand, grip, tx, ty, 3)
+        _disc(c, tx+1, ty+1, 3)
+        if crash:
+            # Stars burst out of each cymbal and fall.
+            age = f - CRASH
+            for i in range(4):
+                dx = round((i - 1.5) * (10 + 6*age))
+                dy = round(12 - 9*age + (3 - i%2)*age*age)
+                console.stamp(c, 128 + side*94 + dx - 3, dy, robot.STAR)
+
+    # Only the spotlight shows at first, then the lights come up.
+    if f < 3:
+        grow = max(0, f - 1.6) * 90
+        for row in range(64):
+            half = round(46 + row*0.8 + grow)
+            fill(0, row, 128 - half, 1, False)
+            fill(128 + half, row, 128, 1, False)
+            for x in (128 - half, 126 + half):
+                fill(x, row, 2, 1)
 
 
 def _games(c, f):

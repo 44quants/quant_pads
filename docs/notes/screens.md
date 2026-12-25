@@ -68,6 +68,9 @@ Text, delivery to the panels and the visual style. Read before changing
   the robot wakes four agents and tiles three windows, then ENTER sends a
   pulse, the agents smile and the sunglasses land. No glitch effects: torn
   scanlines were tried and the user read them as a display bug.
+- The Jam splash is a tiny gig: spotlight and stick twirl, groove and roll
+  for a robot crowd, then both cymbals and the sunglasses on beat 12. Hits
+  live in `_STICKS`, and drums, notes and sticks all follow them.
 - The idle robot sits between controls 5 and 6 on the right LCD, over
   pad column 2. The jog, transport (including REC), groups and the whole
   SCENE–MUTE strip are to its left. Display buttons are above the eyes.
