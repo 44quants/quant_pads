@@ -718,7 +718,14 @@ transform cost several-fold (this mistake was made twice).
 - `moves.nod` hits every beat, deeper on the kick, and stands still for half
   of the time. Two versions failed on the hardware: following each bass hit
   looked like spectrum bars and blurred, one nod per two beats looked like
-  not dancing at all. Only `Party.slow` runs at half speed.
+  not dancing at all.
+- In time, not in unison. `moves.FEELS` puts a dancer on the beat, the upbeat,
+  the snare or half speed. At most `OFFBEAT` of them leave the downbeat, so
+  the pulse of the floor stays clear. The DJ always keeps it.
+- No clones. `moves.CHARACTER` gives every persona a quirk, a feel and faces,
+  `_change_mood` never repeats a face on the floor. Any scene for the whole
+  floor (drop, break) needs a variant per dancer. Steps set a face only when
+  it belongs to the step (`ACTED`).
 - Fire the drop on the first kick back. Judging it by averages was half a
   second late. Confidence is held in a break, or a long one ended in a drop
   that nobody danced to. After 20 s it is no break, just quiet music.

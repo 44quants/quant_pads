@@ -142,6 +142,13 @@ class MovesTest(unittest.TestCase):
                     self.assertTrue(-60 < x < 60 and -2 < y < 58, (name, x, y))
                     self.assertNotEqual(shape, "f2", name)      # a rude finger
 
+    def test_a_mirrored_step_changes_hands(self):
+        for name, move in moves.MOVES.items():
+            pose = move(3.4, 0.8)
+            self.assertEqual(moves.mirror(moves.mirror(pose)), pose, name)
+            for x, y, shape in moves.mirror(pose).hands:
+                self.assertNotEqual(shape, "f2", name)
+
     def test_the_nod_lands_on_every_beat_and_deepest_on_the_kick(self):
         for b, want in ((8, 1), (8.2, 1), (8.6, 0), (8.99, 0.65), (9, 0.65), (9.6, 0), (10, 1)):
             self.assertAlmostEqual(moves.nod(b), want, delta=0.04)
@@ -168,6 +175,11 @@ class MovesTest(unittest.TestCase):
 
     def test_everyone_has_a_taste(self):
         self.assertEqual(set(moves.TASTE), set(personas.PERSONAS))
+        self.assertEqual(set(moves.CHARACTER), set(personas.PERSONAS))
+        self.assertEqual(len(set(moves.CHARACTER.values())), len(moves.CHARACTER))
+        for _, feel, faces, glee in moves.CHARACTER.values():
+            self.assertIn(feel, moves.FEELS)
+            self.assertLessEqual({*faces, glee}, set(moves.MOODS))
         for liked in moves.TASTE.values():
             self.assertLessEqual(set(liked), set(moves.MOVES))
 
@@ -288,23 +300,52 @@ class PartyTest(unittest.TestCase):
         self.assertFalse(any(d.state == "dance" for d in p.dancers))
 
     @unittest.skipIf(np is None, "needs the beat")
-    def test_everyone_hits_each_beat_and_one_takes_it_at_half_speed(self):
+    def test_everyone_is_in_time_but_not_in_unison(self):
         for kick in ((0,), (0, 0.5, 0.75, 1, 1.5)):
             hall = Hall(drums(120, 50, kick=kick))
             p = hall.run(26)
-            p._next_scene = p._slow_until = 1e9
-            floor = [d for d in p.dancers if d.state == "dance" and d is not p.dj]
-            self.assertGreaterEqual(len(floor), 4)
-            p.slow = floor[0]
-            for d in floor:
-                d.step, d.last, d.until, d.gag = "nod", None, 1e9, ""
-            hall.run(2)
-            dips = {d: [] for d in floor}
-            hall.run(16, lambda p: [dips[d].append(d.body[0]) for d in floor])
-            for d in floor:
-                line = 0.3 * max(dips[d])
-                downs = sum(a < line <= b for a, b in zip(dips[d], dips[d][1:]))
-                self.assertAlmostEqual(downs, 16 if d is p.slow else 32, delta=1)
+            p._next_scene = 1e9
+            floor = [d for d in p.dancers if d.state == "dance" and d is not p.dj][:4]
+            for d, feel in zip(floor, moves.FEELS, strict=True):
+                d.step, d.feel, d.last, d.until, d.gag = "nod", feel, None, 1e9, ""
+            with mock.patch.object(moves, "quirk", lambda pose, name, b: pose):
+                hall.run(2)
+                dips = {d.feel: [] for d in floor}
+                hall.run(16, lambda p: [dips[d.feel].append((p.pos % 1, d.body[0]))
+                                        for d in floor])
+            for feel, seen in dips.items():
+                line = 0.3 * max(y for _, y in seen)
+                downs = sum(a[1] < line <= b[1] for a, b in zip(seen, seen[1:]))
+                self.assertAlmostEqual(downs, 16 if feel == "slow" else 32, delta=1)
+
+            def low(feel, place):
+                here = [y for at, y in dips[feel] if abs(at - place) < 0.08]
+                return sum(here) / len(here)
+            self.assertGreater(low("down", 0.15), low("down", 0.65) + 2)
+            self.assertGreater(low("up", 0.65), low("up", 0.15) + 2)
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_nobody_wears_the_same_face_or_all_the_same_feel(self):
+        twins = frames = 0
+        feels = set()
+
+        def watch(p):
+            nonlocal twins, frames
+            faces = [d.face for d in p.dancers if d.state == "dance" and
+                     not d.gag and not d.visor]
+            frames += 1
+            # A blink or a glance may look alike for a moment.
+            twins += len(faces) - len(set(faces)) > 0
+            floor = [d.feel for d in p.dancers if d is not p.dj]
+            feels.update(floor)
+            self.assertLessEqual(len(floor) - floor.count("down"), moves.OFFBEAT)
+        for seed in (2, 5):
+            hall = Hall(drums(118, 26) + drums(118, 6, kick=(), snare=()) +
+                        drums(118, 30), seed)
+            hall.run(18)
+            hall.run(42, watch)
+        self.assertLess(twins, 0.08 * frames)
+        self.assertEqual(feels, set(moves.FEELS))
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_guests_never_walk_over_anybody(self):

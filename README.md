@@ -230,8 +230,11 @@ from both sides, put on headphones, hold a hand to one ear and watch the
 raw sound on their visors. Once the tracker finds the beat, the tempo
 appears on their faces and they start to dance, small nods first.
 
-- They hit every beat, deep on the kick and lighter on the snare. One of
-  them takes it easy at half speed. More bass means deeper moves.
+- They all hit the beat, but not in unison. Most go deep on the kick, some
+  live on the upbeat, one waits for the snare and one takes it easy at half
+  speed. More bass means deeper moves.
+- Each agent is a character with its own faces, its own way of moving and a
+  favorite place in the beat. Codex stays cool, Goose is goofy, Amp growls.
 - They are robots. Heads are rigid boxes that travel, slide and rise on a
   telescopic neck. Servos move fast, then stand still, which also keeps
   the LCD sharp. Eyes, hands and gadgets do the expressing.

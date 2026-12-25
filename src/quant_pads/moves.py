@@ -239,7 +239,9 @@ HOT = {"pump": _pump, "horns": _horns, "drums": _drums, "glow": _glow, "roof": _
        "robot": _robot, "clap": _clap, "type": _type, "disco": _disco, "jump": _jump, "dab": _dab,
        "piston": _piston, "jack": _jack}
 MOVES = {**CALM, **GROOVY, **HOT}
-ON_SNARE = {"snap", "clap", "drums"}     # wrong at half speed
+ON_SNARE = {"snap", "clap", "drums"}     # these only make sense on the beat
+ACTED = {"robot", "piston", "jack", "rail", "dab", "type"}   # the face is part of it
+PEAK = ("jump", "pump", "horns", "roof", "glow", "piston", "drums")     # after a drop
 
 # Everyone can do everything. These come up more often.
 TASTE = {
@@ -251,6 +253,83 @@ TASTE = {
     "chatgpt": ("disco", "lantern", "roof"), "perplexity": ("chin", "count", "disco"),
     "copilot": ("piston", "sprinkler", "lantern"), "grok": ("float", "dab", "glow"),
 }
+
+
+# Where in the music somebody lives. Everybody is in time, not in unison.
+FEELS = {"down": lambda b: b,           # deep on the kick
+         "up": lambda b: b + 0.5,       # goes down between the beats, pops up on them
+         "back": lambda b: b + 1,       # waits for the snare
+         "slow": lambda b: b / 2}       # every second beat will do
+CROWD = {"up": 2, "back": 1, "slow": 1}     # at most, and OFFBEAT of them together
+OFFBEAT = 3
+
+# Eyes and mouth. Empty eyes look around.
+MOODS = {
+    "happy": ("", "smile"), "joy": ("smile", "grin"), "lost": ("closed", "smile"),
+    "cool": ("flat", "smirk"), "wink": ("wink", "smirk"), "cheeky": ("wink", "tongue"),
+    "sleepy": ("half", "flat"), "smug": ("half", "smirk"), "squint": ("squint", "teeth"),
+    "scan": ("scan", "grille"), "odd": ("odd", "wave"), "singer": ("closed", "sing"),
+    "loud": ("smile", "shout"), "fierce": ("fierce", "teeth"), "whistle": ("", "whistle"),
+    "starry": ("star", "grin"), "wow": ("star", "o"), "goofy": ("odd", "tongue"),
+    "machine": ("", "grille"), "growl": ("fierce", "wave"),
+}
+SHOCK = (("wired", "o"), ("star", "shout"), ("squint", "teeth"), ("odd", "o"),
+         ("smile", "grin"), ("wired", "teeth"))
+
+# How each one moves, where they like to be in the beat, the faces they
+# make and the one for when they are pleased.
+CHARACTER = {
+    "claude": ("glide", "back", ("lost", "happy", "singer", "smug"), "joy"),
+    "codex": ("still", "down", ("machine", "cool", "scan", "whistle"), "starry"),
+    "opencode": ("deep", "down", ("fierce", "loud", "squint", "happy"), "loud"),
+    "gemini": ("glide", "up", ("starry", "joy", "wink", "wow"), "starry"),
+    "devin": ("bounce", "down", ("squint", "growl", "whistle", "smug"), "cheeky"),
+    "cursor-agent": ("neck", "up", ("wink", "whistle", "cool", "happy"), "wink"),
+    "aider": ("still", "back", ("singer", "sleepy", "machine", "happy"), "joy"),
+    "amp": ("deep", "down", ("growl", "fierce", "loud", "wow"), "squint"),
+    "goose": ("neck", "up", ("goofy", "odd", "cheeky", "loud"), "goofy"),
+    "ollama": ("bounce", "slow", ("sleepy", "smug", "lost", "odd"), "cheeky"),
+    "chatgpt": ("glide", "slow", ("happy", "joy", "singer", "wink"), "joy"),
+    "perplexity": ("neck", "back", ("odd", "whistle", "smug", "wow"), "wow"),
+    "copilot": ("still", "slow", ("scan", "cool", "machine", "sleepy"), "smug"),
+    "grok": ("bounce", "up", ("cheeky", "growl", "scan", "goofy"), "cheeky"),
+}
+
+
+def feel(rng, name, others):
+    """Where in the beat to dance, so that most stay on it and some do not."""
+    used = [f for f in others if f != "down"]
+    free = ["down"] + [f for f, most in CROWD.items()
+                       if len(used) < OFFBEAT and used.count(f) < most]
+    # The first off beat ones are wanted, the rest is a matter of taste.
+    keen = 3 if len(used) < 2 else 1
+    return rng.choices(free, [(1 if f == "down" else keen) *
+                              (3 if f == CHARACTER[name][1] else 1) for f in free])[0]
+
+
+def quirk(pose, name, b):
+    """The same step looks different on everybody."""
+    way = CHARACTER[name][0]
+    n = nod(b)
+    if way == "deep":
+        return pose._replace(dip=pose.dip * 1.25)
+    if way == "still":              # too cool for big moves
+        return pose._replace(dip=pose.dip * 0.6)
+    if way == "glide" and not pose.shift:
+        return pose._replace(dip=pose.dip * 0.8, shift=4 * swing(b))
+    if way == "neck" and not pose.neck:
+        return pose._replace(dip=pose.dip - 3*(1-n), neck=5 * (1-n))
+    if way == "bounce" and not pose.neck:   # a small one in between
+        return pose._replace(dip=pose.dip + 3 * nod(b + 0.5) * (n < 0.01))
+    return pose
+
+
+def mirror(pose):
+    """The other way round. Raised fingers change hands too."""
+    flip = {"f1": "f4", "f4": "f1", "f3": "f6", "f6": "f3"}
+    return pose._replace(
+        shift=-pose.shift, look=pose.look and (-pose.look[0], pose.look[1]),
+        hands=tuple((-x, y, flip.get(shape, shape)) for x, y, shape in reversed(pose.hands)))
 
 
 def pick(rng, name, drive, taken):

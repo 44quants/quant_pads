@@ -90,10 +90,31 @@ def _eyes(kind, gx, gy):
             elif kind == "wired":
                 robot._rounded(c, ex - 8, y - 7, 17, 15)
                 c.fill_rect(ex - 1, y - 1, 3, 3, False)
+            elif kind == "squint":                  # > <
+                for i in range(-5, 6):
+                    c.fill_rect(ex + side*(abs(i) - 3) - 1, y + i, 4, 1)
+            elif kind == "star":
+                for i in range(-7, 8):
+                    half = (7, 4, 3, 2, 1, 1, 0, 0)[abs(i)]
+                    c.fill_rect(ex - half, y + i, 2*half + 1, 1)
+            elif kind == "scan":                    # one slot, one light
+                if side == 1:
+                    c.frame_rect(x - 21, y - 5, 43, 11)
+                    c.fill_rect(x + gx - 5, y - 3, 11, 7)
+            elif kind == "odd" and side == 1:       # one eye zoomed out
+                robot._rounded(c, ex - 4, y - 3, 9, 8)
+                c.fill_rect(ex - 1, y, 3, 3, False)
             else:
                 robot._rounded(c, ex - 7, y - 6, 15, 13)
                 c.fill_rect(ex + gx - 3, y + gy - 3, 7, 7, False)
                 c.fill_rect(ex + gx - 2, y + gy - 2, 2, 2)
+                if kind == "half":                  # heavy lids
+                    c.fill_rect(ex - 7, y - 6, 15, 6, False)
+                    c.fill_rect(ex - 8, y - 1, 17, 2)
+                elif kind == "fierce":
+                    for i in range(-8, 9):          # lids slant toward the nose
+                        cut = 5 - side*i//2
+                        c.fill_rect(ex + i, y - 7, 1, max(0, cut), False)
         if kind == "shades":
             c.fill_rect(x - 25, y - 8, 51, 17, False)
             robot.sunglasses(c, x, y - 7)
@@ -113,6 +134,23 @@ def _mouth(kind):
             fill(x - 1, y, 3, 4, False)
         elif kind == "flat":
             fill(x - 5, y + 2, 11, 2)
+        elif kind == "teeth":
+            fill(x - 7, y - 1, 15, 7)
+            for i in range(4):
+                fill(x - 5 + 3*i, y, 2, 2, False)
+                fill(x - 5 + 3*i, y + 3, 2, 2, False)
+        elif kind == "grille":
+            for i in range(5):
+                fill(x - 6 + 3*i, y, 1, 5)
+        elif kind == "wave":
+            for i in range(-7, 8):
+                fill(x + i, y + 1 + abs((i + 7) % 6 - 3), 1, 2)
+        elif kind == "shout":
+            robot._rounded(c, x - 6, y - 1, 13, 7)
+            fill(x - 4, y + 1, 9, 2, False)
+        elif kind == "whistle":
+            fill(x + 1, y, 5, 5)
+            fill(x + 3, y + 2, 1, 1, False)
         elif kind == "smirk":
             fill(x - 4, y + 2, 9, 2)
             fill(x + 4, y, 3, 3)
@@ -122,6 +160,9 @@ def _mouth(kind):
                 fill(x + 5*side - 1, y, 3, 3)
             if kind == "grin":
                 fill(x - 3, y, 7, 6)
+            elif kind == "tongue":
+                fill(x, y + 3, 5, 4)
+                fill(x + 2, y + 4, 1, 2, False)
         for side in (-1, 1):
             for i in (-2, 1):
                 fill(x + side*20 + i, y + 1, 2, 3)
@@ -278,6 +319,12 @@ class Dancer:
         self.buddy = None           # the other half of a high five
         self.offset = rng.choice((0, 2, 4, 6))
         self.step = self.last = None
+        self.feel = self.last_feel = "down"     # where in the beat, see moves.FEELS
+        self.mirror = self.last_mirror = False
+        self.mood = moves.MOODS[moves.CHARACTER[name][2][0]]
+        self.glee = moves.MOODS[moves.CHARACTER[name][3]]
+        self.mood_until = 0.0
+        self.face = ("", "")        # as drawn last
         self.changed = -9.0         # beat of the last change of step
         self.until = 0.0
         self.turn = self.gaze = self.gaze_y = 0.0
@@ -321,8 +368,6 @@ class Party:
         self.booth = 0.0            # 0 under the floor, 1 in place
         self.spin = 0.0
         self._drops = 0
-        self.slow = None            # one of them takes it at half speed
-        self._slow_until = 0.0
         self.ball = None            # (first beat, who hits it, direction)
         self.slam_at = -9.0         # when the music last came crashing back
         self.lively_at = -9.0       # when sound returned after silence
@@ -429,9 +474,12 @@ class Party:
         if self.groove.break_length < 3:
             return
         self.party_until = 2 * math.ceil(self.pos / 2) + 8
-        for d in self.dancers:      # one shared jump, then everyone's own thing
-            d.until = min(d.until, self.party_until)
-            d.gag = ""
+        # Everybody goes off at once, each in their own way.
+        steps = self.rng.sample(moves.PEAK, len(moves.PEAK))
+        for d, step in zip(self.dancers, steps):
+            d.gag, d.buddy = "", None
+            if d.state == "dance":
+                self._take_up(d, step, "down", self.party_until + 4 * (d.offset % 4 == 2))
         self.ball = None
         self.confetti = [[self.rng.uniform(0, stage.WIDTH), self.rng.uniform(-50, -4),
                           self.rng.uniform(18, 34), self.rng.choice("01")]
@@ -465,6 +513,7 @@ class Party:
             return None
         x, slot = way
         d = Dancer(self.rng, self.bench.pop(0), x, slot, now)
+        d.shades = d.shades and not any(o.shades for o in self.dancers)
         self.dancers.append(d)
         if slot == BOOTH:
             self.dj, self._dj_since = d, self.pos
@@ -491,10 +540,6 @@ class Party:
         dancing = [d for d in self.dancers if d.state == "dance" and d is not self.dj]
         if not dancing:
             return
-        if self.pos >= self._slow_until or self.slow not in dancing:
-            self.slow, self._slow_until = self.rng.choice(dancing), self.pos + 48
-            if self.slow.step in moves.ON_SNARE:
-                self.slow.until = self.pos
         full = len(self.dancers) == CAST and not any(d.leaving for d in self.dancers)
         if self.pos - self._dj_since > 200 and not g.breakdown and full:
             # The DJ is done. The one by the door goes first, then two new
@@ -525,7 +570,7 @@ class Party:
         elif scene == "wave":
             self.wave_from = 2 * math.ceil(self.pos / 2)
         elif scene == "trick":
-            d.shades = not d.shades and sum(o.shades for o in self.dancers) < 2
+            d.shades = not d.shades and not any(o.shades for o in self.dancers)
             d.grin_until = now + 2
 
     def _start_gag(self, dancing, now, gag=None):
@@ -571,7 +616,10 @@ class Party:
                 d.visor, d.visor_until = "tempo", self.pos + 4
                 d.state, d.since = "dance", now
                 d.changed, d.last = self.pos, None
-                d.step, d.until = "nod", 4*math.floor(self.pos/4) + 8 + d.offset
+                taken = {o.step for o in self.dancers if o is not d}
+                self._take_up(d, moves.pick(self.rng, d.name, 0.0, taken), "down",
+                              4*math.floor(self.pos/4) + 8 + d.offset)
+                d.last = None
             elif now - d.since > 6 and g.playing(now) and not g.period:
                 # No beat in here. Float along with it instead.
                 d.state, d.since = "dance", now
@@ -582,12 +630,17 @@ class Party:
         d.warm = max(0.0, min(1.0, d.warm + (dt/6 if d.state != "listen" else -dt)))
         if d.state == "dance" and self.pos >= d.until:
             taken = {o.step for o in self.dancers if o is not d}
-            if d is self.slow:
+            feel = "down"
+            if d is not self.dj and g.period:
+                feel = moves.feel(self.rng, d.name, [
+                    o.feel for o in self.dancers if o is not d and o is not self.dj])
+            if feel != "down":
                 taken |= moves.ON_SNARE
             drive = g.drive * (0.6 + 0.4*d.warm) if g.period else 0.0
-            d.last, d.step = d.step, moves.pick(self.rng, d.name, drive, taken)
-            d.changed = self.pos
-            d.until = 4*math.floor(self.pos/4) + self.rng.choice((8, 8, 16))
+            self._take_up(d, moves.pick(self.rng, d.name, drive, taken), feel,
+                          4*math.floor(self.pos/4) + self.rng.choice((8, 8, 16)))
+        if self.pos >= d.mood_until:
+            self._change_mood(d)
         if d.visor and self.pos >= d.visor_until:
             d.visor = ""
             d.grin_until = now + 1.2
@@ -595,6 +648,31 @@ class Party:
             d.gag, d.buddy = "", None
             d.grin_until = now + 1.5
         self._attend(d, now, dt)
+
+    def _take_up(self, d, step, feel, until):
+        d.last, d.last_feel, d.last_mirror = d.step, d.feel, d.mirror
+        d.step, d.feel, d.until, d.changed = step, feel, until, self.pos
+        # A baton in the left hand would poke the conductor's eye.
+        d.mirror = step != "conduct" and self.rng.random() < 0.5
+
+    def _change_mood(self, d):
+        """One of their own faces, but never one that somebody else makes."""
+        others = [o.mood for o in self.dancers if o is not d]
+        eyes = [o[0] for o in others]
+        mine = [moves.MOODS[m] for m in moves.CHARACTER[d.name][2]]
+        fresh = [m for m in mine if m not in others and m != d.mood]
+        rare = [m for m in fresh if m[0] not in eyes]
+        d.mood = self.rng.choice(rare or fresh or [
+            m for m in moves.MOODS.values() if m not in others])
+        d.mood_until = self.pos + self.rng.uniform(6, 14)
+
+    def _dance(self, d, b, a, step, feel, mirrored):
+        """A step the way this one does it."""
+        t = moves.FEELS[feel](b)
+        pose = moves.quirk(moves.MOVES[step](t, a), d.name, t)
+        if mirrored:
+            pose = moves.mirror(pose)
+        return pose if step in moves.ACTED else pose._replace(eyes="", mouth="")
 
     def _walk(self, d, now, dt):
         goal = SLOTS[d.slot]
@@ -680,24 +758,31 @@ class Party:
         elif d is self.dj:
             pose = self._spin(d, b, a, now)
         elif g.locked and b < self.party_until and now - self.slam_at < 0.8:
-            pose = moves.Pose(-6, 0, ((-41, 7, "f7"), (41, 7, "f7")), "", "grin", neck=7)
-        elif g.locked and b < self.party_until:
-            pose = moves._jump(b, a)
+            who = self.dancers.index(d)
+            left, right = (("f7", "f7"), ("f0", "f0"), ("f5", "f5"),
+                           ("palm", "palm"), ("mitt", "f4"), ("f7", "mitt"))[who % 6]
+            hands = tuple((side*22, 48, h) if h == "mitt" else (side*41, 7 + who % 3 * 3, h)
+                          for side, h in ((-1, left), (1, right)))
+            pose = moves.Pose(-6 + who % 3, 0, hands, neck=4 + who % 3 * 2)
         elif g.breakdown and g.locked:
             # The kick is gone. Everybody sinks lower and lower, and waits.
             low = moves.smooth((g._gone - 1.6) / 6)
             tremble = low * math.sin(now * 25)
-            hands = ((-24, 46, "f0"), (24, 46 + tremble, "f0"))
-            if d.offset % 4 == 0:
-                hands = ((-41, 44 - 26*low, "f7"), (41, 44 - 26*low + tremble, "f7"))
-            pose = moves.Pose(2*n + 13*low, 0, hands, "", "o" if low > 0.5 else "",
-                              (0, -1))
+            who = self.dancers.index(d) % 6
+            hands = (
+                ((-24, 46, "f0"), (24, 46 + tremble, "f0")),            # on the knees
+                ((-41, 44 - 26*low, "f7"), (41, 44 - 26*low + tremble, "f7")),
+                ((-10 - 14*(1-low), 48 + tremble, "f0"), (10 + 14*(1-low), 48, "f0")),  # nails
+                ((-22, 50, "mitt"), (41, 44 - 32*low + tremble, "f4")),     # wait for it
+                ((-34, 44 - 14*low, "f7"), (34, 44 - 14*low, "f7")),    # holding the head
+                ((-41, 44 - 32*low + tremble, "f0"), (22, 50, "mitt")))[who]
+            look = ((0, -1), (0.9, 0), (-0.8, -0.8), (0, 0.8), (-0.9, 0.2), (0.7, -1))[who]
+            pose = moves.Pose(2*n + (13 - who % 3 * 2) * low, 0, hands, "", "", look)
         else:
-            t = b/2 if d is self.slow else b
-            pose = moves.MOVES[d.step](t, a)
+            pose = self._dance(d, b, a, d.step, d.feel, d.mirror)
             blend = moves.smooth((b - d.changed) / 2)
             if d.last and blend < 1:
-                old = moves.MOVES[d.last](t, a)
+                old = self._dance(d, b, a, d.last, d.last_feel, d.last_mirror)
                 pose = pose._replace(
                     dip=old.dip + (pose.dip - old.dip)*blend,
                     neck=old.neck + (pose.neck - old.neck)*blend,
@@ -712,7 +797,7 @@ class Party:
             if up > 0:
                 pose = pose._replace(hands=tuple(
                     (h[0] + (side*41 - h[0])*up, h[1] + (8 - h[1])*up, "f7" if up > 0.3 else h[2])
-                    for side, h in zip((-1, 1), pose.hands)), mouth="grin", prop="")
+                    for side, h in zip((-1, 1), pose.hands)), prop="")
         if self.ball and d.state == "dance" and d in self.ball[1]:
             hit = self.ball[0] + HOP * self.ball[1].index(d)
             up = moves.smooth((1.5 - abs(self.pos - hit)) / 1.1)
@@ -1010,25 +1095,34 @@ class Party:
             self._paint_visor(visor, x, y, now)
             return
         eyes, mouth = pose.eyes, pose.mouth
-        if d.eyes_on is not None and eyes in ("closed", "flat"):
+        # Unless the step tells otherwise, everyone wears their own face.
+        if d.state == "dance" and not d.gag:
+            eyes, mouth = eyes or d.mood[0], mouth or d.mood[1]
+        if d.eyes_on is not None and eyes in ("closed", "flat", "half"):
             eyes = ""               # nobody greets a friend with closed eyes
-        if now < d.grin_until:
-            mouth = "grin"
-            eyes = "smile" if not eyes and d.eyes_on is None else eyes
+        if now < d.grin_until and d.glee not in [
+                o.face for o in self.dancers if o is not d]:
+            mouth = d.glee[1]
+            eyes = d.glee[0] if not eyes and d.eyes_on is None else eyes
         look = pose.look if d.eyes_on is None else None
         gx, gy = look or (d.gaze, 0)
         if (now + d.blink) % 3.9 < 0.13 and not eyes:
             eyes = "closed"
         if now - self.slam_at < 0.6:
-            eyes, mouth = "wired", "o"
+            eyes, mouth = moves.SHOCK[self.dancers.index(d) % len(moves.SHOCK)]
         elif d.shades and d.state == "dance" and not d.gag:
             eyes = "shades"
         if not mouth:
             # Humming along with whatever is in the middle of the mix.
             mid = self.levels[2] if d.offset in (2, 6) and self.vigor > 0.5 else 0
             mouth = f"sing{round(3*mid)}" if mid > 0.4 else "smile"
+        if mouth == "sing":
+            mouth = f"sing{round(4 * self.levels[2])}"
+        d.face = (eyes, mouth)
         gx, gy = round(4 * gx), round(3 * gy)
-        if eyes in ("smile", "closed", "shades", "wired"):
+        if eyes == "scan":
+            gx, gy = round(7 * moves.swing(self.pos / 2)) * 2, 0
+        elif eyes in ("smile", "closed", "shades", "wired", "squint", "star"):
             gx = gy = 0
         st.put(get(("eyes", eyes, gx, gy), _eyes(eyes, gx, gy), outline=False),
                x + fx, y + 14 + fy)
