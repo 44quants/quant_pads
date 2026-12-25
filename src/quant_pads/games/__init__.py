@@ -113,7 +113,7 @@ class GamesMode:
             # spectrally: ratio 1.00 vs the intended 1.58)
             kw = self._pitch_kw(voice, fn)
             eng.trigger(lambda v, fn=fn, p=pitch, kw=kw: fn(v, **{kw: p}),
-                        vel, 0, 0, 0.0, when=now + delay)
+                        vel, 0, 0, 0.5, when=now + delay)
 
     _KW_CACHE: dict = {}
 

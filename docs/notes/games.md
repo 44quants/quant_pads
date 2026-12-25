@@ -60,6 +60,8 @@ anything in `games/`.
   breathe faintly in the current player's color. A screen flash per
   placement would be pure noise — every placement passes the turn.
   Design affordances must match event frequency.
+- The engine's pan runs from 0 (left) to 1 (right). Games once passed 0.0
+  for the middle and played every sound in the left ear only.
 - **Synth voices speak two dialects**: the toybox (blip/zap) takes
   `pitch=`, the 808 drums (cowbell/rimshot/...) take `tune=`. Passing
   pitch to a drum voice lands in its `**_` swallow and is SILENTLY

@@ -1058,6 +1058,16 @@ class SoundRoutingTest(unittest.TestCase):
             elif name in ("blip", "zap"):
                 self.assertIn("pitch", kw, f"{name} must speak pitch: {kw}")
 
+    def test_sounds_reach_both_ears_equally(self):
+        import numpy as np
+        from quant_pads.engine import Voice
+        m = make_mode()
+        m._engine = mock.Mock()
+        m._sound([("blip", 1.0, 0.5, 0.0)])
+        pan = m._engine.trigger.call_args.args[4]
+        v = Voice(np.zeros(1), 1.0, pan, 0, 0, 0)
+        self.assertAlmostEqual(v.pan_l, v.pan_r)
+
     def test_fork_peal_actually_ascends(self):
         # the three fork notes must carry DIFFERENT pitch values —
         # before the fix they rendered as one repeated pitch

@@ -184,7 +184,8 @@ class Engine:
                 when: float | None = None) -> None:
         """factory: callable(v) -> mono ndarray. `when` is the strike's
         monotonic timestamp — the mixer schedules the voice into the
-        frame it belongs to, preserving relative hit timing."""
+        frame it belongs to, preserving relative hit timing. `pan` runs
+        from 0 (left) to 1 (right), so the middle is 0.5."""
         with self._lock:
             self._trig_q.append((factory, velocity, pad, group, pan,
                                  gain, when or time.monotonic()))
