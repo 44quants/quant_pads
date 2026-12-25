@@ -154,10 +154,14 @@ everything else is dimmed.
   for Devin. Cursor, Aider, Amp, Goose, Ollama, ChatGPT, Perplexity,
   Copilot and Grok have theirs too. Any other agent gets the original
   robot. The rotating captions are just for fun.
-  A single agent gets a status, name and caption. Multiple agents share
-  the space as a list, and the robot becomes each one in turn with its
-  name highlighted. Other workspaces show window titles or a blinking
-  prompt when empty.
+  A single agent gets a status, name and caption, with a timer next to
+  WORKING. The final time stays up for a moment on READY. Pauses of up to
+  five seconds count as the same stretch of work, and an agent that was
+  already busy when quant-pads started is timed from there. Multiple
+  agents share the space as a list, and the robot becomes each one in turn
+  with its name highlighted. Other workspaces show window titles. An empty
+  one shows a terminal with the workspace number, time, date and ISO week.
+  The line under the time fills up once a minute.
 
 ![MK2 agent display animation](examples/agent.gif)
 

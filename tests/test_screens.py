@@ -1,11 +1,13 @@
 """Layout and data checks at the MK2's native two font sizes."""
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
-from quant_pads import app, audio, dashboard, games, jam, kits, lcd, stats, ui
+from quant_pads import (activity, app, audio, console, dashboard, games, jam, kits, lcd,
+                        robot, stats, ui)
 
 
 def font(height):
@@ -95,9 +97,40 @@ class PanelTest(unittest.TestCase):
             a.draw_right(c, 2)
             if n > 7:
                 self.assertIn(f"+{n-6} more", c.labels)
+            if n == 0:
+                self.assertIn("WORKSPACE 10", c.labels)
         c = CheckedCanvas()
         ui.label(c, 220, 0, 36, "Aß…", SMALL)
         self.assertEqual(c.labels, ["Ass~"])
+
+    def test_clock_panel(self):
+        def shot(stamp, ws=4):
+            now = time.mktime(time.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S"))
+            c = CheckedCanvas()
+            console.clock_panel(c, SMALL, ws, now + float(stamp[19:] or 0))
+            for y in range(64):   # the terminal keeps its 96 pixels
+                self.assertFalse(any(c.buf[y*32:y*32+13]), y)
+            return c
+        c = shot("2027-01-01 23:58:07")
+        self.assertEqual(c.labels, ["WORKSPACE 4", "FRI", "2027-01-01", "W53"])
+        shot("2026-12-25 00:00:00", 2**31-1)
+        # Hours, minutes and seconds all change the picture.
+        looks = {bytes(shot(s).buf) for s in (
+            "2026-12-25 11:58:07", "2026-12-25 12:58:07",
+            "2026-12-25 11:59:07", "2026-12-25 11:58:08")}
+        self.assertEqual(len(looks), 4)
+        # Only a digit that changed is scrambled, and it settles.
+        rows = lambda c, x0, x1: [bytes(c.buf[y*32+x0:y*32+x1]) for y in range(16, 44)]
+        early, late = shot("2026-12-25 11:59:00.12"), shot("2026-12-25 11:59:01.12")
+        self.assertEqual(rows(early, 13, 23), rows(late, 13, 23))
+        self.assertNotEqual(rows(early, 23, 26), rows(late, 23, 26))
+
+    def test_working_timer_fits_the_rule(self):
+        for mode in ("active", "relief"):
+            for secs in (0, 3599, 35999, 86399, 86400*99):
+                c = CheckedCanvas()
+                robot.caption(c, ["Codex"], mode, "", 0, BIG, SMALL, "codex", 0, secs)
+                self.assertIn(activity.stopwatch(secs), c.labels)
 
     def test_audio_metadata_and_controls(self):
         m = audio.AudioMode(DEV, SMALL, BIG)

@@ -355,6 +355,8 @@ class App:
         self._anim_until = 0.0
         self._anim_next = 0.0
         self._relief_until: dict[int, float] = {}
+        self._spans = {}                          # agent -> stretch of work
+        self.ws_work: dict[int, activity.Span] = {}
         self._look_dir = (0, 0)
         self._look_until = 0.0
         self._screen_hash = [None, None]
@@ -1404,23 +1406,37 @@ class App:
             by_root.setdefault(root, []).append((pid, name, busy))
 
         agents, active, identities = {}, {}, {}
+        spans, work = {}, {}
         for ws, roots in self.state.ws_pids.items():
             present = set()
             working = False
+            mine = []
+
+            def clock_in(key, busy):
+                span = activity.track(self._spans.get(key), busy, shown)
+                if span:
+                    spans[key] = span
+                    mine.append(span)
+
             for root in roots:
                 for pid, name, busy in by_root.get(root, ()):
                     present.add((pid, name))
                     working |= busy
+                    clock_in((root, pid, name), busy)
             for pid, name in web.get(ws, ()):
                 present.add((pid, name))
                 key = ("web", ws, pid, name)
                 hist = histories[key] = self._activity.get(key, activity.History())
                 signal = (0 < cfg["browser_agent_cpu"] < cpu.get(pid, 0)
                           and not self._browser_media)
-                working |= hist.observe(mono, signal, polls=4, hold=0)
+                busy = hist.observe(mono, signal, polls=4, hold=0)
+                working |= busy
+                clock_in(key, busy)
             if not present:
                 continue
             identities[ws] = present
+            if mine:
+                work[ws] = activity.longest(mine)
             agents[ws] = {name for _, name in present}
             if working:
                 active[ws] = "active"
@@ -1437,6 +1453,7 @@ class App:
         self._activity = histories
         self._identities = identities
         self.ws_agents, self.ws_state = agents, active
+        self._spans, self.ws_work = spans, work
         self._relief_until = {ws: end for ws, end in self._relief_until.items()
                               if ws in agents and end > shown}
 
@@ -1833,7 +1850,9 @@ class App:
             agent = agents[current]
             gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain), agent)
             names = [self._agent_name(a) for a in agents]
-            robot.caption(c, names, mode, gesture, t, self.font, f, agent, current)
+            span = self.ws_work.get(ws) if mode != "idle" else None
+            robot.caption(c, names, mode, gesture, t, self.font, f, agent, current,
+                          span.elapsed(t) if span else None)
         else:
             labels, seen = [], set()
             for cl in sorted(
@@ -1846,8 +1865,8 @@ class App:
                     labels.append(lab)
             if not labels:
                 console.draw(c, "idle", t)
-                ui.label(c, 104, 13, 150, f"WORKSPACE {ws}", self.font)
-                ui.label(c, 104, 39, 150, "No windows yet", f)
+                # Wall time on purpose: clock.now() ignores NTP corrections.
+                console.clock_panel(c, f, ws, time.time())
                 return
             # Keep all seven rows for a busy workspace. Use spare space
             # for a title and larger type when there are fewer windows.

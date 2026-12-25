@@ -3,9 +3,9 @@
 
 """Pixel animation for the MK2's 256 x 64 monochrome agent display."""
 
-import math
+import time
 
-from . import lcd
+from . import lcd, ui
 
 
 def stamp(c, x, y, rows):
@@ -94,3 +94,48 @@ def draw(c: lcd.Canvas, mode, t, gesture="", phase=0.0):
         fill(25 + tick % 42, y-2, 5, 5)
     else:
         _prompt(c, x, y, tick)
+
+
+DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+DECODE_SECS = 0.6
+
+
+def _digit(c, x, y, ch, dot):
+    for row, bits in enumerate(lcd.LOGO_FONT[ch]):
+        for col, bit in enumerate(bits):
+            if bit == "1":
+                c.fill_rect(x + col*dot, y + row*dot, dot, dot)
+
+
+def clock_panel(c, font, ws, now):
+    """Workspace, time and date beside the terminal, x 104 to 253.
+
+    `now` is wall time. Digits that change with the minute are decoded from
+    noise first, left to right.
+    """
+    at = time.localtime(now)
+    name = f"WORKSPACE {ws}"
+    w = min(150, (font.width + 1)*len(name) + 7)
+    ui.badge(c, 104, 0, w, name, font)
+    c.fill_rect(104 + w + 4, 6, 150 - w - 4, 1)
+
+    hhmm = time.strftime("%H%M", at)
+    before = time.strftime("%H%M", time.localtime(now - 60))
+    phase = at.tm_sec + now % 1
+    for i, (x, ch) in enumerate(zip((104, 128, 162, 186), hhmm)):
+        if ch != before[i] and phase < DECODE_SECS*(i + 1)/4:
+            ch = str((int(phase*20)*7 + i*3 + int(ch)) % 10)
+        _digit(c, x, 16, ch, 4)
+    if now % 1 < 0.5:
+        for y in (24, 32):
+            c.fill_rect(152, y, 4, 4)
+
+    ui.label(c, 218, 16, 36, DAYS[at.tm_wday], font, "right")
+    for x, ch in zip((230, 243), f"{at.tm_sec:02d}"):
+        _digit(c, x, 30, ch, 2)
+
+    # The divider fills up once a minute.
+    c.fill_rect(104, 49, 150, 1)
+    c.fill_rect(104, 48, 150*at.tm_sec//59, 3)
+    c.text(104, 55, time.strftime("%Y-%m-%d", at), font)
+    ui.label(c, 218, 55, 36, time.strftime("W%V", at), font, "right")

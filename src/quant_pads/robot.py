@@ -6,7 +6,7 @@
 from functools import partial
 import math
 
-from . import console, lcd, personas
+from . import activity, console, lcd, personas
 
 
 STAR = ("...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#...")
@@ -264,7 +264,7 @@ WORK_LINES = (
 
 
 def caption(c, names, mode, gesture, t, font, small,
-            agent="", current=-1):
+            agent="", current=-1, elapsed=None):
     """Use spare rows for a caption only on single-agent workspaces."""
     x = 99
     width = lcd.WIDTH - x - 3
@@ -284,8 +284,18 @@ def caption(c, names, mode, gesture, t, font, small,
     w = (small.width + 1) * len(state) + 7
     c.fill_rect(x, 4, w, small.height + 4)
     c.text(x + 4, 6, state, small, on=False)
-    c.fill_rect(x + w + 4, 6 + small.height//2, width - w - 4, 1)
+    left, right, mid = x + w + 4, x + width, 6 + small.height//2
     c.text(x, 31 - font.height//2, names[0][:width//(font.width+1)], font)
+    if elapsed is None:
+        c.fill_rect(left, mid, right - left, 1)
+    else:
+        # The timer sits in the middle of the rule.
+        timer = activity.stopwatch(elapsed)
+        tw = (small.width + 1) * len(timer) - 1
+        tx = left + (right - left - tw)//2
+        c.fill_rect(left, mid, tx - 4 - left, 1)
+        c.fill_rect(tx + tw + 4, mid, right - tx - tw - 4, 1)
+        c.text(tx, 6, timer, small)
     persona = personas.PERSONAS.get(agent)
     if mode == "active":
         lines = persona.work if persona else WORK_LINES

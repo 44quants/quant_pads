@@ -112,3 +112,50 @@ class History:
             self.until = now + hold
             return True
         return now < self.until
+
+
+# Of 65 recorded Claude pauses, 37 ended within 5 s and only two more within
+# 20 s. The short ones are gaps in the evidence, not finished turns.
+RESUME_SECS = 5.0
+
+
+@dataclass
+class Span:
+    """One stretch of work. `end` stays None while it is running."""
+
+    start: float
+    end: float | None = None
+
+    def elapsed(self, now):
+        return max(0.0, (now if self.end is None else self.end) - self.start)
+
+
+def track(span, busy, now):
+    """The span after one more poll of the same agent."""
+    if not busy:
+        if span and span.end is None:
+            return Span(span.start, now)
+        return span
+    if span and (span.end is None or now - span.end <= RESUME_SECS):
+        return Span(span.start)
+    return Span(now)
+
+
+def longest(spans):
+    """What a shared workspace shows: running work first, then the last done."""
+    running = [s for s in spans if s.end is None]
+    if running:
+        return min(running, key=lambda s: s.start)
+    return max(spans, key=lambda s: s.end, default=None)
+
+
+def stopwatch(seconds):
+    """Up to seven characters: 04:12, 1:04:12, 12h04m, 3d07h."""
+    s = max(0, int(seconds))
+    if s < 3600:
+        return f"{s//60:02d}:{s%60:02d}"
+    if s < 36000:
+        return f"{s//3600}:{s//60%60:02d}:{s%60:02d}"
+    if s < 86400:
+        return f"{s//3600}h{s//60%60:02d}m"
+    return f"{s//86400}d{s//3600%24:02d}h"

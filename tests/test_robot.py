@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from quant_pads import app, lcd, maschine, personas, robot
+from quant_pads import activity, app, lcd, maschine, personas, robot
 
 
 class RobotTest(unittest.TestCase):
@@ -141,14 +141,16 @@ class RobotTest(unittest.TestCase):
         a.font = SimpleNamespace(width=8, height=16)
         a.ws_agents = {4: {"codex"}}
         a._relief_until = {4: 14}
+        a.ws_work = {4: activity.Span(2, 13)}
         a.draw_robot = Mock(return_value="")
-        for state, now, label in (("active", 12, "WORKING"), ("idle", 13, "READY"),
-                                  ("idle", 14, "IDLE")):
+        for state, now, label, timer in (
+                ("active", 12, "WORKING", ["00:11"]), ("idle", 13, "READY", ["00:11"]),
+                ("idle", 14, "IDLE", [])):
             a.ws_state = {4: state}
             c = Mock()
             a.draw_right(c, now)
-            self.assertEqual([call.args[2] for call in c.text.call_args_list][:2],
-                             [label, "Codex"])
+            self.assertEqual([call.args[2] for call in c.text.call_args_list][:-1],
+                             [label, "Codex", *timer])
         a.ws_agents[4].add("claude")
         c = Mock()
         a.draw_right(c, 15)

@@ -73,6 +73,7 @@ class ControlTest(unittest.TestCase):
         a.cfg["agent_log_dirs"] = {}
         a._activity, a._identities, a._relief_until = {}, {}, {}
         a.ws_agents, a.ws_state = {}, {}
+        a._spans, a.ws_work = {}, {}
         a._codex = Mock()
         a._codex.poll.return_value = {}
         a._browser_media = False
@@ -86,6 +87,43 @@ class ControlTest(unittest.TestCase):
             self.t += .5
             self.a._poll_agents(cpu or {}, time.time(), self.t)
         return set(self.a.ws_state)
+
+    def test_timer_bridges_gaps_but_not_new_turns(self):
+        self.m.agents = {10: (1, "codex")}
+        def at(now, busy):
+            self.a._codex.poll.return_value = {10: busy}
+            with patch.object(app.clock, "now", return_value=now):
+                self.poll()
+            span = self.a.ws_work.get(11)
+            return span and span.elapsed(now)
+        self.assertIsNone(at(100, False))
+        self.assertEqual(at(101, True), 0)
+        # Control stops polling in the other modes. The count goes on.
+        self.assertEqual(at(161, True), 60)
+        self.assertEqual(at(162, False), 61)
+        self.assertEqual(at(164, False), 61)
+        self.assertEqual(at(166, True), 65)
+        self.assertEqual(at(170, False), 69)
+        self.assertEqual(at(176, True), 0)
+        # The timer follows a moved window and dies with its process.
+        self.a.state.ws_pids = {12: {1}}
+        with patch.object(app.clock, "now", return_value=180):
+            self.poll()
+        self.assertEqual(self.a.ws_work[12].elapsed(180), 4)
+        self.m.agents = {20: (1, "codex")}
+        self.a._codex.poll.return_value = {20: True}
+        with patch.object(app.clock, "now", return_value=181):
+            self.poll()
+        self.assertEqual(self.a.ws_work[12].elapsed(181), 0)
+
+    def test_stopwatch_and_shared_workspace(self):
+        for secs, text in ((0, "00:00"), (3599.9, "59:59"), (3600, "1:00:00"),
+                           (35999, "9:59:59"), (36000, "10h00m"),
+                           (86399, "23h59m"), (86400, "1d00h"), (-3, "00:00")):
+            self.assertEqual(activity.stopwatch(secs), text)
+        done, old, new = activity.Span(1, 9), activity.Span(3), activity.Span(5)
+        self.assertIs(activity.longest([done, new, old]), old)
+        self.assertIs(activity.longest([activity.Span(4, 6), done]), done)
 
     def test_other_window_and_typing(self):
         self.m.pty_rate = {2: 5000}

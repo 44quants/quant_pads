@@ -599,6 +599,15 @@ transform cost several-fold (this mistake was made twice).
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
 
+## Work timer and clock panel
+
+- Busy detection flickers. Of 65 journaled Claude pauses, 37 ended within
+  5 s and only two more within 20 s. `activity.RESUME_SECS` bridges them,
+  or the timer restarts mid-turn. Spans belong to an agent process, not to
+  a workspace, and survive the other modes, where nothing is polled.
+- The clock panel is the one place that shows `time.time()`. `clock.now()`
+  ignores NTP corrections, so it would display a wrong time after boot.
+
 ## Hypr Audio cassette
 
 - A skip can briefly pair the NEW title with the OLD artist even when
