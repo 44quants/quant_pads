@@ -60,7 +60,7 @@ import time
 import tomllib
 import traceback
 
-from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
+from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -336,7 +336,6 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _led_mode = "control"
     _jam = None
-    _slot_steps = 0                  # knob 7 steps the main loop hasn't made yet
     _notice = ("", 0.0)              # short message on the right LCD, end time
     _dictation = False
     _poweroff_at = 0.0               # when the power-off question came up
@@ -381,12 +380,13 @@ class App:
         self._jog_down = False        # jog wheel currently pressed
         self._jog_dirty = False       # wheel turned around/while pressed
         self._jog_dir = 0             # queued jog direction (drained on tick)
+        self._turned = deque()        # queued (knob, step) of knobs 2, 6 and 7
         self._jog_ctx = None          # frozen window order during a jog walk
         self._jog_win = None          # last window the jog focused
         self._jog_step_at = 0.0       # time of the last jog focus jump
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
-        self._vol_acc = 0.0           # pending volume % (flushed on tick)
+        self._vol_steps = 0           # pending volume % (flushed on tick)
         self._bwrite_at = 0.0         # last brightness state-file write
         self._b_pending = False       # brightness change not yet persisted
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
@@ -414,11 +414,7 @@ class App:
         threading.Thread(target=self._mode_worker,
                          daemon=True).start()
         self._splash_until = 0.0                 # mode-switch splash
-        self._enc_accum: dict[int, float] = {}   # encoder ticks carried over
-        self._yt_acc = 0                          # knob2 steps toward a 5s seek
-        self._enc_engaged: set[int] = set()      # encoders mid-turn
-        self._enc_last_tick: dict[int, float] = {}  # last tick time per enc
-        self._enc_last: dict[int, float] = {}    # last step time per encoder
+        self._knobs = knobs.Knobs()
         self._dictation = False                  # dictation recording live
         self._dictation_at = 0.0                 # when recording started
         self._dict_stopped_at = 0.0              # last dictation stop
@@ -786,7 +782,8 @@ class App:
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
-        self._jog_dir = self._slot_steps = 0
+        self._jog_dir = 0
+        self._turned = deque()
         self._jog_down = self._jog_dirty = False
         if self._dictation:
             self._dictation = False
@@ -971,64 +968,6 @@ class App:
                   file=sys.stderr, flush=True)
             hypr.shutdown()
 
-    def _enc_step(self, idx: int, delta: int, engage: int = 32,
-                  cadence: float = 0.25, idle: float = 0.15) -> int:
-        """Time-normalized stepping: -1/0/+1 per `cadence` while turning.
-
-        The MK2 knobs are detent-free high-resolution encoders, so tick
-        count is proportional to how fast you spin, not how far you want
-        to go.  A step needs `engage` ticks of travel and fires no
-        faster than once per `cadence` — a slow turn is tick-limited, a
-        wild spin is cadence-limited.  Motion since the last step
-        decides direction, so reversing mid-turn works; `idle` without
-        ticks disengages.
-        """
-        now = clock.now()
-        if now - self._enc_last_tick.get(idx, 0.0) > idle:
-            self._enc_accum[idx] = 0.0
-            self._enc_engaged.discard(idx)
-        self._enc_last_tick[idx] = now
-        acc = self._enc_accum.get(idx, 0.0) + delta
-
-        if idx not in self._enc_engaged:
-            self._enc_accum[idx] = acc
-            if abs(acc) < engage:
-                return 0
-            self._enc_engaged.add(idx)
-            self._enc_accum[idx] = 0.0
-            self._enc_last[idx] = now
-            return 1 if acc > 0 else -1
-
-        self._enc_accum[idx] = acc
-        if (abs(acc) < engage
-                or now - self._enc_last.get(idx, 0.0) < cadence):
-            return 0
-        self._enc_accum[idx] = 0.0
-        self._enc_last[idx] = now
-        return 1 if acc > 0 else -1
-
-    def _enc_slots(self, idx: int, delta: int, travel: int = 96) -> int:
-        """Steps by distance alone: `travel` ticks each, at any speed.
-
-        For picking one of many slots. _enc_step repeats on a timer, so a
-        turn went on stepping until the hand stopped. A turn of the knob is
-        1024 ticks, about one round of the ten slots. The first step comes
-        at two thirds, and stepping back needs a third of the travel, so a
-        shaky finger doesn't bounce between two slots.
-        """
-        now = clock.now()
-        acc = self._enc_accum.get(idx, 0.0)
-        if now - self._enc_last_tick.get(idx, 0.0) > 0.5:
-            acc = 0.0
-        self._enc_last_tick[idx] = now
-        acc += delta
-        step = 0
-        if abs(acc) >= travel * 2/3:
-            step = 1 if acc > 0 else -1
-            acc -= step * travel
-        self._enc_accum[idx] = acc
-        return step
-
     def _free_vram(self) -> None:
         """Graceful VRAM sweep, off the main loop: ollama stop every
         loaded model, then deepseek stop — each step fails soft."""
@@ -1166,15 +1105,9 @@ class App:
         if self._mode == "control":
             self._look(LOOK_ENCODERS[idx])
         if idx == 8:
-            # Jam uses the same touch threshold on all eight knobs.
-            # Two percent per step keeps the full unlock sweep practical.
-            if self._mode == "jam":
-                delta = 4 * self._jam.knob_steps(idx, delta)
-                if not delta:
-                    return
-            # rightmost knob: global LED brightness, ~0.5% per tick; at
-            # zero the LCDs blank too — global, works in every mode
-            b = max(0.0, min(1.0, self.dev.brightness + delta * 0.005))
+            # global LED brightness. At zero the LCDs blank too, in every mode
+            steps = self._knobs.value(8, delta, knobs.PERCENT, clock.now())
+            b = max(0.0, min(1.0, round(self.dev.brightness + steps/100, 3)))
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
@@ -1218,66 +1151,21 @@ class App:
                 # the jog is a detented wheel — raw steps are honest
                 self._games.on_encoder(idx, delta)
             else:
-                # the knobs are detent-free high-resolution encoders:
-                # raw deltas make target tuning jump like crazy (user
-                # report). Time-normalized stepping — same treatment
-                # the control-mode knobs get. NOTE: _enc_step state is
-                # per-index and shared across modes; control mode uses
-                # 2/6/7, games currently only 1 — no collision today.
-                step = self._enc_step(idx, delta, engage=32, cadence=0.3)
+                step = self._knobs.choice(idx, delta, clock.now())
                 if step:
                     self._games.on_encoder(idx, step)
             return
         if idx == 1:
-            # leftmost knob: system volume, ~0.15% per tick. Deltas pile
-            # up here and the main loop flushes one change per tick —
-            # spawning per HID report (~750/s) is a process storm.
-            self._vol_acc += delta * 0.15
+            # system volume. Steps pile up here and the main loop flushes one
+            # change per tick: spawning per HID report is a process storm
+            self._vol_steps += self._knobs.value(
+                1, delta, knobs.PERCENT, clock.now())
             return
-        if idx == 2:
-            # 2nd from left: seek a playing YouTube video. YT's arrow
-            # keys only do 5s jumps, so 3 steps fire one arrow — the
-            # knob rate is ~1.7s/detent. Only when a YouTube window is
-            # focused, otherwise the keys would land in whatever is.
-            step = self._enc_step(idx, delta, engage=8, cadence=0.12)
+        if idx in (2, 6, 7):
+            step = self._knobs.choice(idx, delta, clock.now())
             if step:
-                self._yt_acc = (step if self._yt_acc * step < 0
-                                else self._yt_acc + step)
-                if abs(self._yt_acc) >= 3:
-                    fwd = self._yt_acc > 0
-                    self._yt_acc = 0
-                    try:
-                        st = self.state
-                        win = next(
-                            (c for c in st.clients
-                             if c.address == st.active_win), None)
-                        if win is not None and "youtube" in win.title.lower():
-                            hypr.send_key("Right" if fwd else "Left")
-                        else:
-                            print("seek: focused window is not YouTube",
-                                  file=sys.stderr, flush=True)
-                            self._say("Focus YouTube")
-                    except Exception as e:
-                        print(f"seek failed: {e}", file=sys.stderr,
-                              flush=True)
-            return
-        if idx == 7:
-            # 2nd from right: move active window through the ws slots of
-            # its monitor's block, wrapping last -> first
-            step = self._enc_slots(idx, delta)
-            if step:
-                self._slot_steps += step    # the main loop moves the window
+                self._turned.append((idx, step))    # for the main loop
                 self._wake.set()
-            return
-        if idx == 6:
-            # 3rd from right: move active window to the active ws of the
-            # next/prev monitor in spatial order, wrapping around
-            step = self._enc_step(idx, delta, engage=64)
-            if step:
-                try:
-                    self._move_window_mon(step)
-                except Exception as e:
-                    print(f"move mon failed: {e}", file=sys.stderr, flush=True)
             return
         if idx == 0:
             now = clock.now()
@@ -1294,6 +1182,35 @@ class App:
             # carry several counts when the wheel moves fast.
             self._jog_dir += delta
             self._wake.set()
+
+    def _drain_knobs(self) -> None:
+        """One action per knob, however far it turned since the last frame."""
+        turned = {}
+        while self._turned:
+            idx, step = self._turned.popleft()
+            turned[idx] = turned.get(idx, 0) + step
+        for idx, steps in turned.items():
+            if not steps:
+                continue
+            try:
+                {2: self._seek_youtube, 6: self._move_window_mon,
+                 7: self._move_window_ws}[idx](steps)
+            except Exception as e:
+                print(f"knob {idx} failed: {e}", file=sys.stderr, flush=True)
+                self._say("Seek failed" if idx == 2 else "Can't move window")
+
+    def _seek_youtube(self, steps: int) -> None:
+        """YouTube's arrow keys jump 5 s each. They go to whatever window
+        has the focus, so only send them when that is YouTube."""
+        st = self.state
+        win = next((c for c in st.clients if c.address == st.active_win), None)
+        if win is None or "youtube" not in win.title.lower():
+            print("seek: focused window is not YouTube",
+                  file=sys.stderr, flush=True)
+            self._say("Focus YouTube")
+            return
+        for _ in range(abs(steps)):
+            hypr.send_key("Right" if steps > 0 else "Left")
 
     def _move_window_ws(self, direction: int) -> None:
         st = hypr.poll()
@@ -1312,6 +1229,7 @@ class App:
     def _move_window_mon(self, direction: int) -> None:
         st = hypr.poll()
         if len(st.monitors) < 2:
+            self._say("Only one monitor")
             return
         win = next((c for c in st.clients if c.address == st.active_win),
                    None)
@@ -1319,13 +1237,16 @@ class App:
             (m for m in st.monitors
              if win is not None and m.active_ws == win.workspace_id),
             None) or next((m for m in st.monitors if m.focused), None)
-        if cur is None:
+        if win is None or cur is None:
+            self._say("No window focused")
             return
         target = st.monitors[
             (st.monitors.index(cur) + direction) % len(st.monitors)]
         print(f"move win -> mon {target.group} ({target.name})",
               file=sys.stderr, flush=True)
-        hypr.move_window_monitor(target.name)
+        if target is not cur:       # a whole round ends where it began
+            hypr.move_window_monitor(target.name)
+        self._say(f"Window on monitor {target.group}", 1.2)
 
     def _win_ctx(self, st):
         """(monitor order, ws rank per monitor, host lookups) for the jog.
@@ -2225,7 +2146,8 @@ class App:
         if self._jam is not None:
             self._jam.reset_input()
         self._jog_down = self._jog_dirty = False
-        self._jog_dir = self._slot_steps = self._erase_count = 0
+        self._jog_dir = self._erase_count = 0
+        self._turned = deque()
         self._look_until = 0.0
         self._dictation_at = 0.0  # cancel any pending post-transcript Enter
         if self._dictation:
@@ -2345,18 +2267,10 @@ class App:
                 self._jog_cycle(d)
             except Exception as e:
                 print(f"jog failed: {e}", file=sys.stderr, flush=True)
-        if self._slot_steps:
-            d, self._slot_steps = self._slot_steps, 0
-            try:
-                self._move_window_ws(d)
-            except Exception as e:
-                print(f"move ws failed: {e}", file=sys.stderr, flush=True)
-                self._say("Can't move window")
-        # Keep the fraction. A slow turn collects less than half a percent
-        # per tick, and dropping it made the knob ignore slow turns.
-        steps = round(self._vol_acc)
-        if steps:
-            self._vol_acc -= steps
+        if self._turned:
+            self._drain_knobs()
+        if self._vol_steps:
+            steps, self._vol_steps = self._vol_steps, 0
             hypr.nudge_volume(steps)
         if self._b_pending and now - self._bwrite_at > 1.0:
             self._save_brightness()

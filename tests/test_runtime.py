@@ -389,7 +389,7 @@ class LoopTest(unittest.TestCase):
             for _ in range(20):
                 self.a._on_encoder(1, 1)
                 self.a._frame()
-        self.assertEqual(sum(c.args[0] for c in nudge.call_args_list), 3)
+        self.assertEqual(sum(c.args[0] for c in nudge.call_args_list), 2)
 
     def test_drawing_error_costs_one_frame(self):
         with mock.patch.object(self.a, "_begin_boot"), mock.patch.object(app.gc, "freeze"), \

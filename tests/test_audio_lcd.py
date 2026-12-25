@@ -111,7 +111,7 @@ def tickable(playing: bool, raw: list[float]) -> audio.AudioMode:
     poll must NOT fire (it would re-read the real mpris state), so
     _meta_at is pinned to the present."""
     m = audio.AudioMode.__new__(audio.AudioMode)
-    m._vol_acc = 0.0
+    m._vol_steps = 0
     m._watch_track_until = 0.0
     # pinned in the future: the metadata poll never comes due, so
     # tick() can neither re-read real mpris state nor touch the eq

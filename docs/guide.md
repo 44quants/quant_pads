@@ -74,6 +74,12 @@ How "working" is decided is described in
 
 ### Buttons, wheel and knobs
 
+The knobs feel the same in every mode. Only the distance counts, not the
+speed. **Values** like volume, brightness, EQ and Jam sounds take about one
+full turn for their whole range and ignore a light touch. **Choices** like a
+slot, a monitor or a game setting take about a tenth of a turn each. The jog
+wheel does one thing per click.
+
 | Control | Action |
 |---|---|
 | group A-H | focus a monitor, ordered top left to bottom right. The LED takes the highest-priority color on that monitor |
@@ -85,9 +91,9 @@ How "working" is decided is described in
 | jog wheel, turn | cycle through all windows: monitor by monitor, workspace by workspace, left to right. Scratchpad windows come last |
 | jog wheel, press | close the focused window and move to the next one. With no windows left anywhere it asks **POWER OFF?** A second press within 3 s shuts the machine down, anything else cancels |
 | knob 1 | system volume |
-| knob 2 | seek a YouTube video by 5 s. Only when its window is focused |
-| knob 6 | move the focused window to another monitor |
-| knob 7 | move the focused window to another workspace. Every tenth of a turn is one slot, at any speed, and the right LCD shows where it landed |
+| knob 2 | seek a YouTube video by 5 s per step. Only when its window is focused |
+| knob 6 | move the focused window to another monitor. The right LCD shows which |
+| knob 7 | move the focused window to another workspace slot. The right LCD shows which |
 
 ### Screens
 
@@ -153,7 +159,7 @@ focus. While you dictate, `REC` and the time are shown there.
   ±12dB per band (60 / 170 / 400 / 1k / 2.5k / 6k / 12k Hz). Knob 8
   stays the global brightness/lock in every mode.
 - **ERASE twice** within two seconds — sets the EQ back to flat.
-- **Jog wheel** — system volume; **press** toggles mute. Both go
+- **Jog wheel** — system volume, 1% per click; **press** toggles mute. Both go
   through `omarchy-audio-output-volume`, so they hit the real output
   sink (never the EQ node) and raise the Omarchy OSD — exactly like
   the keyboard's volume keys.
@@ -303,8 +309,7 @@ and [Meinl on hand technique](https://meinlpercussion.com/content/percussion/ser
   level stays fixed. Press again for DynVel.
 
 - Jam ignores small knob movements. Turn continuously to adjust a
-  setting. After 180 ms at rest, any partial step is discarded. The
-  jog wheel keeps its usual sensitivity.
+  setting. After 180 ms at rest, any partial step is discarded.
 - **Hit a pad, press screen button 7, then turn knob 7** to balance
   that pad against the kit. The lit button means pad gain. Each step
   is 0.5 dB from −60 to +12 dB. Return to 0 dB for the preset level.

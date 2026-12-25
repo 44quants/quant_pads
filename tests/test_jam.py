@@ -15,7 +15,7 @@ sys.path.insert(0, "src")
 
 import numpy as np
 
-from quant_pads import engine, jam, kits, synth
+from quant_pads import engine, jam, kits, knobs, synth
 
 
 class TouchClock:
@@ -714,11 +714,11 @@ class KnobEditTest(unittest.TestCase):
         a.dev = a._jam.dev
         a.use_screens = False
         a._screens_off = True
+        a._knobs = knobs.Knobs()
         a.dev.brightness = 0.98
-        a._on_encoder(8, 4)
-        self.assertEqual(a.dev.brightness, 0.98)
-        a._on_encoder(8, 4)
-        self.assertEqual(a.dev.brightness, 1)
+        for ticks, level in ((4, 0.98), (4, 0.98), (4, 0.99), (4, 0.99), (4, 1)):
+            a._on_encoder(8, ticks)
+            self.assertEqual(a.dev.brightness, level)
         self.assertFalse(a._screens_off)
 
 
@@ -852,7 +852,7 @@ class KnobEditTest(unittest.TestCase):
     def test_volume_jog_accumulates(self):
         j = make_jam()
         j.on_encoder(0, 2)
-        self.assertAlmostEqual(j._vol_acc, 1.2)
+        self.assertEqual(j._vol_steps, 2)
 
     def test_drive_knob_scales_master(self):
         j = make_jam()

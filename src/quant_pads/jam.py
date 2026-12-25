@@ -22,7 +22,7 @@ import tomllib
 
 import numpy as np
 
-from . import engine, hypr, kits, lcd, maschine, ui
+from . import engine, hypr, kits, knobs, lcd, maschine, ui
 
 JAM_CONFIG = os.path.expanduser("~/.config/quant_pads/jam.toml")
 
@@ -66,7 +66,6 @@ _KNOB_PARAMS = {1: "tune", 2: "decay", 3: "attack", 4: "snappy",
 
 # A single MK2 report can move a knob by up to four ticks.
 KNOB_TICKS = 8
-KNOB_IDLE = 0.18
 
 # idle pad guide: fraction of family color shown at rest
 GUIDE_DIM = 0.5
@@ -140,8 +139,8 @@ class JamMode:
         self._flash = [(0.0, 0.0)] * 16
         self._last_vel = 0.0
         self.on_hit = lambda: None   # wakes the display loop
-        self._vol_acc = 0.0
-        self._turns = {}
+        self._vol_steps = 0
+        self._knobs = knobs.Knobs()
         self._phos = np.zeros((lcd.HEIGHT, 224),
                               dtype=np.float32)   # scope phosphor
         self._cfg = self._load_cfg()
@@ -209,7 +208,7 @@ class JamMode:
             self._switch_interval = None
 
     def exit(self) -> None:
-        self._turns.clear()
+        self._knobs.clear()
         self._erase_until = 0.0
         try:
             self.engine.stop()
@@ -560,7 +559,7 @@ class JamMode:
         if not down:
             return
         if name == "erase":
-            self._turns.clear()
+            self._knobs.clear()
             self._erase_kit()
             return
         if name != "shift":
@@ -568,13 +567,13 @@ class JamMode:
         if name.startswith("group_"):
             gi = ord(name[-1].lower()) - ord("a")
             if 0 <= gi < len(kits.KITS):
-                self._turns.clear()
+                self._knobs.clear()
                 self._kit = gi
                 self._edit_text = ""
                 print(f"jam: kit {kits.KITS[gi]['name']}",
                       flush=True)
         elif name.startswith("display"):
-            self._turns.clear()
+            self._knobs.clear()
             pad = self._target()
             if name == "display7":
                 self._gain_mode = not self._gain_mode
@@ -596,24 +595,18 @@ class JamMode:
                   flush=True)
 
     def knob_steps(self, idx: int, delta: int) -> int:
-        """Count net travel, retaining overshoot only within the same turn."""
+        """Steps of the shared knob feel, kept apart per edited pad."""
         now = time.monotonic()
         # Master drive and brightness stay global while pads are changing.
         target = self._target() if idx <= 6 or (idx == 7 and self._gain_mode) else None
-        last, previous, ticks = self._turns.get(idx, (0.0, None, 0))
-        if now - last >= KNOB_IDLE or previous != target:
-            ticks = 0
-        ticks += delta
-        steps = ticks // KNOB_TICKS if ticks >= 0 else -(-ticks // KNOB_TICKS)
-        self._turns[idx] = (now, target, ticks - steps * KNOB_TICKS)
-        return steps
+        return self._knobs.value(idx, delta, KNOB_TICKS, now, target)
 
     def on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:
             # jog: master volume — the same gesture as Hypr Audio, so
             # the hand never has to relearn. Resolved through the
             # omarchy script -> OSD, like the keyboard's keys
-            self._vol_acc += delta * 0.6
+            self._vol_steps += delta      # 1% per click
             return
         delta = self.knob_steps(idx, delta)
         if not delta:
@@ -631,7 +624,7 @@ class JamMode:
         if idx == 7:
             # knob 7: master bus drive into the soft clipper — the
             # glue control, 0.4..1.6 around the configured center
-            self._drive = min(1.6, max(0.4, self._drive + delta * 0.02))
+            self._drive = min(1.6, max(0.4, self._drive + delta * 0.01))
             self.engine.master = self._cfg["master"] * self._drive
             self._feedback(f"Master drive  {self._drive:.2f}x")
             return
@@ -696,9 +689,8 @@ class JamMode:
     # -- per-tick (main loop) -------------------------------------------------
 
     def tick(self, now: float) -> None:
-        if self._vol_acc:
-            steps = round(self._vol_acc)
-            self._vol_acc -= steps  # keep the fraction for slow turns
+        if self._vol_steps:
+            steps, self._vol_steps = self._vol_steps, 0
             hypr.nudge_volume(steps)
 
     # -- LEDs -------------------------------------------------------------------

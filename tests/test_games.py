@@ -272,7 +272,7 @@ class GamesShellTest(unittest.TestCase):
                 m.on_button("play", True)
                 m.on_encoder(0, -1)
                 m.tick(0)
-                self.assertEqual(volume.call_args_list, [mock.call(2), mock.call(-1)])
+                self.assertEqual(volume.call_args_list, [mock.call(3), mock.call(-1)])
                 self.assertEqual(m._players, 2)
 
     def test_group_switches_game_and_drops_to_setup(self):

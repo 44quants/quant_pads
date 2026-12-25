@@ -31,7 +31,7 @@ import sys
 import time
 import tomllib
 
-from . import clock, console, eq, hypr, jobs, lcd, mpris, party, spectrum, ui
+from . import clock, console, eq, hypr, jobs, knobs, lcd, mpris, party, spectrum, ui
 
 BUTTONS_PATH = os.path.expanduser(
     "~/.config/quant_pads/audio_buttons.toml")
@@ -54,7 +54,7 @@ _COL_BAND = (0, 1, 2, 3)
 _BAND_GAIN = (1.0, 1.0, 0.85, 1.0)
 
 SEEK_SECS = 5.0
-EQ_STEP_TICKS = 24          # encoder ticks per 1dB step
+EQ_STEP_TICKS = 40          # knob ticks per 1 dB, the whole range in a turn
 EQ_MAX_DB = 12.0
 EQ_OVERLAY_S = 2.0          # bars stay up this long after last turn
 SWING_LED = 14              # just enough to invite a press
@@ -101,8 +101,8 @@ class AudioMode:
         self.eq = eq.FilterEQ()
         self._gains = [0.0] * 8          # per-band dB, knob order
         self._gains_synced = False
-        self._vol_acc = 0.0
-        self._enc_accum: dict[int, float] = {}
+        self._vol_steps = 0
+        self._knobs = knobs.Knobs()
         self._meta: dict = {}
         self._meta_at = 0.0
         self._playing = False
@@ -345,22 +345,20 @@ class AudioMode:
 
     def on_encoder(self, idx: int, delta: int) -> None:
         if idx == 0:                                 # jog -> volume
-            self._vol_acc += delta * 0.6
+            self._vol_steps += delta      # 1% per click
             return
         if not 1 <= idx <= 7:                        # knob 8 is brightness
             return
         self._erase_until = 0.0
         self._eq_at = clock.now()        # pop the EQ overlay instantly
         self._last_eq_band = idx - 1
-        acc = self._enc_accum.get(idx, 0.0) + delta
-        if abs(acc) < EQ_STEP_TICKS:
-            self._enc_accum[idx] = acc
+        steps = self._knobs.value(idx, delta, EQ_STEP_TICKS, clock.now())
+        if not steps:
             return
-        self._enc_accum[idx] = 0.0
         band = idx - 1
         self._gains[band] = max(
             -EQ_MAX_DB, min(EQ_MAX_DB,
-                            self._gains[band] + (1.0 if acc > 0 else -1.0)))
+                            self._gains[band] + steps))
         jobs.submit("eq", f"eq band {band + 1}", lambda: self._send_gain(band))
 
     def _send_gain(self, band: int) -> None:
@@ -420,9 +418,8 @@ class AudioMode:
         self.eq.enforce_volume()
 
     def tick(self, now: float) -> None:
-        if self._vol_acc:
-            steps = round(self._vol_acc)
-            self._vol_acc -= steps  # keep the fraction for slow turns
+        if self._vol_steps:
+            steps, self._vol_steps = self._vol_steps, 0
             hypr.nudge_volume(steps)
         # our own next/prev arms a fast-poll window so the deck
         # flips ~0.4s after the skip, instead of waiting for two regular polls

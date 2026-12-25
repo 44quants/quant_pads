@@ -1,63 +1,163 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Knob 7 picks a workspace slot by how far it turns."""
+"""Every knob steps by how far it turns, at the same pace in every mode."""
 
+from collections import deque
 import threading
+import types
 import unittest
 from unittest import mock
 
-from quant_pads import app as app_mod, hypr
+from quant_pads import app as app_mod, hypr, knobs
+
+TURN = 1024
 
 
-class SlotKnobTest(unittest.TestCase):
+class KnobsTest(unittest.TestCase):
+    def turn(self, step, ticks, seconds, start=100.0):
+        sign = 1 if ticks > 0 else -1
+        return sum(step(sign, start + i*seconds/abs(ticks))
+                   for i in range(abs(ticks)))
+
+    def test_speed_does_not_matter(self):
+        k = knobs.Knobs()
+        value = lambda d, now: k.value(1, d, 10, now)
+        choice = lambda d, now: k.choice(2, d, now)
+        for n, seconds in enumerate((0.1, 1, 5)):
+            for sign in (1, -1):
+                at = 100 + 100*n + 50*(sign < 0)
+                self.assertEqual(self.turn(value, sign*300, seconds, at), sign*30)
+                self.assertEqual(self.turn(choice, sign*288, seconds, at), sign*3)
+
+    def test_one_big_report_equals_many_small_ones(self):
+        k = knobs.Knobs()
+        self.assertEqual(k.choice(1, 288, 100), 3)
+        self.assertEqual(k.choice(1, -288, 200), -3)
+        self.assertEqual(k.value(1, -35, 10, 300), -3)
+
+    def test_touch_and_shaking_do_nothing(self):
+        k = knobs.Knobs()
+        for i in range(50):
+            self.assertEqual(k.value(1, (4, -4)[i % 2], 10, 100 + i/100), 0)
+            self.assertEqual(k.value(3, 4, 10, 100 + i), 0)   # separate touches
+        self.assertEqual(k.choice(2, 64, 100), 1)
+        for i in range(10):
+            self.assertEqual(k.choice(2, (-20, 20)[i % 2], 100 + i/100), 0)
+
+    def test_partial_turn_stays_with_its_target(self):
+        k = knobs.Knobs()
+        self.assertEqual(k.value(1, 9, 10, 100, "pad 1"), 0)
+        self.assertEqual(k.value(1, 9, 10, 100, "pad 2"), 0)
+
+
+class ControlKnobTest(unittest.TestCase):
     def setUp(self):
         a = self.a = app_mod.App.__new__(app_mod.App)
-        a._mode, a._screens_off = "control", False
-        a._enc_accum, a._enc_last_tick = {}, {}
-        a._look, a._wake = mock.Mock(), threading.Event()
+        a._mode, a._screens_off, a.use_screens = "control", False, False
+        a._knobs, a._turned, a._vol_steps = knobs.Knobs(), deque(), 0
+        a._pad_held, a._jam, a._dictation = {}, None, False
+        a._look, a._wake, a.dev = mock.Mock(), threading.Event(), mock.Mock()
         self.now = 100.0
         self.enterContext(mock.patch.object(
             app_mod.clock, "now", lambda: self.now))
+        self.enterContext(mock.patch("builtins.print"))
+        self.state = hypr.State(
+            monitors=[hypr.Monitor(n, i, i*10 + 1, not i, group="ABC"[i])
+                      for i, n in enumerate(("DP-1", "DP-2", "DP-3"))],
+            clients=[hypr.Client("0xa", 1, 1, "foot", "")], active_win="0xa")
+        self.enterContext(mock.patch.object(
+            hypr, "poll", lambda: self.state))
+        self.slot = self.enterContext(mock.patch.object(hypr, "move_window_slot"))
+        self.mon = self.enterContext(mock.patch.object(hypr, "move_window_monitor"))
+        self.key = self.enterContext(mock.patch.object(hypr, "send_key"))
 
-    def turn(self, ticks, seconds):
-        """Turn at an even speed and return the slots that asks for."""
-        before = self.a._slot_steps
-        for _ in range(abs(ticks)):
-            self.now += seconds / abs(ticks)
-            self.a._on_encoder(7, 1 if ticks > 0 else -1)
-        return self.a._slot_steps - before
-
-    def test_speed_does_not_matter(self):
-        for seconds in (0.1, 1, 5):
-            self.now += 1
-            self.assertEqual(self.turn(3*96, seconds), 3)
-            self.now += 1
-            self.assertEqual(self.turn(-3*96, seconds), -3)
-
-    def test_small_touch_and_shaking_do_nothing(self):
-        self.assertEqual(self.turn(40, 0.2), 0)
+    def turn(self, idx, ticks):
         self.now += 1
-        self.assertEqual(self.turn(64, 0.2), 1)
-        for _ in range(5):
-            self.assertEqual(self.turn(-20, 0.1), 0)
-            self.assertEqual(self.turn(20, 0.1), 0)
+        for _ in range(abs(ticks)):
+            self.now += 0.001
+            self.a._on_encoder(idx, 1 if ticks > 0 else -1)
 
-    def move(self, steps, ws=9, active="0xa"):
-        state = hypr.State(clients=[hypr.Client("0xa", 1, ws, "foot", "")],
-                           active_win=active)
-        with mock.patch.object(hypr, "poll", return_value=state), \
-                mock.patch.object(hypr, "move_window_slot") as sent:
-            self.a._move_window_ws(steps)
-        return sent
+    def test_values_take_about_a_turn(self):
+        self.a.dev.brightness = 1.0
+        self.turn(8, -TURN//2)
+        self.assertAlmostEqual(self.a.dev.brightness, 0.49)
+        self.assertFalse(self.a._screens_off)
+        self.turn(8, -TURN//2)
+        self.assertTrue(self.a._screens_off)    # 0% locks
+        self.turn(8, TURN)
+        self.assertEqual(self.a.dev.brightness, 1)
+        self.assertFalse(self.a._screens_off)
+        self.turn(1, TURN)
+        self.assertEqual(self.a._vol_steps, 102)
 
-    def test_several_slots_are_one_move(self):
-        self.move(3).assert_called_once_with(2)     # 9, 10, 1, 2
-        self.assertEqual(self.a._notice[0], "Window in slot 2")
-        self.move(-2, ws=11).assert_called_once_with(9)
+    def test_a_far_turn_is_one_move(self):
+        self.turn(7, 3*96)
+        self.slot.assert_not_called()           # not on the HID reader
+        self.a._drain_knobs()
+        self.slot.assert_called_once_with(4)
+        self.assertEqual(self.a._notice[0], "Window in slot 4")
+        self.turn(6, 2*96)
+        self.a._drain_knobs()
+        self.mon.assert_called_once_with("DP-3")
+        self.assertEqual(self.a._notice[0], "Window on monitor C")
+
+    def test_there_and_back_moves_nothing(self):
+        self.turn(6, 64)
+        self.turn(6, -64)
+        self.a._drain_knobs()
+        self.turn(6, 3*96)                      # a whole round
+        self.a._drain_knobs()
+        self.mon.assert_not_called()
+        self.assertEqual(self.a._notice[0], "Window on monitor A")
 
     def test_says_why_nothing_moved(self):
-        self.move(1, active="").assert_not_called()
-        self.assertEqual(self.a._notice[0], "No window focused")
+        self.state.active_win = ""
+        for idx in (6, 7):
+            self.a._notice = ("", 0)
+            self.turn(idx, 96)
+            self.a._drain_knobs()
+            self.assertEqual(self.a._notice[0], "No window focused")
+        self.state.monitors = self.state.monitors[:1]
+        self.turn(6, 96)
+        self.a._drain_knobs()
+        self.assertEqual(self.a._notice[0], "Only one monitor")
+        self.slot.assert_not_called()
+        self.mon.assert_not_called()
+
+    def test_youtube_seeks_only_in_its_window(self):
+        self.a.state = self.state
+        self.turn(2, 96)
+        self.a._drain_knobs()
+        self.key.assert_not_called()
+        self.state.clients[0].title = "Song - YouTube"
+        self.turn(2, -2*96)
+        self.a._drain_knobs()
+        self.assertEqual(self.key.call_args_list, [mock.call("Left")]*2)
+
+    def test_games_get_choices_and_raw_jog_clicks(self):
+        self.a._mode, self.a._games = "games", mock.Mock()
+        self.turn(1, 3*96)
+        self.assertEqual(self.a._games.on_encoder.call_args_list,
+                         [mock.call(1, 1)]*3)
+        self.a._on_encoder(0, 2)
+        self.a._games.on_encoder.assert_called_with(0, 2)
+
+
+class EqKnobTest(unittest.TestCase):
+    def test_the_range_takes_about_a_turn_and_touches_are_ignored(self):
+        from quant_pads import audio
+        m = types.SimpleNamespace(_knobs=knobs.Knobs(), _gains=[-12.0]*8)
+        with mock.patch.object(audio.jobs, "submit") as send, \
+                mock.patch.object(audio.clock, "now") as now:
+            for i in range(20):
+                now.return_value = 100 + i
+                audio.AudioMode.on_encoder(m, 3, 4)
+            send.assert_not_called()
+            now.return_value = 200
+            for _ in range(24*audio.EQ_STEP_TICKS):
+                audio.AudioMode.on_encoder(m, 3, 1)
+        self.assertEqual(m._gains[2], 12)
+        self.assertLess(abs(24*audio.EQ_STEP_TICKS - TURN), 100)
 
 
 if __name__ == "__main__":

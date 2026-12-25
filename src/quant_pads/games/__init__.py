@@ -47,7 +47,7 @@ class GamesMode:
         self._target = tictactoe.TARGET_DEFAULT  # knob-1, games that want it
         self._state = "setup"             # setup | running | over
         self._game = None                 # live instance while running/over
-        self._vol_acc = 0.0
+        self._vol_steps = 0
         self._press_flash = 0.0           # PLAY press feedback
         self._quit = ("", 0.0)            # key that asked to quit, and until when
         self._entered_at = 0.0
@@ -62,7 +62,7 @@ class GamesMode:
 
     def exit(self) -> None:
         with self._lock:
-            self._vol_acc = 0.0
+            self._vol_steps = 0
             self._quit = ("", 0.0)
         if self._engine is not None:
             self._engine.stop()
@@ -187,7 +187,7 @@ class GamesMode:
         with self._lock:
             if self._state == "running":
                 if idx == 0:
-                    self._vol_acc += delta * 0.6  # match Audio and Jam
+                    self._vol_steps += delta  # 1% per click, as in Audio and Jam
                 elif hasattr(self._game, "on_encoder"):
                     self._game.on_encoder(idx, delta)
                 return
@@ -214,8 +214,7 @@ class GamesMode:
                 self._drain_events()
                 if self._state == "running" and self._game.over:
                     self._state = "over"
-            volume = round(self._vol_acc)
-            self._vol_acc -= volume
+            volume, self._vol_steps = self._vol_steps, 0
         if volume:
             hypr.nudge_volume(volume)
 

@@ -102,6 +102,7 @@ and hard, and read the slopes with `journalctl --user -u quant-pads -f`. Put
 | pad press sensitivity | `PAD_PRESS_THRESHOLD` in `maschine.py` |
 | double-tap window | `0.12 < gap < 0.4` in `App._on_pad` |
 | hold delays | `0.6` in `App._pad_long_press`, `DICTATION_HOLD` |
-| knob stiffness | `engage`, `cadence` and `idle` in `App._enc_step`, `travel` in `App._enc_slots` for knob 7 |
-| volume and brightness rates | factors in `App._on_encoder` |
+| knob stiffness: volume, brightness | `PERCENT` in `knobs.py` |
+| knob stiffness: slots, monitors, YouTube, games | `CHOICE` in `knobs.py` |
+| knob stiffness: EQ, Jam sounds | `EQ_STEP_TICKS` in `audio.py`, `KNOB_TICKS` in `jam.py` |
 | pad colors and their priority | `COLORS` and `PRIORITY` in `app.py` |

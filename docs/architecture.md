@@ -15,6 +15,7 @@ Everything is in `src/quant_pads/`.
 | `hypr.py` | Hyprland queries, actions and events. The only module that talks to the compositor |
 | `jobs.py` | background lanes for anything that blocks |
 | `clock.py` | epoch time that ignores system clock changes |
+| `knobs.py` | the shared feel of the eight knobs |
 | **Control** | |
 | `usage.py` | CPU, I/O and terminal traffic per window's process tree |
 | `activity.py` | agent signals, debouncing and the work timer |
@@ -138,7 +139,7 @@ returns to blue when all are idle. The robot uses the same decision.
 `App._on_button(name, down)` gets names such as `"play"` or `"group_a"`, all
 listed in `BUTTON_NAMES`. `App._on_encoder(idx, delta)` gets 0 for the wheel
 and 1-8 for the knobs. Knobs have no detents, so pass their deltas through
-`_enc_step()`. Launch programs with `hypr.exec_cmd()`, and submit anything
+`knobs.Knobs`. Launch programs with `hypr.exec_cmd()`, and submit anything
 that waits to `jobs.submit()`. Update the SHIFT cheat sheet too.
 
 ### Add an agent

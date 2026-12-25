@@ -18,7 +18,7 @@ bug. Much of the code looks odd for a reason that only the notes explain.
 
 | Changing | Read |
 |---|---|
-| `app.py` `hypr.py` `activity.py` `usage.py` `jobs.py` `clock.py` `maschine.py` | [control.md](docs/notes/control.md) |
+| `app.py` `hypr.py` `activity.py` `usage.py` `jobs.py` `clock.py` `knobs.py` `maschine.py` | [control.md](docs/notes/control.md) |
 | `audio.py` `eq.py` `mpris.py` `spectrum.py` | [audio.md](docs/notes/audio.md) |
 | `jam.py` `engine.py` `synth.py` `kits.py` | [jam.md](docs/notes/jam.md) |
 | `games/` | [games.md](docs/notes/games.md) |
@@ -61,6 +61,7 @@ journalctl --user -u quant-pads -f
   engine and the games, `time.time()` only against file dates, database
   rows and the clock on the screen. Mixing them has shipped bugs.
 - Only `hypr.py` talks to Hyprland.
+- Every knob steps through `knobs.py`, so they all feel alike.
 - Child processes die when the service restarts. What must survive, like
   the EQ, starts through `systemd-run --user --unit=<name> --collect`.
 - Anything that can't be undone asks for a second press: power off, ending a
