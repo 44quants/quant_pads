@@ -218,7 +218,10 @@ class SpectrumAnalyzer:
             return subprocess.Popen(
                 ["parec", "-d", mon, "--format=s16le",
                  f"--rate={RATE}", f"--channels={CHANNELS}",
-                 "--latency-msec=10"],
+                 "--latency-msec=10",
+                 # Unpinned, WirePlumber drags the capture along when the
+                 # EQ becomes the default sink, onto its silent monitor.
+                 "--property=node.dont-reconnect=true"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             if not self._warned:
@@ -229,11 +232,9 @@ class SpectrumAnalyzer:
 
     def _attached_source(self, pid: int) -> str | None:
         """The source name our parec's stream actually linked to —
-        which is NOT always what -d asked for: WirePlumber's linking
-        races and lands the capture on a wrong monitor about 1 spawn
-        in 5 (measured live), and effect_input.qp_eq.monitor emits
-        silence forever, so the misattach is a permanent dead spectrum
-        unless detected. None = unknown (stream not listed yet or the
+        which is NOT always what -d asked for. The monitor
+        effect_input.qp_eq.monitor emits silence forever, so a wrong
+        link is a permanent dead spectrum unless detected. None = unknown (stream not listed yet or the
         query failed) — never proof of misattachment."""
         try:
             env = dict(os.environ, LC_ALL="C")
@@ -254,6 +255,15 @@ class SpectrumAnalyzer:
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
 
+    def _misplaced(self, pid: int, want: str) -> str:
+        """Why this capture has to be replaced, or ''."""
+        got = self._attached_source(pid)
+        if got is not None and got != want:
+            return f"capture linked to a wrong monitor (wanted {want})"
+        # A pinned capture doesn't follow the user to another output.
+        now = _default_monitor()
+        return f"output moved to {now}" if now and now != want else ""
+
     def _run(self) -> None:
         stop = self._stop
         while not stop.is_set():
@@ -267,27 +277,22 @@ class SpectrumAnalyzer:
                 self._reset()
             fd = p.stdout.fileno()
             want = self._source
-            verify_at = time.monotonic() + 1.5   # one-shot check once the
-                                            # stream has had time to link
-            last_verify = 0.0
-            mislinked = False
+            verify_at = time.monotonic() + 1.5   # time to link first
+            why = ""
             while not stop.is_set() and p.poll() is None:
                 try:
                     r, _w, _x = select.select([fd], [], [], 1.0)
                 except (OSError, ValueError):
                     break
-                now = time.monotonic()
+                # A paused player stalls the monitor too, and an idle
+                # output streams zeros: only asking tells them apart
+                # from a capture on the wrong monitor.
+                if time.monotonic() >= verify_at:
+                    why = self._misplaced(p.pid, want)
+                    if why:
+                        break
+                    verify_at = time.monotonic() + 4.0
                 if not r:
-                    # silence: a paused player legitimately stalls the
-                    # monitor — but a mislinked capture looks exactly
-                    # the same and NEVER recovers, so re-verify every
-                    # few seconds while nothing flows
-                    if now - last_verify > 4.0:
-                        last_verify = now
-                        got = self._attached_source(p.pid)
-                        if got is not None and got != want:
-                            mislinked = True
-                            break
                     continue
                 try:
                     chunk = os.read(fd, 65536)
@@ -296,17 +301,8 @@ class SpectrumAnalyzer:
                 if not chunk:
                     break
                 self._feed(chunk)
-                if verify_at and now >= verify_at:
-                    verify_at = 0.0
-                    last_verify = now
-                    got = self._attached_source(p.pid)
-                    if got is not None and got != want:
-                        mislinked = True
-                        break
-            if mislinked:
-                print(f"spectrum: capture linked to a wrong monitor"
-                      f" (wanted {want}) — respawning",
-                      flush=True)
+            if why:
+                print(f"spectrum: {why} — respawning", flush=True)
             self.available = False
             # a mislinked parec is alive and silent — kill it or it
             # leaks; a naturally dead one is already gone

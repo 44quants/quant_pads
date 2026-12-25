@@ -91,6 +91,7 @@ class Unit:
         self.pads = [0]*16
         self.lcd = [bytearray(2048), bytearray(2048)]
         self.uploads = 0
+        self.painted = set()               # every (screen, part) since plugging in
         self.bad = []
         self.open = True
         self.lock = threading.Lock()
@@ -134,10 +135,15 @@ class Unit:
             elif data[0] >= 0xE0:
                 at = data[3]*32
                 self.lcd[data[0] & 1][at:at+256] = data[9:]
+                self.painted.add((data[0], data[3]))
                 self.uploads += 1
 
     def unplug(self):
         self.open = False
+        # close() alone waits for the blocked recv() in _drain, so an app that
+        # happens to be silent would never notice.
+        with contextlib.suppress(OSError):
+            self.wire.shutdown(socket.SHUT_RDWR)
         self.wire.close()
 
 
@@ -216,7 +222,7 @@ class SoakTest(unittest.TestCase):
             elif roll < 0.73:
                 unit.press("control")
             elif roll < 0.95:
-                knob = rng.randrange(8)
+                knob = rng.randrange(8)      # never the ninth, it locks the unit
                 for _ in range(rng.randint(1, 12)):
                     unit.knobs[knob] += rng.choice((-4, 1, 4))
                     unit.controls()
@@ -242,8 +248,10 @@ class SoakTest(unittest.TestCase):
         # Unplugged in the middle of everything, then plugged in again.
         old, self.unit = self.unit, Unit()
         old.unplug()
-        self.assertTrue(self.until(lambda: not self.dev.dead and self.unit.uploads > 20),
-                        "no picture after a reconnect")
+        # Both screens in full. A count would depend on the animation.
+        self.assertTrue(self.until(lambda: not self.dev.dead and len(self.unit.painted) == 16),
+                        f"{len(self.unit.painted)}/16 of the picture after a reconnect, "
+                        f"dead {self.dev.dead}, mode {self.app._mode}")
         self.play(1)
 
         # It still does its job: every mode paints both screens.

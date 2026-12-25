@@ -18,6 +18,26 @@ import numpy as np
 from quant_pads import engine, jam, kits, synth
 
 
+class TouchClock:
+    """Replays a touch at exact report times. Real sleeps stretch on a busy
+    machine, and a stretched strike is rightly rejected as a slow press."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, secs):
+        self.now += secs
+
+
+def exact_time(test):
+    clock = TouchClock()
+    for target in (jam, sys.modules[__name__]):
+        test.enterContext(mock.patch.object(target, "time", clock))
+
+
 def make_jam(padmode="dyn"):
     dev = mock.MagicMock()
     j = jam.JamMode(dev, None, None)
@@ -224,6 +244,7 @@ class ContinuousPressureTest(unittest.TestCase):
 
 class VelocityCaptureTest(unittest.TestCase):
     def setUp(self):
+        exact_time(self)
         self.j = make_jam()
         self.fired = []
         self.j._fire = lambda idx, vel, when: self.fired.append(
@@ -336,6 +357,7 @@ class RestingStabilityTest(unittest.TestCase):
     not machine-gun. These regress the stability re-arm + rise floor."""
 
     def setUp(self):
+        exact_time(self)
         self.j = make_jam()
         self.fired = []
         self.j._fire = lambda idx, vel, when: self.fired.append(
@@ -425,6 +447,7 @@ class PadModeTest(unittest.TestCase):
     is the continuous pressure mode."""
 
     def setUp(self):
+        exact_time(self)
         self.j = make_jam(padmode="fix")
         self.fired = []
         self.j._fire = lambda idx, vel, when: self.fired.append(
@@ -1060,19 +1083,19 @@ class KitIntegrityTest(unittest.TestCase):
         # large prime factors multiply the transform cost several-fold
         # (measured twice: the snare length and the cymbal window),
         # which is why _fast_n is mandatory. 2x margin: the trap costs
-        # 2.6x+, machine noise nowhere near it. Median-of-3.
+        # 2.6x+. CPU time and the best of five, because the wall clock
+        # failed this whenever other tests ran alongside.
         import time as _time
         from quant_pads.engine import PIPELINE_DELAY
         budget_ms = 2 * PIPELINE_DELAY * 1000
         worst = ("", 0.0)
         for name, fn in synth.VOICES.items():
             ts = []
-            for _ in range(3):
-                t0 = _time.perf_counter()
+            for _ in range(5):
+                t0 = _time.thread_time()
                 fn(0.8)
-                ts.append((_time.perf_counter() - t0) * 1000)
-            med = sorted(ts)[1]
-            worst = max(worst, (name, med), key=lambda w: w[1])
+                ts.append((_time.thread_time() - t0) * 1000)
+            worst = max(worst, (name, min(ts)), key=lambda w: w[1])
         self.assertLess(
             worst[1], budget_ms,
             f"{worst[0]} renders in {worst[1]:.1f}ms — over 2x the "
@@ -1246,6 +1269,7 @@ class CrosstalkTest(unittest.TestCase):
     kick+hat, snare+crash are groove constants (user requirement)."""
 
     def setUp(self):
+        exact_time(self)
         self.j = make_jam(padmode="fix")
         self.fired = []
         self.j._fire = lambda idx, vel, when: self.fired.append(

@@ -66,6 +66,23 @@ class AttachedSource(unittest.TestCase):
             self.assertEqual(s._attached_source(4242), YAMAHA)
 
 
+class MisplacedTest(unittest.TestCase):
+    def test_wrong_link_and_moved_output_are_replaced_unknown_is_not(self):
+        s = spectrum.SpectrumAnalyzer()
+        for got, now, bad in ((YAMAHA, YAMAHA, False), (EQ_MON, YAMAHA, True),
+                              (YAMAHA, "hdmi.monitor", True), (None, None, False),
+                              (None, YAMAHA, False)):
+            with mock.patch.object(s, "_attached_source", return_value=got), \
+                    mock.patch.object(spectrum, "_default_monitor", return_value=now):
+                self.assertEqual(bool(s._misplaced(1, YAMAHA)), bad, (got, now))
+
+    def test_capture_is_pinned(self):
+        with mock.patch.object(spectrum, "_default_monitor", return_value=YAMAHA), \
+                mock.patch.object(subprocess, "Popen") as popen:
+            spectrum.SpectrumAnalyzer()._spawn()
+        self.assertIn("--property=node.dont-reconnect=true", popen.call_args[0][0])
+
+
 class ModeExitTest(unittest.TestCase):
     def test_stop_interrupts_capture_retry(self):
         for process in (None, mock.Mock()):

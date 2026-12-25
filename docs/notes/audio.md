@@ -107,33 +107,29 @@ PipeWire, the EQ, media sources and the spectrum. Read before changing
 - Select the player once per LCD poll. Several sink inputs can share
   an app name, so prefer the uncorked input for both media and PID.
 
-## Spectrum capture: the WirePlumber mislink race
+## Spectrum capture: the wrong monitor
 
-- **`parec -d <monitor>` does not always get the monitor it asked
-  for.** WirePlumber's linking races and lands the capture on a
-  wrong source about 1 spawn in 5 (measured live: 1/5-6 spawns
-  attached to `effect_input.qp_eq.monitor` despite the explicit
-  Yamaha monitor request). A mislinked capture streams ZERO bytes
-  forever — `effect_input` monitors emit silence — so the spectrum
-  dies permanently for the whole mode session, and with it the
-  old cassette animation. Reels now follow audible playback. Check the real
+- **WirePlumber moves a running `parec -d <monitor>` when the default
+  sink changes.** Entering Audio starts the capture and then makes the EQ
+  the default, so the capture ended on `effect_input.qp_eq.monitor`, which
+  is silent forever. Measured: 16 of 16 moved when the default changed
+  50 ms or more after the spawn, 0 of 24 with `node.dont-reconnect`. Don't
+  use `node.dont-fallback`, it never linked. Check the real
   attachment in `pactl -f json list source-outputs` (join `source`
   index against `list sources`). For throughput use `wchar` in
   /proc/<pid>/io (~128000 B/s healthy at 32 kHz stereo) — NEVER `write_bytes` (block
   devices only, always 0 for pipes) and never `rchar` (PipeWire
   audio rides shared memory, not read() syscalls, so even a healthy
   parec barely grows it).
-- **The capture loop self-heals now**: `_attached_source()` verifies
-  the stream's real link by `application.process.id`; a wrong link
-  kills and respawns parec (~2-4s to heal). Detection rides the
-  select timeout during silence — flowing data needs no verification
-  (the Yamaha monitor is the only source that can produce it), and
-  "stream not found" is UNKNOWN, never proof of mislinking.
+- A pinned capture doesn't follow the user to another output either, so
+  `_misplaced()` asks every 4 s for the real link and the current output,
+  and a wrong answer respawns parec. "Stream not found" is UNKNOWN, never
+  proof of a wrong link.
 - Reads are `select`+`os.read` on the raw fd — never the buffered
   reader's `.read()`, which would block past any hope of timeout.
 - The failure looked source-dependent to the user (YT Music worked,
-  videos/flowtunes didn't) but was coincidental: the race outcome is
-  decided per-spawn at audio-mode entry, so whatever was playing in
+  videos/flowtunes didn't) but was coincidental: the link is
+  decided at audio-mode entry, so whatever was playing in
   the broken sessions took the blame.
 
 ## Spectrum responsiveness
