@@ -1598,31 +1598,12 @@ class App:
                                           self.meter.named.get("opencode", ())]
                             if activity.outlived(max(busy, updated or 0)/1000, births):
                                 continue
-                            if suspended is None or busy > suspended:
+                            if not self._opencode_open(db, busy, updated, suspended, sid):
+                                continue
+                            asked = self._opencode_asked(db, sid)
+                            if asked is None:
                                 return True, busy/1000
-                            # Headless startup can stamp busy and suspended together.
-                            if busy == suspended and (updated or 0) > suspended:
-                                return True, busy/1000
-                            # The mark is set with the start of every turn (0 or
-                            # 1 ms apart) and cleared at its end, so it says
-                            # nothing by itself. The turn is open until an idle
-                            # message closes it, also while the model thinks and
-                            # the prompt is still the newest one. A mark set later
-                            # is a real pause, which only a new reply undoes.
-                            if sid is not None and suspended >= busy:
-                                try:
-                                    row = db.execute(
-                                        "SELECT type, time_created FROM session_message"
-                                        " WHERE session_id=? ORDER BY seq DESC LIMIT 1", (sid,)
-                                    ).fetchone()
-                                except sqlite3.OperationalError:
-                                    # Older schemas lack the message sequence.
-                                    continue
-                                if row and (
-                                        row[0] in ("user", "assistant")
-                                        and suspended - busy <= 5
-                                        or row[0] == "assistant" and row[1] > suspended):
-                                    return True, busy/1000
+                            ended.append((False, asked/1000))
                     return activity.merge(ended)
                 # Older databases: only unfinished work from the latest
                 # assistant message counts. Abandoned tool rows expire.
@@ -1649,6 +1630,48 @@ class App:
                 db.close()
         except sqlite3.Error:
             pass
+        return None
+
+    @staticmethod
+    def _opencode_open(db, busy, updated, suspended, sid) -> bool:
+        """Is the turn that began at `busy` still going?"""
+        if suspended is None or busy > suspended:
+            return True
+        # Headless startup can stamp busy and suspended together.
+        if busy == suspended and (updated or 0) > suspended:
+            return True
+        # The mark is set with the start of every turn (0 or 1 ms apart) and
+        # cleared at its end, so it says nothing by itself. The turn is open
+        # until an idle message closes it, also while the model thinks and the
+        # prompt is still the newest one. A mark set later is a real pause,
+        # which only a new reply undoes.
+        if sid is None:
+            return False
+        try:
+            row = db.execute(
+                "SELECT type, time_created FROM session_message"
+                " WHERE session_id=? ORDER BY seq DESC LIMIT 1", (sid,)).fetchone()
+        except sqlite3.OperationalError:
+            return False            # older schemas lack the message sequence
+        return bool(row) and (
+            row[0] in ("user", "assistant") and suspended - busy <= 5
+            or row[0] == "assistant" and row[1] > suspended)
+
+    @staticmethod
+    def _opencode_asked(db, sid):
+        """When the agent asked the user something and has nothing else to do.
+        The turn stays open until the answer, but nobody is working."""
+        try:
+            rows = db.execute(
+                "SELECT json_extract(data,'$.name'), time_created FROM session_part"
+                " WHERE session_id=? AND message_id=(SELECT id FROM session_message"
+                "  WHERE session_id=? ORDER BY seq DESC LIMIT 1) AND type='tool'"
+                " AND json_extract(data,'$.state.status')"
+                " NOT IN ('completed','error')", (sid, sid)).fetchall()
+        except sqlite3.Error:
+            return None
+        if rows and all(name == "question" for name, _ in rows):
+            return max(at for _, at in rows)
         return None
 
     def _devin_live(self, pids: set[int]) -> tuple:

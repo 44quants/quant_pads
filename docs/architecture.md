@@ -120,7 +120,8 @@ returns to blue when all are idle. The robot uses the same decision.
 - **OpenCode** uses busy and idle timestamps for sessions matching
   the process working directory. It marks a session suspended at the start
   of every turn, so the turn counts as open until its idle message. After
-  a later mark only a new assistant reply confirms work.
+  a later mark only a new assistant reply confirms work. While its only
+  unfinished tool is a question, it waits for you and counts as idle.
   Two instances in the same directory
   can share a status. Older databases use recent unfinished assistant
   messages and tools. Abandoned OpenCode work and silent Codex turns

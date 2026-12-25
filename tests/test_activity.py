@@ -462,6 +462,35 @@ class ControlTest(unittest.TestCase):
             self.assertFalse(self.a._opencode_live({10})[0])
 
     @patch("quant_pads.app.os.readlink", return_value="/repo")
+    def test_opencode_question_waits_for_the_user(self, _):
+        start = int(time.time()*1000) - 170_000
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                app, "OPENCODE_DB", tmp+"/db"):
+            db = sqlite3.connect(app.OPENCODE_DB)
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE session_v2(id,directory,time_busy,time_idle,time_updated,time_suspended);
+                CREATE TABLE session_message(id,session_id,seq,type,time_created);
+                CREATE TABLE session_part(session_id,message_id,type,time_created,data);
+            """)
+            def tool(name, status, at):
+                db.execute("INSERT INTO session_part VALUES (1,'m','tool',?,?)", (
+                    at, json.dumps({"name": name, "state": {"status": status}})))
+                db.commit()
+            db.execute("INSERT INTO session_v2 VALUES (1,'/repo',?,NULL,?,?)",
+                       (start, start+60_000, start))
+            db.execute("INSERT INTO session_message VALUES ('m',1,1,'assistant',?)", (start+9,))
+            tool("read", "completed", start+20_000)
+            self.assertEqual(self.a._opencode_live({10}), (True, start/1000))
+            tool("question", "running", start+100_000)
+            self.assertEqual(self.a._opencode_live({10}), (False, start/1000 + 100))
+            tool("shell", "running", start+100_000)     # still busy beside it
+            self.assertTrue(self.a._opencode_live({10})[0])
+            db.execute("UPDATE session_part SET data=replace(data,'running','completed')")
+            db.commit()                                 # answered
+            self.assertEqual(self.a._opencode_live({10}), (True, start/1000))
+
+    @patch("quant_pads.app.os.readlink", return_value="/repo")
     def test_opencode_lifecycle(self, _):
         now = int(time.time()*1000)
         with tempfile.TemporaryDirectory() as tmp, patch.object(

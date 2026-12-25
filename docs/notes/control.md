@@ -45,6 +45,8 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - OpenCode sets `time_suspended` together with `time_busy` on every prompt
   and clears it at the end. Waiting for the first reply after it made the
   pad 11 and 18 s late while the model was thinking (live, 2026-12-25).
+- OpenCode's turn stays open while its `question` tool waits for the user.
+  Its terminal then still sends about 16 B/s, so silence can't show it.
 - Headless OpenCode can set time_suspended and time_busy to the same
   millisecond at launch, then update the session while both run and
   serve are quiet. Accept a tie only with later session progress.
