@@ -63,6 +63,17 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   from a service restart showed 4 minutes. The format is undocumented, so
   anything unexpected must fall back to the heuristics. The `.key` files
   next to it are secrets: never open them.
+- Recorded history, 2026-12: all 278 Codex turns and all 285 OpenCode
+  sessions had a proper end, also failed and interrupted ones. OpenCode's
+  `time_busy` is the time of the prompt. All 22 finished Devin sessions
+  ended in a reply without tool calls, but `last_activity_at` moved up to
+  hours later and made idle sessions look busy. Sorting its messages by
+  `created_at` took up to 250 ms per poll, by `row_id` 0.06 ms.
+- A working Claude never left its terminal silent for more than one poll in
+  45 s of three sessions. That is not measured for the others, so only
+  Claude has the 10 s rule for an open question.
+- Agents fork short-lived processes under their own name, and wrappers keep
+  it. Once one process in a window reports its state, ignore the rest.
 - The clock panel is the one place that shows `time.time()`. `clock.now()`
   ignores NTP corrections, so it would display a wrong time after boot.
 

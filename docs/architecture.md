@@ -110,19 +110,22 @@ returns to blue when all are idle. The robot uses the same decision.
 - **Codex** follows turn starts, completions and interruptions in the
   session files held open by each process. One running turn keeps the
   pad red through quiet thinking and tool calls. Each poll checks for
-  appended events, caching only offsets, sizes and activity flags.
+  appended events, caching only offsets, sizes, times and activity flags.
 - **Claude Code** writes its status and the time of the last prompt to
   `~/.claude/sessions/<pid>.json`. Without that file, or with a status
-  other than busy and idle, it is judged like any other local agent.
+  other than busy and idle, it is judged like any other local agent. A
+  busy one whose terminal stays silent for 10 seconds waits for an answer
+  and counts as idle until its spinner is back.
 - **OpenCode** uses busy and idle timestamps for sessions matching
   the process working directory. If OpenCode marks a session suspended
   during startup, a new assistant reply after that marker confirms work.
   Two instances in the same directory
   can share a status. Older databases use recent unfinished assistant
   messages and tools. Abandoned OpenCode work and silent Codex turns
-  expire after 30 minutes without updates.
+  expire after 30 minutes without updates. Work that began before the
+  agent's process did was cut off, and doesn't count.
 - **Devin** checks session locks, unanswered prompts, unfinished tools
-  and recent streaming activity. Devin and older OpenCode sessions
+  and recent streaming activity. A reply without tool calls ends the turn. Devin and older OpenCode sessions
   also use their terminal spinner with a three-second grace period.
 - **Other local agents and Codex without readable markers** use CPU
   from the agent and its tools, smoothed agent I/O, recent logs and

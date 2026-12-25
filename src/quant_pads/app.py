@@ -1404,23 +1404,35 @@ class App:
             if name:
                 web.setdefault(c.workspace_id, set()).add((c.pid, name))
 
-        turns = self._codex.poll({pid for _, pid, name in local if name == "codex"}, now)
-        claude = self._claude.poll({pid for _, pid, name in local if name == "claude"})
+        known = self._codex.poll({pid for _, pid, name in local if name == "codex"}, now)
+        known |= self._claude.poll({pid for _, pid, name in local if name == "claude"})
+        # Wrappers and short-lived forks share the name of the agent they
+        # belong to. Judging them by its terminal would keep an idle one busy.
+        told = {(root, name) for root, pid, name in local if pid in known}
+        local = {(root, pid, name) for root, pid, name in local
+                 if pid in known or (root, name) not in told}
         histories = {}
         by_root = {}
         for root, pid, name in local:
             key = (root, pid, name)
             hist = histories[key] = self._activity.get(key, activity.History())
             unique = sum(n == name for _, _, n in local) == 1
-            if name == "codex" and pid in turns:
-                busy = turns[pid]
-                histories[key] = activity.History()
-            elif name == "claude" and pid in claude:
-                busy = claude[pid][0]
-                histories[key] = activity.History()
+            if pid in known:
+                busy, since = known[pid]
+                if name == "claude" and busy:
+                    rate = meter.pty_rate.get(root)
+                    typing = meter.pty_w_rate.get(root, 0) > cfg["agent_pty_input_bps"]
+                    if hist.waits(mono, rate is not None and rate < activity.SILENT_BPS,
+                                  not typing and (rate or 0) > cfg["agent_pty_bps"]):
+                        busy, since = False, None
+                else:
+                    histories[key] = activity.History()
             else:
-                busy = self._local_busy(root, pid, name, hist, cpu, unique, now, mono)
-            by_root.setdefault(root, []).append((pid, name, busy))
+                busy, since = self._local_state(root, pid, name, hist, cpu, unique, now, mono)
+            if since is not None:
+                # From wall time to the clock the timer runs on.
+                since = shown - max(0.0, now - since)
+            by_root.setdefault(root, []).append((pid, name, busy, since))
 
         agents, active, identities = {}, {}, {}
         spans, work = {}, {}
@@ -1436,13 +1448,9 @@ class App:
                     mine.append(span)
 
             for root in roots:
-                for pid, name, busy in by_root.get(root, ()):
+                for pid, name, busy, since in by_root.get(root, ()):
                     present.add((pid, name))
                     working |= busy
-                    since = None
-                    if name == "claude" and pid in claude:
-                        # From wall time to the clock the timer runs on.
-                        since = shown - max(0.0, now - claude[pid][1])
                     clock_in((root, pid, name), busy, since)
             for pid, name in web.get(ws, ()):
                 present.add((pid, name))
@@ -1478,21 +1486,26 @@ class App:
         self._relief_until = {ws: end for ws, end in self._relief_until.items()
                               if ws in agents and end > shown}
 
-    def _local_busy(self, root, pid, name, hist, cpu, unique, now, mono):
+    def _local_state(self, root, pid, name, hist, cpu, unique, now, mono):
+        """(busy, since). `since` is None where the agent doesn't record it."""
         cfg, meter = self.cfg, self.meter
         typing = meter.pty_w_rate.get(root, 0) > cfg["agent_pty_input_bps"]
         spinner = not typing and meter.pty_rate.get(root, 0) > cfg["agent_pty_bps"]
         if name == "devin":
-            level = self._devin_live({pid})
+            level, since = self._devin_live({pid})
+            if level is None:       # the last turn is over, whatever moves
+                hist.until = 0.0
+                return False, since
             if level == 1 and not spinner:
-                return True
-            return hist.observe(mono, level == 2 or spinner, polls=1, hold=DB_HOLD_SECS)
+                return True, since
+            busy = hist.observe(mono, level == 2 or spinner, polls=1, hold=DB_HOLD_SECS)
+            return busy, since if busy else None
         if name == "opencode":
             live = self._opencode_live({pid})
             if live is not None:
                 return live
             signal = spinner or self._agent_fresh(name, pid, now, unique=False)
-            return hist.observe(mono, signal, polls=2, hold=DB_HOLD_SECS)
+            return hist.observe(mono, signal, polls=2, hold=DB_HOLD_SECS), None
 
         # A window-class match without a named process owns its surface tree.
         load = meter.agent_cpu.get(pid, 0) if pid in meter.agents else cpu.get(root, 0)
@@ -1501,7 +1514,7 @@ class App:
         signal = (spinner or load > cfg["agent_busy_cpu"]
                   or hist.io > cfg["agent_io_bps"]
                   or self._agent_fresh(name, pid, now, unique))
-        return hist.observe(mono, signal)
+        return hist.observe(mono, signal), None
 
     def _agent_fresh(self, comm: str, pid: int, now: float, unique: bool) -> bool:
         """Was this agent's log/state file touched recently?"""
@@ -1522,8 +1535,9 @@ class App:
                     continue
         return False
 
-    def _opencode_live(self, pids: set[int]) -> bool | None:
-        """Prefer directory-scoped lifecycle timestamps over shared log writes."""
+    def _opencode_live(self, pids: set[int]) -> tuple | None:
+        """(busy, since) from directory-scoped lifecycle timestamps, which
+        beat shared log writes."""
         cwds = set()
         for pid in pids:
             try:
@@ -1545,17 +1559,24 @@ class App:
                     id_col = "id" if "id" in columns else "NULL"
                     query = (f"SELECT time_busy, time_idle, time_updated, {suspended_col}, {id_col}"
                              " FROM session_v2 WHERE " + " AND ".join(filters))
-                    known = False
+                    ended = []
+                    births = None
                     for cwd in cwds:
                         for busy, idle, updated, suspended, sid in db.execute(query, (cwd,)):
-                            known |= busy is not None or idle is not None
+                            if busy is not None or idle is not None:
+                                ended.append((False, idle and idle/1000))
                             if not busy or busy <= (idle or 0) or max(busy, updated or 0) < cutoff:
                                 continue
+                            if births is None:
+                                births = [activity.born(p) for p in
+                                          self.meter.named.get("opencode", ())]
+                            if activity.outlived(max(busy, updated or 0)/1000, births):
+                                continue
                             if suspended is None or busy > suspended:
-                                return True
+                                return True, busy/1000
                             # Headless startup can stamp busy and suspended together.
                             if busy == suspended and (updated or 0) > suspended:
-                                return True
+                                return True, busy/1000
                             # Interactive startup can stamp suspension 1 ms AFTER
                             # busy. Require a reply begun after that marker. An
                             # update to an older reply cannot undo a real pause.
@@ -1569,8 +1590,8 @@ class App:
                                     # Older schemas lack the message sequence.
                                     continue
                                 if row and row[0] == "assistant" and row[1] > suspended:
-                                    return True
-                    return False if known else None
+                                    return True, busy/1000
+                    return activity.merge(ended)
                 # Older databases: only unfinished work from the latest
                 # assistant message counts. Abandoned tool rows expire.
                 for cwd in cwds:
@@ -1585,22 +1606,28 @@ class App:
                         if not row or row[1] != "assistant":
                             continue
                         if row[2] is None or row[3] == "tool-calls":
-                            return True
+                            return True, None
                         if db.execute(
                                 "SELECT 1 FROM session_part WHERE session_id=? AND message_id=?"
                                 " AND json_extract(data,'$.state.status')"
                                 " IN ('streaming','running','pending') LIMIT 1",
                                 (sid, row[0])).fetchone():
-                            return True
+                            return True, None
             finally:
                 db.close()
         except sqlite3.Error:
             pass
         return None
 
-    def _devin_live(self, pids: set[int]) -> int:
-        """0 = idle, 1 = recent streamed activity, 2 = structurally
-        mid-turn. Signals, all from sessions.db:
+    def _devin_live(self, pids: set[int]) -> tuple:
+        """(level, since). None = the last turn is over, 0 = no sign of work,
+        1 = recent streamed activity, 2 = structurally mid-turn. `since` is
+        the prompt, or the end of the last turn. Signals, all from
+        sessions.db:
+
+        - the newest message_nodes row is an assistant's without tool calls:
+          the turn is over. last_activity_at still moves hours later, and an
+          interrupted tool may never get its final status
 
         - a prompt is unanswered: the newest message_nodes row is
           role 'user' — the model owes a response, however long it
@@ -1623,24 +1650,33 @@ class App:
             except (OSError, ValueError):
                 continue
         if not sessions:
-            return 0
-        level = 0
+            return 0, None
+        level, since = 0, None
         try:
             db = sqlite3.connect(
                 f"file:{DEVIN_DIR}/sessions.db?mode=ro", uri=True, timeout=0.02)
             try:
+                ended = {}
                 for s in sessions:
                     # newest committed node being 'user' = a prompt is
                     # owed a response (assistant nodes commit per step)
                     row = db.execute(
                             "SELECT json_extract(chat_message,'$.role'),"
-                            "       created_at"
+                            "       created_at,"
+                            "       json_array_length(chat_message,'$.tool_calls')"
                             " FROM message_nodes WHERE session_id=?"
-                            " ORDER BY created_at DESC, row_id DESC"
+                            " ORDER BY row_id DESC"      # indexed, created_at isn't
                             " LIMIT 1", (s,)).fetchone()
+                    asked = self._devin_prompt(db, s)
+                    if (row and row[0] == 'assistant' and row[2] == 0
+                            and (asked or 0) <= row[1]):
+                        ended[s] = row[1]
+                        continue
+                    if asked and (since is None or asked < since):
+                        since = asked
                     if (row and row[0] == 'user'
                             and row[1] > time.time() - 900):
-                        return 2
+                        return 2, asked
                     if db.execute(
                             "SELECT 1 FROM live_row_times l"
                             " WHERE l.session_id=?"
@@ -1655,7 +1691,10 @@ class App:
                             "                    '$.status')"
                             "       IN ('completed','failed','cancelled'))"
                             " LIMIT 1", (s,)).fetchone():
-                        return 2
+                        return 2, asked
+                sessions = [s for s in sessions if s not in ended]
+                if not sessions:
+                    return None, max(ended.values())
                 ph = ",".join("?" * len(sessions))
                 if db.execute(
                         f"SELECT 1 FROM live_row_times"
@@ -1674,7 +1713,17 @@ class App:
                 db.close()
         except sqlite3.Error:
             pass
-        return level
+        return level, since
+
+    @staticmethod
+    def _devin_prompt(db, session):
+        """When the user last asked for something, None if unknown."""
+        try:
+            return db.execute(
+                "SELECT max(timestamp) FROM prompt_history"
+                " WHERE session_id=? AND NOT is_shell", (session,)).fetchone()[0]
+        except sqlite3.Error:
+            return None
 
     # -- pads & groups ---------------------------------------------------------
 

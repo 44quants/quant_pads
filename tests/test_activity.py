@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -21,10 +22,13 @@ class CodexTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.a, self.b = [Path(tmp.name, name) for name in ("a", "b")]
         self.turns = activity.CodexTurns()
+        self.born = None
 
     def poll(self, *files, age=0):
-        with patch.object(activity, "_rollouts", return_value=files):
-            return self.turns.poll({10}, time.time() + age)
+        with patch.object(activity, "_rollouts", return_value=files), \
+                patch.object(activity, "born", return_value=self.born):
+            self.states = self.turns.poll({10}, time.time() + age)
+        return {pid: busy for pid, (busy, _) in self.states.items()}
 
     def test_partial_writes_and_item_events(self):
         self.a.write_text(event("task_started") + event("item_completed")
@@ -54,6 +58,28 @@ class CodexTest(unittest.TestCase):
             out.write(json.dumps({"result": "x"*500}) + "\n")
         self.assertEqual(self.poll(self.a), {10: True})
 
+    def test_times_come_from_the_events(self):
+        start = datetime.fromisoformat("2026-12-22T22:22:41.632Z").timestamp()
+        self.a.write_text(event("task_started"))
+        self.poll(self.a)
+        self.assertEqual(self.states, {10: (True, start)})
+        # A sub-agent that starts later doesn't restart the timer.
+        self.b.write_text(event("task_started").replace("22:22:41", "22:50:00"))
+        self.poll(self.a, self.b)
+        self.assertEqual(self.states, {10: (True, start)})
+        with self.a.open("a") as out:
+            out.write(event("turn_aborted").replace("22:22:41", "22:30:00"))
+        self.poll(self.a)
+        self.assertEqual(self.states, {10: (False, start + 439)})
+
+    def test_turn_of_a_killed_process_is_over(self):
+        self.a.write_text(event("task_started"))
+        start = datetime.fromisoformat("2026-12-22T22:22:41.632Z").timestamp()
+        self.born = start - 60
+        self.assertEqual(self.poll(self.a), {10: True})
+        self.born = start + 60      # resumed, but nobody asked anything yet
+        self.assertEqual(self.poll(self.a), {10: False})
+
     def test_unknown_and_truncated(self):
         self.a.write_text(event("item_completed"))
         self.assertEqual(self.poll(self.a), {})
@@ -71,7 +97,7 @@ class ClaudeTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.file = Path(tmp.name, "10.json")
         self.enterContext(patch.object(activity, "CLAUDE_SESSIONS", tmp.name))
-        self.enterContext(patch.object(activity, "_born", return_value="77"))
+        self.enterContext(patch.object(activity, "_start_ticks", return_value="77"))
         self.turns = activity.ClaudeTurns()
 
     def poll(self, status="busy", prompted=100, updated=100, born="77"):
@@ -111,7 +137,7 @@ class BornTest(unittest.TestCase):
     def test_a_name_with_spaces_and_brackets(self):
         line = "10 (a) b c) S " + " ".join(str(n) for n in range(4, 53))
         with patch("builtins.open", mock_open(read_data=line)):
-            self.assertEqual(activity._born(10), "22")
+            self.assertEqual(activity._start_ticks(10), "22")
 
 
 class ControlTest(unittest.TestCase):
@@ -142,7 +168,7 @@ class ControlTest(unittest.TestCase):
     def test_timer_bridges_gaps_but_not_new_turns(self):
         self.m.agents = {10: (1, "codex")}
         def at(now, busy):
-            self.a._codex.poll.return_value = {10: busy}
+            self.a._codex.poll.return_value = {10: (busy, None)}
             with patch.object(app.clock, "now", return_value=now):
                 self.poll()
             span = self.a.ws_work.get(11)
@@ -162,7 +188,7 @@ class ControlTest(unittest.TestCase):
             self.poll()
         self.assertEqual(self.a.ws_work[12].elapsed(180), 4)
         self.m.agents = {20: (1, "codex")}
-        self.a._codex.poll.return_value = {20: True}
+        self.a._codex.poll.return_value = {20: (True, None)}
         with patch.object(app.clock, "now", return_value=181):
             self.poll()
         self.assertEqual(self.a.ws_work[12].elapsed(181), 0)
@@ -178,6 +204,91 @@ class ControlTest(unittest.TestCase):
         self.assertFalse(self.poll())
         self.assertIn(11, self.a._relief_until)
         self.assertAlmostEqual(self.a.ws_work[11].elapsed(shown), 4700, delta=2)
+
+    def test_claude_waiting_for_an_answer_is_idle(self):
+        self.a._claude.poll.return_value = {10: (True, time.time() - 600)}
+        self.m.pty_rate = {1: 1400}
+        self.assertEqual(self.poll(3), {11})
+        self.m.pty_rate = {1: 0}
+        self.assertEqual(self.poll(18), {11})   # 9 s: could be a pause
+        self.assertFalse(self.poll(4))
+        self.m.pty_rate, self.m.pty_w_rate = {1: 900}, {1: 20}
+        self.assertFalse(self.poll(3))          # typing the answer
+        self.m.pty_w_rate = {}
+        self.assertEqual(self.poll(), {11})
+        span = self.a.ws_work[11]
+        self.assertAlmostEqual(span.elapsed(app.clock.now()), 600, delta=2)
+
+    def test_helpers_of_an_agent_are_not_agents(self):
+        # A fork of an idle Claude shares its spinning terminal.
+        self.m.agents = {10: (1, "claude"), 11: (1, "claude"), 12: (2, "claude")}
+        self.a._claude.poll.return_value = {10: (False, time.time())}
+        self.m.pty_rate, self.m.agent_cpu = {1: 5000}, {11: 90}
+        self.assertFalse(self.poll(4))
+        self.assertEqual(self.a._identities[11], {(10, "claude"), (12, "claude")})
+
+    @patch("quant_pads.app.os.readlink", return_value="/repo")
+    def test_opencode_times_and_killed_process(self, _):
+        now = time.time()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                app, "OPENCODE_DB", tmp+"/db"), patch.object(
+                activity, "born", return_value=now - 500) as born:
+            self.m.named = {"opencode": {10}}
+            db = sqlite3.connect(app.OPENCODE_DB)
+            self.addCleanup(db.close)
+            db.execute("CREATE TABLE session_v2(directory,time_busy,time_idle,time_updated)")
+            db.execute("INSERT INTO session_v2 VALUES ('/repo',?,NULL,?)",
+                       ((now-300)*1000, (now-290)*1000))
+            db.commit()
+            busy, since = self.a._opencode_live({10})
+            self.assertTrue(busy)
+            self.assertAlmostEqual(since, now - 300, places=2)
+            born.return_value = now - 100       # left behind by a killed one
+            self.assertFalse(self.a._opencode_live({10})[0])
+            db.execute("UPDATE session_v2 SET time_idle=?", ((now-50)*1000,))
+            db.commit()
+            busy, since = self.a._opencode_live({10})
+            self.assertFalse(busy)
+            self.assertAlmostEqual(since, now - 50, places=2)
+
+    def test_devin_turns(self):
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as tmp, patch.object(app, "DEVIN_DIR", tmp):
+            Path(tmp, "session_locks").mkdir()
+            Path(tmp, "session_locks", "s.lock").write_text("10")
+            db = sqlite3.connect(tmp + "/sessions.db")
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE sessions(id,last_activity_at);
+                CREATE TABLE prompt_history(session_id,timestamp,is_shell);
+                CREATE TABLE message_nodes(row_id INTEGER PRIMARY KEY,session_id,
+                                           chat_message,created_at);
+                CREATE TABLE live_row_times(session_id,row_key,started_at);
+                CREATE TABLE tool_call_state(session_id,tool_call_id,tool_call_update_json);
+            """)
+            def say(role, at, **more):
+                db.execute("INSERT INTO message_nodes VALUES (NULL,'s',?,?)",
+                           (json.dumps({"role": role, **more}), at))
+                db.commit()
+            db.execute("INSERT INTO sessions VALUES ('s',?)", (now,))
+            db.execute("INSERT INTO prompt_history VALUES ('s',?,0)", (now-300,))
+            say("user", now-300)
+            self.assertEqual(self.a._devin_live({10}), (2, now-300))
+            say("assistant", now-200, tool_calls=[{"id": "t"}])
+            db.execute("INSERT INTO live_row_times VALUES ('s','tool:t',datetime('now'))")
+            db.commit()
+            self.assertEqual(self.a._devin_live({10}), (2, now-300))
+            # The final reply ends the turn, although the tool never reported
+            # back and last_activity_at is fresh.
+            say("assistant", now-100, tool_calls=[])
+            self.assertEqual(self.a._devin_live({10}), (None, now-100))
+            self.m.agents = {10: (1, "devin")}
+            self.m.pty_rate = {1: 5000}
+            self.assertFalse(self.poll(3))
+            # A newer prompt counts even before its message is stored.
+            db.execute("INSERT INTO prompt_history VALUES ('s',?,0)", (now-1,))
+            db.commit()
+            self.assertEqual(self.a._devin_live({10}), (2, now-1))
 
     def test_stopwatch_and_shared_workspace(self):
         for secs, text in ((0, "00:00"), (3599.9, "59:59"), (3600, "1:00:00"),
@@ -214,18 +325,18 @@ class ControlTest(unittest.TestCase):
 
     def test_codex_authoritative_even_with_noise(self):
         self.m.agents = {10: (1, "codex")}
-        self.a._codex.poll.return_value = {10: True}
+        self.a._codex.poll.return_value = {10: (True, None)}
         self.assertEqual(self.poll(), {11})
         self.m.pty_rate[1] = 5000
         self.m.agent_cpu[10] = 90
-        self.a._codex.poll.return_value = {10: False}
+        self.a._codex.poll.return_value = {10: (False, None)}
         self.assertFalse(self.poll())
         self.assertFalse(self.poll(3))
 
     def test_log_scope_and_mixed_agents(self):
         self.a.state.ws_pids = {11: {1, 2}, 12: {3}}
         self.m.agents.update({20: (2, "opencode"), 30: (3, "claude")})
-        self.a._opencode_live = Mock(return_value=False)
+        self.a._opencode_live = Mock(return_value=(False, None))
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "10").touch()
             self.a.cfg["agent_log_dirs"]["claude"] = [tmp+"/*", tmp+"/{pid}"]
@@ -260,7 +371,7 @@ class ControlTest(unittest.TestCase):
             self.assertIsNone(self.a._opencode_live({10}))
             db.execute("UPDATE session_message SET time_created=?", (time.time()*1000,))
             db.commit()
-            self.assertIs(self.a._opencode_live({10}), True)
+            self.assertIs(self.a._opencode_live({10})[0], True)
 
     @patch("quant_pads.app.os.readlink", return_value="/repo")
     def test_headless_opencode_progress_after_startup_suspension(self, _):
@@ -342,8 +453,8 @@ class ControlTest(unittest.TestCase):
                 ("/repo", 1, None, 2, None, None),
                 ("/repo", now-5, now, now, None, None)])
             db.commit()
-            self.assertIs(self.a._opencode_live({10}), False)
+            self.assertIs(self.a._opencode_live({10})[0], False)
             db.execute("INSERT INTO session_v2 VALUES ('/repo',?,NULL,?,NULL,NULL)",
                        (now, now))
             db.commit()
-            self.assertIs(self.a._opencode_live({10}), True)
+            self.assertIs(self.a._opencode_live({10})[0], True)

@@ -119,9 +119,9 @@ focus. While you dictate, `REC` and the time are shown there.
   robot. The rotating captions are just for fun.
   A single agent gets a status, name and caption, with a timer next to
   WORKING. The final time stays up for a moment on READY. Pauses of up to
-  five seconds count as the same stretch of work. Claude Code is timed from
-  your prompt, like its own timer. Any other agent that was already busy
-  when quant-pads started is timed from there. Multiple
+  five seconds count as the same stretch of work. Claude Code, Codex,
+  OpenCode and Devin are timed from your prompt. Any other agent that was
+  already busy when quant-pads started is timed from there. Multiple
   agents share the space as a list, and the robot becomes each one in turn
   with its name highlighted. Other workspaces show window titles. An empty
   one shows a terminal with the workspace number, time, date and ISO week.

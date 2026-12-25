@@ -95,6 +95,7 @@ class CpuMeter:
         self._prev: dict[int, int] = {}   # pid -> jiffies
         self._prev_time = 0.0
         self.agents: dict[int, tuple[int, str]] = {}  # agent pid -> surface, comm
+        self.named: dict[str, set[int]] = {}  # comm -> agent pids, any parent
         self.agent_cpu: dict[int, float] = {}        # includes child tools
         self.agent_io: dict[int, float] = {}
         self.tree_comms: dict[int, set[str]] = {}
@@ -138,6 +139,10 @@ class CpuMeter:
                     io_cur[pid] = r + w
                 if pid in term_pids:
                     pty_cur[pid] = (r, w)
+        self.named = {}
+        for pid, (_, _, comm) in stats.items():
+            if comm in io_comms:
+                self.named.setdefault(comm, set()).add(pid)
         self.tree_comms = comms
         self.tree_pids = pids
 

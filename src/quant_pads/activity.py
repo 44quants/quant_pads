@@ -2,21 +2,58 @@
 """Signals for individual agent processes, independent of workspace layout."""
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import os
 import re
 import stat
+import time
 
 # Only match the outer event header. Never treat a tool result, quoted log
 # line, or the end of one assistant item as the end of the user's turn.
 _EVENT = re.compile(
-    rb'^\s*\{\s*(?:"timestamp"\s*:\s*"[^"]+"\s*,\s*)?'
+    rb'^\s*\{\s*(?:"timestamp"\s*:\s*"([^"]+)"\s*,\s*)?'
     rb'(?:"ordinal"\s*:\s*\d+\s*,\s*)?'
     rb'"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*'
     rb'"type"\s*:\s*"(task_started|task_complete|turn_aborted|turn_cancelled)"'
 )
-TAIL_BYTES = 2 * 1024 * 1024
+# Only new bytes are read. This caps the first look at a long session, where
+# the start of the running turn can be megabytes back.
+TAIL_BYTES = 32 * 1024 * 1024
 STALE_SECS = 1800
+
+
+def _start_ticks(pid):
+    """Start time of a process in clock ticks, which tells reused PIDs apart."""
+    with open(f"/proc/{pid}/stat") as fh:
+        return fh.read().rpartition(")")[2].split()[19]
+
+
+def born(pid):
+    """Wall time at which a process started, None when it is gone."""
+    try:
+        ticks = int(_start_ticks(pid))
+    except (OSError, ValueError, IndexError):
+        return None
+    age = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf("SC_CLK_TCK")
+    return time.time() - age
+
+
+def outlived(since, births):
+    """Work that began before every process that could be doing it. It was
+    left behind by one that got killed."""
+    births = [b for b in births if b is not None]
+    return bool(births) and since is not None and since < min(births) - 2
+
+
+def merge(states):
+    """(busy, since) of several sessions: the longest work, or the last end."""
+    states = list(states)
+    if not states:
+        return None
+    busy = any(b for b, _ in states)
+    times = [since for b, since in states if b == busy and since is not None]
+    return busy, (min if busy else max)(times, default=None)
 
 
 def _rollouts(pid):
@@ -39,11 +76,13 @@ def _rollouts(pid):
 class _Cursor:
     offset: int = 0
     busy: bool | None = None
+    since: float | None = None
     size: int = 0
 
 
 class CodexTurns:
-    """Track only file offsets and turn state. None means use heuristics."""
+    """Track only file offsets and turn state. poll() gives pid -> (busy,
+    since) and leaves out what the heuristics have to judge."""
 
     def __init__(self):
         self._cursors = {}
@@ -52,6 +91,7 @@ class CodexTurns:
         current = {}
         states = {}
         for pid in pids:
+            turns = []
             for path in _rollouts(pid):
                 try:
                     info = os.stat(path, follow_symlinks=False)
@@ -64,10 +104,13 @@ class CodexTurns:
                         cursor.size = info.st_size
                     current[key] = cursor
                     if cursor.busy is not None:
-                        live = cursor.busy and now - info.st_mtime < STALE_SECS
-                        states[pid] = states.get(pid, False) or live
+                        live = (cursor.busy and now - info.st_mtime < STALE_SECS
+                                and not outlived(cursor.since, [born(pid)]))
+                        turns.append((live, cursor.since if live == cursor.busy else None))
                 except OSError:
                     continue
+            if turns:
+                states[pid] = merge(turns)
         self._cursors = current
         return states
 
@@ -75,7 +118,7 @@ class CodexTurns:
     def _update(path, size, cursor):
         if size < cursor.size:
             cursor.offset = 0
-            cursor.busy = None
+            cursor.busy = cursor.since = None
         # A large tool response alone must not end a known turn.
         start = max(cursor.offset, size - TAIL_BYTES)
         clipped = start > cursor.offset
@@ -94,18 +137,16 @@ class CodexTurns:
                 break
             match = _EVENT.match(buf[pos:min(pos+256, end)])
             if match:
-                cursor.busy = match[1] == b"task_started"
+                cursor.busy = match[2] == b"task_started"
+                try:
+                    cursor.since = datetime.fromisoformat(match[1].decode()).timestamp()
+                except (AttributeError, ValueError):
+                    cursor.since = None
                 break
             end = pos - 1
 
 
 CLAUDE_SESSIONS = "~/.claude/sessions"
-
-
-def _born(pid):
-    """Start time of a process in clock ticks, which tells reused PIDs apart."""
-    with open(f"/proc/{pid}/stat") as fh:
-        return fh.read().rpartition(")")[2].split()[19]
 
 
 class ClaudeTurns:
@@ -139,7 +180,7 @@ class ClaudeTurns:
         path = os.path.join(os.path.expanduser(CLAUDE_SESSIONS), f"{pid}.json")
         with open(path, encoding="utf-8") as fh:
             info = json.load(fh)
-        if str(info["procStart"]) != _born(pid):
+        if str(info["procStart"]) != _start_ticks(pid):
             return None
         updated = info["statusUpdatedAt"] / 1000
         if info["status"] == "idle":
@@ -161,6 +202,8 @@ class History:
     io: float = 0.0
     streak: int = 0
     until: float = 0.0
+    silent_at: float | None = None
+    waiting: bool = False
 
     def observe(self, now, signal, polls=2, hold=1.25):
         self.streak = self.streak + 1 if signal else 0
@@ -169,6 +212,25 @@ class History:
             return True
         return now < self.until
 
+
+    def waits(self, now, silent, spinning):
+        """A busy agent that stopped drawing has a question on the screen.
+        Typing the answer isn't work yet, only the spinner is."""
+        if not silent:
+            self.silent_at = None
+        elif self.silent_at is None:
+            self.silent_at = now
+        elif now - self.silent_at >= SILENT_SECS:
+            self.waiting = True
+        if spinning:
+            self.waiting = False
+        return self.waiting
+
+
+# A working Claude redraws all the time: 1000 B/s and more, never quiet for
+# longer than half a second in 45 s of three sessions.
+SILENT_SECS = 10.0
+SILENT_BPS = 10.0
 
 # Of 65 recorded Claude pauses, 37 ended within 5 s and only two more within
 # 20 s. The short ones are gaps in the evidence, not finished turns.
