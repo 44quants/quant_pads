@@ -59,7 +59,7 @@ sources are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | HID reader | calls `on_pad`, `on_pad_pressure`, `on_button`, `on_encoder` | block. Reports arrive about 750 times a second |
 | main loop, `App._frame()` | polls Hyprland, updates LEDs, draws the LCDs | start a process |
 | mode worker | `enter()` and `exit()` of the modes, which can take a second | replay skipped modes |
-| job lanes | volume, media, dictation status, EQ gains. One thread per lane, in order | |
+| job lanes | volume, media, seeking, dictation status, EQ gains. One thread per lane, in order | |
 | Hyprland events | wakes the main loop when the focus changes | |
 | suspend watch | puts the unit to sleep with the machine | |
 | spectrum capture | Audio mode only | |

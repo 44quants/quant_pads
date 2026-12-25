@@ -12,6 +12,7 @@ rendering. In this mode:
                       knob 8 stays the global dimmer/lock
     pads 4x4       -> realtime spectrum (bottom-up bars)
     PLAY button    -> play/pause (also in control mode; app.py)
+    ERASE twice    -> flat EQ
     transport < >  -> seek -/+5s          browse < > -> prev/next track
     master   < >   -> seek -/+5s (arrows under the jog wheel)
     SWING          -> agent party on both screens (party.py)
@@ -27,7 +28,6 @@ from __future__ import annotations
 import math
 import os
 import sys
-import threading
 import time
 import tomllib
 
@@ -122,6 +122,8 @@ class AudioMode:
         self._pending_track = None
         self._watch_track_until = 0.0    # fast-poll after our own next/prev
         self._flip_to: float | None = None  # animated tape target
+        self.notify = lambda text: None  # App shows it on the right LCD
+        self._erase_until = 0.0          # a second ERASE flattens the EQ
         self._eq_at = 0.0                # last EQ-knob tick (overlay)
         self._last_eq_band = -1          # band being turned right now
         self._play_flash_at = 0.0        # set by App's PLAY handler
@@ -130,6 +132,7 @@ class AudioMode:
         self._buttons_mtime = 0.0
         self._scroll_at = 0.0
         self._skips: list[bool] = []
+        self._seeks: list[float] = []
 
     # -- lifecycle --------------------------------------------------------------
 
@@ -179,8 +182,12 @@ class AudioMode:
     def on_button(self, name: str, down: bool) -> None:
         if not down:
             return
+        if name != "erase":
+            self._erase_until = 0.0
         try:
-            if name == "main":                       # jog click -> mute
+            if name == "erase":
+                self._flatten()
+            elif name == "main":                       # jog click -> mute
                 print("audio: mute toggle", file=sys.stderr, flush=True)
                 jobs.submit("volume", "mute", hypr.output_mute)
             elif name in ("transport_left", "transport_right",
@@ -189,10 +196,10 @@ class AudioMode:
                 print(f"audio: seek {secs:+.0f}s",
                       file=sys.stderr, flush=True)
                 # no optimistic playhead: it would fake a jump on
-                # players that swallow Seek — the thread applies the
+                # players that swallow Seek — the lane applies the
                 # real position as soon as it lands
-                threading.Thread(target=self._seek, args=(secs,),
-                                 daemon=True).start()
+                self._seeks.append(secs)
+                jobs.submit("seek", "seek", self._seek_all)
             elif name in ("browse_left", "browse_right"):
                 prev = name == "browse_left"
                 print(f"audio: {'prev' if prev else 'next'} track",
@@ -211,6 +218,19 @@ class AudioMode:
             print(f"audio button {name} failed: {e}",
                   file=sys.stderr, flush=True)
 
+    def _flatten(self) -> None:
+        """Two presses, the same gesture that resets a kit in Jam."""
+        now = clock.now()
+        self._eq_at, self._last_eq_band = now, -1     # show the curve
+        if now < self._erase_until:
+            self._erase_until = 0.0
+            self._gains[:7] = [0.0] * 7
+            for band in range(7):
+                jobs.submit("eq", f"eq band {band + 1}",
+                            lambda band=band: self._send_gain(band))
+        elif any(self._gains[:7]):
+            self._erase_until = now + EQ_OVERLAY_S
+
     def on_pad(self, idx: int, down: bool, pressure: float) -> None:
         """Pads only carry the spectrum — play/pause is the PLAY
         button, handled globally in app.py for both modes."""
@@ -221,6 +241,15 @@ class AudioMode:
             prev = self._skips.pop(0)
             if not hypr.track_stream(prev):
                 (mpris.prev_track if prev else mpris.next_track)()
+
+    def _seek_all(self) -> None:
+        """Presses add up while a seek is being verified. Side by side they
+        would take each other's jump for a player that ignores Seek."""
+        total = 0.0
+        while self._seeks:
+            total += self._seeks.pop(0)
+        if total:
+            self._seek(total)
 
     def _seek(self, secs: float) -> None:
         """Seek with verify + fallbacks: relative Seek, then absolute
@@ -235,6 +264,7 @@ class AudioMode:
             else:
                 print(f"audio: no window for {p}",
                       file=sys.stderr, flush=True)
+                self.notify("Can't seek here")
             return
         pos0 = mpris.position()
         try:
@@ -280,6 +310,7 @@ class AudioMode:
             if not yts:
                 print("audio: player ignored Seek, no YT window",
                       file=sys.stderr, flush=True)
+                self.notify("Can't seek here")
                 return
             # several YT windows may exist (PWA + chrome tab) — only
             # one backs MPRIS, so try each until the position moves;
@@ -307,6 +338,7 @@ class AudioMode:
                       file=sys.stderr, flush=True)
             print("audio: send_shortcut found no responsive YT window",
                   file=sys.stderr, flush=True)
+            self.notify("Can't seek here")
         except Exception as e:
             print(f"audio seek fallback failed: {e}",
                   file=sys.stderr, flush=True)
@@ -317,6 +349,7 @@ class AudioMode:
             return
         if not 1 <= idx <= 7:                        # knob 8 is brightness
             return
+        self._erase_until = 0.0
         self._eq_at = clock.now()        # pop the EQ overlay instantly
         self._last_eq_band = idx - 1
         acc = self._enc_accum.get(idx, 0.0) + delta
@@ -479,6 +512,7 @@ class AudioMode:
         else:
             led = 0
         self.dev.set_button_led("play", led)
+        self.dev.set_button_led("erase", 35 if now < self._erase_until else 0)
         # A glimmer says SWING does something here. Full while they dance.
         guests = self.party
         on = guests is not None and guests.wanted
@@ -506,7 +540,7 @@ class AudioMode:
         if not isinstance(spec, dict):
             return ""
         if spec.get("label"):
-            return str(spec["label"]).upper()[:6]
+            return str(spec["label"]).upper()[:7]
         src = " ".join(str(spec.get(k, "")) for k in ("run", "open"))
         bases = [os.path.basename(t)
                  for t in src.replace('"', " ").split()]
@@ -523,6 +557,7 @@ class AudioMode:
         if not cmd:
             print(f"audio button {name}: unbound",
                   file=sys.stderr, flush=True)
+            self.notify(f"Button {name[-1]} not set")
             return
         self._btn_flash[name] = clock.now() + 0.4
         try:
@@ -792,13 +827,17 @@ class AudioMode:
                     c.fill_rect(x, 29, 2, 9)
             else:
                 ui.label(c, cx-31, 53, 62, cap, f, "center")
+        if half == 0 and clock.now() < self._erase_until:
+            c.fill_rect(24, 25, 208, 18, False)
+            ui.badge(c, 28, 28, 200, "ERASE again: flat EQ", f)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]
         knobs = [band[3] for band in eq.BANDS[:7]] + ["DIM/LK"]
         ui.rails(c, self.font_s, buttons, knobs[half*4:half*4+4])
-        rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ  +/-12 dB"),
+        rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ, ERASE x2 flat"),
                  ("SWING", "Agent party")]
                 if half == 0 else
-                [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause")])
+                [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause"),
+                 ("CONTROL", "Next mode")])
         ui.keys(c, self.font_s, rows, y=12, height=39, split=73)

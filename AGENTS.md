@@ -63,6 +63,9 @@ journalctl --user -u quant-pads -f
 - Only `hypr.py` talks to Hyprland.
 - Child processes die when the service restarts. What must survive, like
   the EQ, starts through `systemd-run --user --unit=<name> --collect`.
+- Anything that can't be undone asks for a second press: power off, ending a
+  game, resetting a kit or the EQ. A press that does nothing says why, with
+  `App._say()` or `AudioMode.notify`.
 - A missing tool or a bad config value disables one feature and logs a
   line. It never takes the controller down.
 - Comments explain why, not what. Match the compact style around you.
@@ -75,6 +78,9 @@ journalctl --user -u quant-pads -f
 - Drive an injected clock instead of sleeping.
 - Tests can't see an unreadable LCD or a stalled USB input. After changing
   drawing, LEDs or timing, look at the frames and try the real unit.
+- `tests/test_soak.py` runs the whole app on a fake USB device with random
+  input and failing tools. After changing threads, input or drawing, try more:
+  `QP_SOAK=30 QP_SEED=5 PYTHONPATH=tests .venv/bin/python -m unittest test_soak`.
 - `tests/test_docs.py` checks links, the module map and the example config.
 
 ## Already rejected

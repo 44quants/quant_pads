@@ -47,6 +47,82 @@ class LaneTest(unittest.TestCase):
         output.assert_called_once_with(5)
 
 
+class FeedbackTest(unittest.TestCase):
+    def setUp(self):
+        a = self.a = app.App.__new__(app.App)
+        a.font, a.font_s = lcd.load_font(), lcd.load_font(9)
+        a._mode, a._dictation = "control", False
+        self.now = self.enterContext(mock.patch.object(app.clock, "now", return_value=100))
+
+    def drawn(self):
+        c = lcd.Canvas()
+        self.a._draw_notice(c, self.now())
+        return any(c.buf)
+
+    def test_notices_come_and_go(self):
+        self.assertFalse(self.drawn())
+        self.a._say("x")
+        self.assertTrue(self.drawn())
+        self.now.return_value += 5
+        self.assertFalse(self.drawn())
+        self.a._dictation, self.a._dictation_at = True, 90
+        self.assertTrue(self.drawn())
+        self.a._mode = "audio"
+        self.assertFalse(self.drawn())
+
+    def test_vram_sweep_survives_a_missing_ollama(self):
+        ran = []
+        def run(cmd, **kw):
+            ran.append(cmd[0])
+            if cmd[0] == "ollama":
+                raise FileNotFoundError(cmd[0])
+            return mock.Mock(stdout="")
+        with mock.patch.object(app.subprocess, "run", run):
+            self.a._free_vram()
+        self.assertEqual(ran, ["ollama", "deepseek"])
+        self.assertEqual(self.a._notice[0], "VRAM freed")
+        with mock.patch.object(app.subprocess, "run",
+                               side_effect=app.subprocess.TimeoutExpired("x", 1)):
+            self.a._free_vram()
+        self.assertEqual(self.a._notice[0], "VRAM sweep failed")
+
+    def test_a_lost_resume_signal_cannot_keep_the_unit_dark(self):
+        a = self.a
+        a.dev, a.use_screens, a._screens_off, a.sleeping = mock.Mock(), True, False, True
+        with mock.patch.object(app.time, "monotonic") as up, \
+                mock.patch.object(a, "_suspended") as gone:
+            a._slept_at, gone.return_value, up.return_value = (50, 10), 10, 55
+            self.assertFalse(a._overslept())     # about to suspend
+            gone.return_value = 900
+            self.assertTrue(a._overslept())      # it slept and came back
+            gone.return_value, up.return_value = 10, 111
+            self.assertTrue(a._overslept())      # the suspend was cancelled
+        a._resume()
+        self.assertFalse(a.sleeping)
+        a.dev.set_display_backlight.assert_called_once_with(True)
+
+
+class BrokenConfigTest(unittest.TestCase):
+    def test_no_config_can_stop_the_start(self):
+        broken = ("[[[", "x = 1", 'tick = "a"', "tick = 0", "tick = nan", "poll_interval = inf",
+                  "agent_comms = [1]", 'agent_comms = [["a"]]', 'agent_comms = "claude"',
+                  "agent_log_dirs = {claude = 5}", 'agent_log_dirs = {claude = ["~/x", 3]}',
+                  'browser_agent_hosts = {"a.b" = ["c"]}', "agent_busy_cpu = true")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = tmp + "/config.toml"
+            with mock.patch.object(app, "CONFIG_PATH", path):
+                default = app.load_config()
+                for text in broken:
+                    with open(path, "w") as fh:
+                        fh.write(text)
+                    self.assertEqual(app.load_config(), default, text)
+                with open(path, "w") as fh:
+                    fh.write('tick = 1\nagent_comms = ["x"]\n[agent_log_dirs]\nx = ["a", "b"]\n')
+                mine = app.load_config()
+        self.assertEqual((mine["tick"], mine["agent_comms"], mine["agent_log_dirs"]),
+                         (1, {"x"}, {"x": ["a", "b"]}))
+
+
 class HyprlandTest(unittest.TestCase):
     def serve(self, replies):
         folder = self.enterContext(tempfile.TemporaryDirectory())

@@ -240,6 +240,40 @@ class TestCassetteChanges(unittest.TestCase):
         self.m._playing = True
         self.observe("One", 2)
 
+    def test_erase_twice_flattens_the_eq(self):
+        m = self.m
+        m.dev = mock.Mock(brightness=1)
+        m.eq = mock.Mock()
+        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job: job()))
+        now = self.enterContext(mock.patch.object(audio.clock, "now", return_value=100))
+        m.on_button("erase", True)
+        self.assertFalse(m._erase_until)         # already flat, nothing to ask
+        m._gains[:3] = [3.0, 0.0, -5.0]
+        m.on_button("erase", True)
+        asking = lcd.Canvas()
+        m.draw_left(asking, 100)
+        m.on_encoder(2, 1)                       # touching a knob withdraws it
+        m.on_button("erase", True)
+        now.return_value = 103                   # and so does waiting
+        m.on_button("erase", True)
+        self.assertEqual(m._gains[:3], [3.0, 0.0, -5.0])
+        m.on_button("erase", True)
+        self.assertEqual(m._gains[:7], [0.0]*7)
+        self.assertEqual([c.args for c in m.eq.set_band.call_args_list],
+                         [(band, 0.0) for band in range(7)])
+
+    @mock.patch.object(audio, "mpris")
+    def test_seeks_add_up_instead_of_racing(self, player):
+        waiting = []
+        self.enterContext(mock.patch.object(
+            audio.jobs, "submit", lambda lane, key, job: waiting.append(job)))
+        self.m._seek = mock.Mock()
+        for name in ("transport_right", "master_right", "transport_right", "master_left"):
+            self.m.on_button(name, True)
+        for job in waiting:
+            job()
+        self.m._seek.assert_called_once_with(10.0)
+
     def observe(self, title, count=1, source="browser", **meta):
         for _ in range(count):
             self.m._observe_track(source, dict(meta, title=title))

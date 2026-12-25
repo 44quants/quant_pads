@@ -81,15 +81,19 @@ How "working" is decided is described in
 | PLAY | play or pause the active player. Green while a player exists, brighter while it plays |
 | REC | click to start dictating, click again to stop |
 | ENTER (nav cluster) | toggle fullscreen on the focused window |
-| ERASE three times | free VRAM: unload every ollama model, then run `deepseek stop`. The pads flash orange |
+| ERASE three times | free VRAM: unload every ollama model, then run `deepseek stop`. The right LCD counts the presses and says when it is done |
 | jog wheel, turn | cycle through all windows: monitor by monitor, workspace by workspace, left to right. Scratchpad windows come last |
-| jog wheel, press | close the focused window and move to the next one. **With no windows left anywhere it powers the machine off** |
+| jog wheel, press | close the focused window and move to the next one. With no windows left anywhere it asks **POWER OFF?** A second press within 3 s shuts the machine down, anything else cancels |
 | knob 1 | system volume |
 | knob 2 | seek a YouTube video by 5 s. Only when its window is focused |
 | knob 6 | move the focused window to another monitor |
 | knob 7 | move the focused window to another workspace |
 
 ### Screens
+
+Short messages appear at the bottom of the right LCD when a press can't do
+anything, such as an unset display button or a seek without YouTube in
+focus. While you dictate, `REC` and the time are shown there.
 
 - **Control, left LCD** — CPU and RAM stay at the top. With one to four
   GPUs, each row shows activity and used/total graphics memory. With five
@@ -148,6 +152,7 @@ How "working" is decided is described in
 - **Knobs 1-7** — 7 EQ bands of an 8-band parametric filter chain,
   ±12dB per band (60 / 170 / 400 / 1k / 2.5k / 6k / 12k Hz). Knob 8
   stays the global brightness/lock in every mode.
+- **ERASE twice** within two seconds — sets the EQ back to flat.
 - **Jog wheel** — system volume; **press** toggles mute. Both go
   through `omarchy-audio-output-volume`, so they hit the real output
   sink (never the EQ node) and raise the Omarchy OSD — exactly like
@@ -373,8 +378,10 @@ game only earns its slot by making great use of the hardware.
   scores — the steal is always the kill move.)
 - **E · SHIPS** is a two-player naval duel. Each captain hides two
   ships and gets one sonar scan.
-- **PLAY has one meaning everywhere**: in setup it starts the game;
-  mid-game or at the score sheet it returns to player selection.
+- **PLAY has one meaning everywhere**: in setup it starts the game, at
+  the score sheet it returns to player selection. Mid-game it asks first,
+  and the same key within 2.5 seconds ends the game. So do the group
+  buttons, and a pad press carries on playing.
   A rematch is PLAY, PLAY — the count is re-confirmed every round,
   which matches party reality. ENTER and the jog click duplicate it.
 - **Turn the jog wheel** to choose 1–4 players in setup (2–4 for

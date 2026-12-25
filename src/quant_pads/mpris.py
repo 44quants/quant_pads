@@ -70,12 +70,16 @@ def _unquote(literal: str) -> str:
 
 
 def players() -> list[str]:
-    """MPRIS bus names, sorted."""
-    out = subprocess.run(
-        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
-         "--object-path", "/org/freedesktop/DBus",
-         "--method", "org.freedesktop.DBus.ListNames"],
-        capture_output=True, text=True, timeout=3, env=_env()).stdout
+    """MPRIS bus names, sorted. A timeout raises, so that a busy bus
+    doesn't look like every player closing."""
+    try:
+        out = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+             "--object-path", "/org/freedesktop/DBus",
+             "--method", "org.freedesktop.DBus.ListNames"],
+            capture_output=True, text=True, timeout=3, env=_env()).stdout
+    except FileNotFoundError:
+        return []               # bare streams still work without gdbus
     return sorted(
         n for n in re.findall(r"'([^']+)'", out)
         if n.startswith("org.mpris.MediaPlayer2."))

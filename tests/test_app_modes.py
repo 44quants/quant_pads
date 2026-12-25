@@ -182,6 +182,7 @@ class SplashPrecedenceTest(unittest.TestCase):
             draw_info=lambda l, s: calls.append("peek"),
             draw_stats=lambda l: calls.append("stats"),
             draw_right=lambda r, t: calls.append("right"),
+            _draw_notice=lambda r, t: None,
             _lcd_repaint_pending=[False, False],
             _screen_hash={0: None, 1: None}, _disp_at={0: 0.0, 1: 0.0},
             _audio=None, _jam=None)

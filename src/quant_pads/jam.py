@@ -835,7 +835,7 @@ class JamMode:
                 "Press 7 for master drive" if self._gain_mode else "Then turn knob 7 to adjust",
                 "8 lets you edit other pads" if self._pinned >= 0
                 else "Press 8 to keep pad selected",
-                "Jog sets overall volume",
+                "Jog volume  CONTROL mode",
             ]
             if self._edit_text and now - self._edit_flash < 2 and now >= self._erase_until:
                 lines[-1] = self._edit_text

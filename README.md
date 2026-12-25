@@ -33,7 +33,7 @@ In Control mode:
 | pad 1-10 (from the top left) | tap: go to workspace · double-tap: terminal · hold: browser |
 | bottom-right pad | hold: dictate · double-tap: Enter |
 | group A-H | focus a monitor |
-| jog wheel | turn: next window · press: close it. **With no windows left it powers the machine off** |
+| jog wheel | turn: next window · press: close it. With no windows left it offers to power off |
 | knob 1 / 6 / 7 / 8 | volume / window to monitor / window to workspace / brightness and lock |
 | display buttons | your own commands |
 

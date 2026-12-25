@@ -141,6 +141,7 @@ FRAME = 0.036             # audio, jam, games and splashes. Two full LCDs and
 MIN_FRAME = 0.005         # a burst of events cannot spin the loop faster
 LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
 AGENT_TURN_SECS = 4        # each robot's turn on a shared workspace
+POWEROFF_SECS = 3.0       # the power-off question waits this long
 RELIEF_SECS = 3.5         # celebration after a ws drops to idle
 DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
                           # last sign of life — the pty heartbeat
@@ -312,8 +313,16 @@ def _checked(cfg: dict) -> dict:
     out = dict(DEFAULTS)
     for key, value in cfg.items():
         default = DEFAULTS.get(key)
-        number = isinstance(default, float) and type(value) in (int, float)
-        if key not in DEFAULTS or not (number or isinstance(value, type(default))) \
+        number = (isinstance(default, float) and type(value) in (int, float)
+                  and math.isfinite(value))
+        # Lists hold text, tables hold text or, for log files, lists of it.
+        inside = (value if isinstance(value, list) else
+                  [x for v in value.values() for x in
+                   (v if key == "agent_log_dirs" and isinstance(v, list) else [v])]
+                  if isinstance(value, dict) else [])
+        fits = (number or type(value) is type(default) and not isinstance(value, float)
+                and all(isinstance(x, str) for x in inside))
+        if key not in DEFAULTS or not fits \
                 or (key in ("poll_interval", "tick") and value <= 0):
             print(f"config.toml: ignoring {key} = {value!r}", file=sys.stderr, flush=True)
             continue
@@ -327,6 +336,10 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _led_mode = "control"
     _jam = None
+    _notice = ("", 0.0)              # short message on the right LCD, end time
+    _dictation = False
+    _poweroff_at = 0.0               # when the power-off question came up
+    _slept_at = (0.0, 0.0)           # awake and suspended seconds at sleep
 
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
                  use_screens: bool = True):
@@ -387,6 +400,7 @@ class App:
                      if jam else None)
         if self._jam is not None:
             self._jam.on_hit = self._wake.set
+        self._audio.notify = self._say
         dev.urgent_pads = self._urgent_pads
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
@@ -439,6 +453,32 @@ class App:
         dev.on_encoder = self._on_encoder
 
     # -- helpers --------------------------------------------------------------
+
+    def _say(self, text: str, secs: float = 1.8) -> None:
+        """Tell the user why a press did nothing, or what it started."""
+        self._notice = text, clock.now() + secs
+        self._wake.set()
+
+    def _asking_poweroff(self, now: float) -> bool:
+        return now - self._poweroff_at < POWEROFF_SECS
+
+    def _draw_notice(self, c: lcd.Canvas, t: float) -> None:
+        if self._mode == "control" and self._asking_poweroff(t):
+            f = self.font_s
+            c.clear()
+            ui.label(c, 0, 8, 256, "POWER OFF?", self.font, "center")
+            ui.badge(c, 28, 32, 200, "Press jog again", f)
+            left = 1 - (t - self._poweroff_at) / POWEROFF_SECS
+            ui.meter(c, 28, 52, 200, 5, left)
+            return
+        text, until = self._notice
+        if t >= until:
+            if self._mode != "control" or not self._dictation:
+                return
+            text = f"REC {activity.stopwatch(t - self._dictation_at)}"
+        # Over the caption line, right of the robot and the terminal.
+        c.fill_rect(98, 47, 158, 17, False)
+        ui.badge(c, 99, 50, 154, text, self.font_s)
 
     def focused_monitor(self) -> hypr.Monitor | None:
         for m in self.state.monitors:
@@ -628,6 +668,7 @@ class App:
                 else:
                     print("dictation: transcript never landed, "
                           "Enter skipped", file=sys.stderr, flush=True)
+                    self._say("No transcript")
                     return
                 if (self.stop.wait(0.3) or self._dictation_at != take
                         or self._dictation or self._screens_off or self._mode != "control"):
@@ -740,6 +781,7 @@ class App:
             self._jam.reset_input()
         self._splash_until = clock.now() + splash.DURATION
         self._screen_hash = [None, None]
+        self._notice, self._poweroff_at = ("", 0.0), 0.0
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
@@ -787,6 +829,8 @@ class App:
             return                      # locked: only the dimmer works
         if down and self._mode == "control":
             self._look(LOOK_BUTTONS[name])
+        if down and name != "main":
+            self._poweroff_at = 0.0
         if name == "control":
             if down:
                 self._switch_mode(-1 if self.dev.shift_held() else 1)
@@ -829,10 +873,9 @@ class App:
                         if not self.state.clients:
                             # A stale or failed clients poll also looks empty.
                             if self.state.monitors and hypr.confirm_no_clients():
-                                print("jog click: no windows — power off",
-                                      file=sys.stderr, flush=True)
-                                hypr.shutdown()
+                                self._ask_poweroff(clock.now())
                             return
+                        self._poweroff_at = 0.0
                         # anchor BEFORE close: by the time close_active
                         # returns, activewindow may already be cleared
                         self._follow_key, self._follow_ctx = \
@@ -878,10 +921,12 @@ class App:
             self._erase_last = now
             self._erase_count += 1
             if self._erase_count < 3:
+                self._say(f"Free VRAM {self._erase_count}/3", 0.9)
                 return
             self._erase_count = 0
             self._erase_flash_at = now + 0.6
             print("erase x3: freeing VRAM", file=sys.stderr, flush=True)
+            self._say("Freeing VRAM", 300)
             threading.Thread(target=self._free_vram,
                              daemon=True).start()
             return
@@ -911,6 +956,19 @@ class App:
                 hypr.focus_monitor(mons[gi].name)
             except Exception as e:
                 print(f"group action failed: {e}", file=sys.stderr, flush=True)
+
+    def _ask_poweroff(self, now: float) -> None:
+        """Closing the last window with one click too many must not switch
+        the machine off. Ask, and ignore the tail of a double click."""
+        if not self._asking_poweroff(now):
+            self._poweroff_at = now
+            self._wake.set()
+        elif now - self._poweroff_at >= 0.4:
+            self._poweroff_at = 0.0
+            self._say("Shutting down", 10)
+            print("jog click: no windows — power off",
+                  file=sys.stderr, flush=True)
+            hypr.shutdown()
 
     def _enc_step(self, idx: int, delta: int, engage: int = 32,
                   cadence: float = 0.25, idle: float = 0.15) -> int:
@@ -951,22 +1009,28 @@ class App:
     def _free_vram(self) -> None:
         """Graceful VRAM sweep, off the main loop: ollama stop every
         loaded model, then deepseek stop — each step fails soft."""
-        try:
-            out = subprocess.run(
-                ["ollama", "ps"], capture_output=True, text=True,
-                timeout=15).stdout
-            models = [ln.split()[0] for ln in out.splitlines()[1:]
-                      if ln.strip()]
-            print(f"erase: unloading {len(models)} ollama model(s)",
-                  file=sys.stderr, flush=True)
-            for m in models:
-                subprocess.run(["ollama", "stop", m], timeout=60,
-                               capture_output=True)
-            subprocess.run(["deepseek", "stop"], timeout=180,
-                           capture_output=True)
-        except Exception as e:
-            print(f"erase: vram sweep failed: {e}",
-                  file=sys.stderr, flush=True)
+        failed = False
+
+        def run(*cmd, timeout):
+            nonlocal failed
+            try:
+                return subprocess.run(cmd, capture_output=True, text=True,
+                                      timeout=timeout).stdout
+            except FileNotFoundError:
+                return ""               # not installed, nothing to free
+            except (OSError, subprocess.SubprocessError) as e:
+                failed = True
+                print(f"erase: {e}", file=sys.stderr, flush=True)
+                return ""
+
+        out = run("ollama", "ps", timeout=15)
+        models = [ln.split()[0] for ln in out.splitlines()[1:] if ln.strip()]
+        print(f"erase: unloading {len(models)} ollama model(s)",
+              file=sys.stderr, flush=True)
+        for m in models:
+            run("ollama", "stop", m, timeout=60)
+        run("deepseek", "stop", timeout=180)
+        self._say("VRAM sweep failed" if failed else "VRAM freed")
 
     # -- display buttons (user-configurable, ~/.config/quant_pads/buttons.toml)
 
@@ -1025,6 +1089,7 @@ class App:
         spec = self._buttons().get(name)
         if not isinstance(spec, dict):
             print(f"button {name}: unbound", file=sys.stderr, flush=True)
+            self._say(f"Button {name[-1]} not set")
             return
         self._btn_flash[name] = clock.now() + 0.4
         run, open_cmd = spec.get("run"), spec.get("open")
@@ -1072,6 +1137,7 @@ class App:
 
     def _on_encoder(self, idx: int, delta: int) -> None:
         self._boot_at = None
+        self._poweroff_at = 0.0
         if self._screens_off and idx != 8:
             return                      # locked: only the dimmer works
         if self._mode == "control":
@@ -1167,6 +1233,7 @@ class App:
                         else:
                             print("seek: focused window is not YouTube",
                                   file=sys.stderr, flush=True)
+                            self._say("Focus YouTube")
                     except Exception as e:
                         print(f"seek failed: {e}", file=sys.stderr,
                               flush=True)
@@ -1906,9 +1973,10 @@ class App:
                     c.frame_rect(x, y, s, s)
         c.fill_rect(126, y0+3, 1, 32)
         for y, a, b in (
-            (y0 + 3, "Tap  WS", "PLAY  Music"),
-            (y0 + 15, "Hold Web", "16    Dictate"),
-            (y0 + 27, "2x   Term", "16x2  Enter"),
+            (y0 + 1, "Tap  WS", "PLAY  Music"),
+            (y0 + 10, "2x   Term", "16    Dictate"),
+            (y0 + 19, "Hold Web", "16x2  Enter"),
+            (y0 + 28, "", "CONTROL Modes"),
         ):
             c.text(38, y, a, f)
             c.text(134, y, b, f)
@@ -1986,6 +2054,7 @@ class App:
         elif self._mode == "audio":
             self._audio.draw_left(left, t)
             self._audio.draw_right(right, t)
+            self._draw_notice(right, t)
         elif self._mode == "jam" and self._jam is not None:
             self._jam.draw_left(left, t)
             self._jam.draw_right(right, t)
@@ -1995,6 +2064,7 @@ class App:
         else:
             self.draw_stats(left)
             self.draw_right(right, t)
+            self._draw_notice(right, t)
         # hidraw acknowledges writes, not the pixels on the panel. Repeat
         # a settled frame once in case the last strip of a burst was lost.
         # Stagger the two safety repaints and never add traffic to animation.
@@ -2092,19 +2162,37 @@ class App:
                 return
             sig = p.stdout.read() if p.stdout else ""
             if "true" in sig:
+                self._slept_at = time.monotonic(), self._suspended()
                 self.sleeping = True
                 self._boot_at = None
                 self.dev.blackout()
                 if self.use_screens:
                     self.dev.set_display_backlight(False)
             elif "false" in sig:
-                if self.use_screens and not self._screens_off:
-                    self.dev.set_display_backlight(True)
-                self.dev.mark_leds_dirty()
-                self._screen_hash = [None, None]
-                self.sleeping = False
+                self._resume()
             else:
                 time.sleep(1.0)
+
+    @staticmethod
+    def _suspended() -> float:
+        """Seconds this boot has spent suspended."""
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+    def _overslept(self) -> bool:
+        """The resume signal comes once and can fall between two waits.
+        Without this check the unit would stay dark until a restart."""
+        awake, suspended = self._slept_at
+        up = time.monotonic() - awake
+        return up > 60 or up > 3 and self._suspended() - suspended > 1
+
+    def _resume(self) -> None:
+        if not self.sleeping:
+            return
+        if self.use_screens and not self._screens_off:
+            self.dev.set_display_backlight(True)
+        self.dev.mark_leds_dirty()
+        self._screen_hash = [None, None]
+        self.sleeping = False
 
     def _device_lost(self) -> None:
         """An unplug loses release edges. Never replay a hold after reconnect."""
@@ -2209,7 +2297,9 @@ class App:
             except Exception as e:
                 print(f"follow focus failed: {e}", file=sys.stderr, flush=True)
         if self.sleeping:
-            return 0.2
+            if not self._overslept():
+                return 0.2
+            self._resume()
         self._poll_desktop(now)
         if now - self._media_at > 2.0 and self._mode in ("control", "jam"):
             self._media_at = now

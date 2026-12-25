@@ -203,7 +203,9 @@ class GamesShellTest(unittest.TestCase):
         m.on_button("play", True)              # setup -> running
         self.assertEqual(m._state, "running")
         self.assertIsNotNone(m._game)
-        m.on_button("play", True)              # mid-game -> back to setup
+        m.on_button("play", True)              # mid-game -> asks first
+        self.assertEqual(m._state, "running")
+        m.on_button("play", True)              # -> back to setup
         self.assertEqual(m._state, "setup")
         self.assertIsNone(m._game)
         m.on_button("play", True)              # setup -> the rematch
@@ -267,6 +269,7 @@ class GamesShellTest(unittest.TestCase):
                 m.tick(0)
                 self.assertEqual(m._players, players)
                 m.on_button("play", True)
+                m.on_button("play", True)
                 m.on_encoder(0, -1)
                 m.tick(0)
                 self.assertEqual(volume.call_args_list, [mock.call(2), mock.call(-1)])
@@ -275,9 +278,37 @@ class GamesShellTest(unittest.TestCase):
     def test_group_switches_game_and_drops_to_setup(self):
         m = make_mode()
         m.on_button("play", True)
-        m.on_button("group_a", True)
-        self.assertEqual(m._state, "setup")
+        m.on_button("group_b", True)
+        m.on_button("group_b", True)
+        self.assertEqual((m._state, m._slot), ("setup", 1))
         self.assertIsNone(m._game)
+
+    def test_one_bump_never_ends_a_game(self):
+        with mock.patch("quant_pads.games.time.monotonic") as now:
+            now.return_value = 100
+            m = make_mode()
+            m._engine = None
+            m.on_button("play", True)
+            game = m._game
+            m.on_button("main", True)
+            m.on_button("group_b", True)       # another key asks anew
+            m.on_button("main", True)
+            now.return_value += 3              # too late
+            m.on_button("main", True)
+            m.on_pad(3, True, 0.5)             # playing on withdraws it
+            m.on_button("main", True)
+            self.assertIs(m._game, game)
+            from quant_pads import lcd
+            asking, plain = lcd.Canvas(), lcd.Canvas()
+            m.draw_left(asking, 1)
+            m._draw_left(plain, 1)
+            self.assertNotEqual(asking.buf, plain.buf)
+            m.on_button("main", True)
+            self.assertIsNone(m._game)
+            m.on_button("play", True)
+            m._state = "over"                  # nothing to lose any more
+            m.on_button("play", True)
+            self.assertEqual(m._state, "setup")
 
     def test_unpopulated_group_is_inert(self):
         m = make_mode()

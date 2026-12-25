@@ -95,6 +95,10 @@ PipeWire, the EQ, media sources and the spectrum. Read before changing
   Position fallback: client-side clock, frozen while corked, re-synced
   by our own seeks via `adjust_stream()`.
 
+- Seek presses add up in one lane. Each used to verify itself in its own
+  thread, took the others' jump for a player that ignores Seek and fired
+  the fallbacks on top.
+
 ## Cassette
 
 - A skip can briefly pair the NEW title with the OLD artist even when

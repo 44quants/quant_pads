@@ -27,6 +27,7 @@ except Exception:                   # pragma: no cover
 
 # slot A..H -> (game class, signature group color). Empty slots don't
 # exist here at all — the shell treats them as unpopulated.
+QUIT_SECS = 2.5         # a second press within this time ends a running game
 GAMES = {
     0: (memory.MemoryGame, (150, 0, 180)),     # A: memory — purple
     1: (gopher.GopherGame, (0, 60, 200)),      # B: gopher — dark blue
@@ -48,6 +49,7 @@ class GamesMode:
         self._game = None                 # live instance while running/over
         self._vol_acc = 0.0
         self._press_flash = 0.0           # PLAY press feedback
+        self._quit = ("", 0.0)            # key that asked to quit, and until when
         self._entered_at = 0.0
         self._engine = engine.Engine() if engine is not None else None
 
@@ -61,6 +63,7 @@ class GamesMode:
     def exit(self) -> None:
         with self._lock:
             self._vol_acc = 0.0
+            self._quit = ("", 0.0)
         if self._engine is not None:
             self._engine.stop()
 
@@ -87,6 +90,7 @@ class GamesMode:
             return
         self._game = g
         self._state = "running"
+        self._quit = ("", 0.0)
         self._sound(g.SOUNDS.get("start", []))
 
     def _sound(self, notes) -> None:
@@ -124,8 +128,22 @@ class GamesMode:
         with self._lock:
             if not down or self._state != "running" or self._game is None:
                 return
+            self._quit = ("", 0.0)
             self._game.on_pad(idx)
             self._drain_events()
+
+    def _sure(self, name: str) -> bool:
+        """The jog is the volume knob during a game, so it gets bumped.
+        Ending a game takes the same key twice."""
+        if self._state != "running":
+            return True
+        key, until = self._quit
+        now = time.monotonic()
+        if key == name and now < until:
+            self._quit = ("", 0.0)
+            return True
+        self._quit = name, now + QUIT_SECS
+        return False
 
     def on_button(self, name: str, down: bool) -> None:
         with self._lock:
@@ -138,7 +156,7 @@ class GamesMode:
                 return
             if name.startswith("group_"):
                 gi = ord(name[-1].lower()) - ord("a")
-                if gi in GAMES:
+                if gi in GAMES and self._sure(name):
                     self._slot = gi
                     # mid-game switch abandons without ceremony — the
                     # group buttons ARE the game picker, hesitation
@@ -152,7 +170,7 @@ class GamesMode:
                     hi = getattr(cls, "PLAYERS_MAX", 4)
                     self._players = min(hi, max(lo, self._players))
                 return
-            if name in ("play", "enter", "main"):
+            if name in ("play", "enter", "main") and self._sure(name):
                 # one uniform meaning everywhere: in setup, start the game;
                 # mid-game or at the score sheet, go BACK to player
                 # selection — parties change size between rounds, so the
@@ -296,6 +314,14 @@ class GamesMode:
         robot.draw(c, mode, t, gesture, t % 1, 3, gaze_y=2 if gesture == "look" else 0)
 
     def draw_left(self, c: lcd.Canvas, t: float) -> None:
+        self._draw_left(c, t)
+        key, until = self._quit
+        if self._state == "running" and time.monotonic() < until:
+            key = {"main": "JOG"}.get(key, key.replace("_", " ").upper())
+            c.fill_rect(0, 45, 256, 19, False)
+            ui.badge(c, 4, 49, 248, f"{key} again ends the game", self.font_s)
+
+    def _draw_left(self, c: lcd.Canvas, t: float) -> None:
         cls = self._game_cls()
         f = self.font_s
         game = self._game
@@ -374,7 +400,7 @@ class GamesMode:
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         """Controls only. Never expose a memory board through SHIFT."""
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
-        rows = ([("PADS", "Play"), ("PLAY", "Start / reset"), ("ENTER", "Same as PLAY"),
+        rows = ([("PADS", "Play"), ("PLAY", "Start, 2x ends"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
                 [("A B E F", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])

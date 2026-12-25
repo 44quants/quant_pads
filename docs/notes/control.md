@@ -90,3 +90,6 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - An absent stream PID and a failed mpv probe both produce None, which
   used to pass the equality check. Require a positive PID. Match IPC
   replies by request_id, since events can precede a split reply.
+- Logind announces the resume once, and it can fall between two `busctl
+  wait` calls. `_overslept()` wakes the unit when CLOCK_BOOTTIME shows that
+  the machine slept, or a minute after a cancelled suspend.

@@ -345,6 +345,29 @@ class ControlReportTest(unittest.TestCase):
         self.dev.dispatch(button_report())
         self.main = maschine.BUTTON_BITS["main"]
 
+    def click(self):
+        self.dev.dispatch(button_report(self.main))
+        self.dev.dispatch(button_report())
+
+    @patch.object(app.hypr, "_hyprctl", return_value="[]")
+    @patch.object(app.hypr, "shutdown")
+    def test_power_off_asks_first(self, shutdown, query):
+        self.click()
+        self.click()                    # the tail of a double click
+        shutdown.assert_not_called()
+        self.assertTrue(self.a._asking_poweroff(app.clock.now()))
+        self.a._poweroff_at -= app.POWEROFF_SECS
+        self.click()                    # too late, asks again
+        self.a._poweroff_at -= 1
+        self.a._on_encoder(0, 1)        # anything else withdraws it
+        self.a._on_encoder(0, -1)
+        self.a._last_jog_at = 0
+        self.click()
+        shutdown.assert_not_called()
+        self.a._poweroff_at -= 1
+        self.click()
+        shutdown.assert_called_once_with()
+
     def test_shift_control_uses_current_report(self):
         with patch.object(self.a, "_switch_mode") as switch:
             self.dev.dispatch(button_report(maschine.BUTTON_BITS["shift"],
@@ -372,8 +395,9 @@ class ControlReportTest(unittest.TestCase):
     def test_power_off_requires_fresh_empty_client_list(self, close, shutdown):
         for reply in ("", "broken", "{}", "null", '[{"pid":1}]', "[]"):
             with patch.object(app.hypr, "_hyprctl", return_value=reply):
-                self.dev.dispatch(button_report(self.main))
-                self.dev.dispatch(button_report())
+                for _ in range(2):
+                    self.click()
+                    self.a._poweroff_at -= 1       # a second passes
             self.assertEqual(shutdown.call_count, int(reply == "[]"), reply)
         close.assert_not_called()
 
