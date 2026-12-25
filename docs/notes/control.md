@@ -85,7 +85,8 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   timer. Knob 7 used to step every 32 ticks and 0.25 s: 140 journaled moves
   never skipped a slot, but any normal turn ran at the time limit and
   overshot (3, 2, 1, 2, 3, 2, 1). Brightness ran its whole range, and locked
-  the unit, in a fifth of a turn. A quick turn is about 750 ticks a second.
+  the unit, in a fifth of a turn. A whole turn was too slow for the user,
+  0.4 is the middle. A quick turn is about 750 ticks a second.
 - Moves land the same with the monitor blanked. Reaching a slot that holds
   a window can light it again, probably by the cursor warp and Hyprland's
   `mouse_move_enables_dpms`.

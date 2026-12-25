@@ -75,8 +75,9 @@ How "working" is decided is described in
 ### Buttons, wheel and knobs
 
 The knobs feel the same in every mode. Only the distance counts, not the
-speed. **Values** like volume, brightness, EQ and Jam sounds take about one
-full turn for their whole range and ignore a light touch. **Choices** like a
+speed. **Values** like volume, EQ and Jam sounds take about one full turn for
+their whole range and ignore a light touch. Brightness takes less than half a
+turn. **Choices** like a
 slot, a monitor or a game setting take about a tenth of a turn each. The jog
 wheel does one thing per click.
 

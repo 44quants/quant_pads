@@ -77,14 +77,14 @@ class ControlKnobTest(unittest.TestCase):
             self.now += 0.001
             self.a._on_encoder(idx, 1 if ticks > 0 else -1)
 
-    def test_values_take_about_a_turn(self):
+    def test_volume_takes_a_turn_and_brightness_less_than_half(self):
         self.a.dev.brightness = 1.0
-        self.turn(8, -TURN//2)
-        self.assertAlmostEqual(self.a.dev.brightness, 0.49)
+        self.turn(8, -200)
+        self.assertEqual(self.a.dev.brightness, 0.5)
         self.assertFalse(self.a._screens_off)
-        self.turn(8, -TURN//2)
+        self.turn(8, -200)
         self.assertTrue(self.a._screens_off)    # 0% locks
-        self.turn(8, TURN)
+        self.turn(8, 400)
         self.assertEqual(self.a.dev.brightness, 1)
         self.assertFalse(self.a._screens_off)
         self.turn(1, TURN)

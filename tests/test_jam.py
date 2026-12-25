@@ -716,7 +716,7 @@ class KnobEditTest(unittest.TestCase):
         a._screens_off = True
         a._knobs = knobs.Knobs()
         a.dev.brightness = 0.98
-        for ticks, level in ((4, 0.98), (4, 0.98), (4, 0.99), (4, 0.99), (4, 1)):
+        for ticks, level in ((4, 0.98), (4, 1)):
             a._on_encoder(8, ticks)
             self.assertEqual(a.dev.brightness, level)
         self.assertFalse(a._screens_off)

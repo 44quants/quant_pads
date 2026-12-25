@@ -1106,8 +1106,8 @@ class App:
             self._look(LOOK_ENCODERS[idx])
         if idx == 8:
             # global LED brightness. At zero the LCDs blank too, in every mode
-            steps = self._knobs.value(8, delta, knobs.PERCENT, clock.now())
-            b = max(0.0, min(1.0, round(self.dev.brightness + steps/100, 3)))
+            steps = self._knobs.value(8, delta, knobs.DIM, clock.now())
+            b = max(0.0, min(1.0, round(self.dev.brightness + steps*0.02, 3)))
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)

@@ -6,12 +6,13 @@ The knobs have no clicks and report 1024 ticks per turn, so a step has to be
 made up. It always depends on how far a knob turns, never on time or speed:
 timed repeats ran on until the hand stopped and overshot.
 
-A value (volume, brightness, EQ, a Jam sound) covers its range in about one
-turn. A choice (slot, monitor, a game's setting) takes about a tenth of a
+A value (volume, EQ, a Jam sound) covers its range in about one turn.
+Brightness takes 0.4 of a turn, because unlocking needs the whole sweep. A choice (slot, monitor, a game's setting) takes about a tenth of a
 turn. The jog wheel has real clicks and doesn't come through here.
 """
 
-PERCENT = 10      # ticks per 1% of volume or brightness
+PERCENT = 10      # ticks per 1% of volume
+DIM = 8           # ticks per 2% of brightness
 CHOICE = 96       # ticks per choice
 REST = 0.18       # a knob this long at rest forgets a partial step
 
