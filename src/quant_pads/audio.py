@@ -840,4 +840,4 @@ class AudioMode:
                 if half == 0 else
                 [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause"),
                  ("CONTROL", "Next mode")])
-        ui.keys(c, self.font_s, rows, y=12, height=39, split=73)
+        ui.keys(c, self.font_s, rows, y=12, height=39 if half == 0 else 36, split=73)
