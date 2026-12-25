@@ -358,6 +358,7 @@ class App:
         self.ws_agents: dict[int, set[str]] = {}
         self.ws_state: dict[int, str] = {}
         self._codex = activity.CodexTurns()
+        self._claude = activity.ClaudeTurns()
         self._activity = {}
         self._identities = {}
         self._browser_media = False
@@ -1404,6 +1405,7 @@ class App:
                 web.setdefault(c.workspace_id, set()).add((c.pid, name))
 
         turns = self._codex.poll({pid for _, pid, name in local if name == "codex"}, now)
+        claude = self._claude.poll({pid for _, pid, name in local if name == "claude"})
         histories = {}
         by_root = {}
         for root, pid, name in local:
@@ -1412,6 +1414,9 @@ class App:
             unique = sum(n == name for _, _, n in local) == 1
             if name == "codex" and pid in turns:
                 busy = turns[pid]
+                histories[key] = activity.History()
+            elif name == "claude" and pid in claude:
+                busy = claude[pid][0]
                 histories[key] = activity.History()
             else:
                 busy = self._local_busy(root, pid, name, hist, cpu, unique, now, mono)
@@ -1424,8 +1429,8 @@ class App:
             working = False
             mine = []
 
-            def clock_in(key, busy):
-                span = activity.track(self._spans.get(key), busy, shown)
+            def clock_in(key, busy, since=None):
+                span = activity.track(self._spans.get(key), busy, shown, since)
                 if span:
                     spans[key] = span
                     mine.append(span)
@@ -1434,7 +1439,11 @@ class App:
                 for pid, name, busy in by_root.get(root, ()):
                     present.add((pid, name))
                     working |= busy
-                    clock_in((root, pid, name), busy)
+                    since = None
+                    if name == "claude" and pid in claude:
+                        # From wall time to the clock the timer runs on.
+                        since = shown - max(0.0, now - claude[pid][1])
+                    clock_in((root, pid, name), busy, since)
             for pid, name in web.get(ws, ()):
                 present.add((pid, name))
                 key = ("web", ws, pid, name)

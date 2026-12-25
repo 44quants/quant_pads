@@ -58,6 +58,11 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   5 s and only two more within 20 s. `activity.RESUME_SECS` bridges them,
   or the timer restarts mid-turn. Spans belong to an agent process, not to
   a workspace, and survive the other modes, where nothing is polled.
+- Claude Code 2.1 keeps `status`, `statusUpdatedAt` and `promptedAt` per PID.
+  `promptedAt` matched its own timer to the second (1h 19m) where counting
+  from a service restart showed 4 minutes. The format is undocumented, so
+  anything unexpected must fall back to the heuristics. The `.key` files
+  next to it are secrets: never open them.
 - The clock panel is the one place that shows `time.time()`. `clock.now()`
   ignores NTP corrections, so it would display a wrong time after boot.
 

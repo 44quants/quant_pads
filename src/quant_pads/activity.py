@@ -2,6 +2,7 @@
 """Signals for individual agent processes, independent of workspace layout."""
 
 from dataclasses import dataclass
+import json
 import os
 import re
 import stat
@@ -98,6 +99,61 @@ class CodexTurns:
             end = pos - 1
 
 
+CLAUDE_SESSIONS = "~/.claude/sessions"
+
+
+def _born(pid):
+    """Start time of a process in clock ticks, which tells reused PIDs apart."""
+    with open(f"/proc/{pid}/stat") as fh:
+        return fh.read().rpartition(")")[2].split()[19]
+
+
+class ClaudeTurns:
+    """The status Claude Code writes down for each of its processes.
+
+    poll() gives pid -> (busy, since) in wall time. A PID without a usable
+    file, or with a status other than busy and idle, is left out and falls
+    back to the heuristics.
+    """
+
+    def __init__(self):
+        self._last = {}     # pid -> last answer
+        self._idle_at = {}  # pid -> when it was last seen going idle
+
+    def poll(self, pids):
+        states = {}
+        for pid in pids:
+            try:
+                state = self._read(pid)
+            except ValueError:
+                state = self._last.get(pid)     # caught in the middle of a write
+            except (OSError, TypeError, KeyError, IndexError, AttributeError):
+                state = None
+            if state:
+                states[pid] = state
+        self._last = states
+        self._idle_at = {p: at for p, at in self._idle_at.items() if p in pids}
+        return states
+
+    def _read(self, pid):
+        path = os.path.join(os.path.expanduser(CLAUDE_SESSIONS), f"{pid}.json")
+        with open(path, encoding="utf-8") as fh:
+            info = json.load(fh)
+        if str(info["procStart"]) != _born(pid):
+            return None
+        updated = info["statusUpdatedAt"] / 1000
+        if info["status"] == "idle":
+            self._idle_at[pid] = updated
+            return False, updated
+        if info["status"] != "busy":
+            return None
+        # The status can change within a turn, and so can the prompt when one
+        # is sent early. The older of the two is where the turn began.
+        since = min(updated, info.get("promptedAt", updated + 1) / 1000)
+        # A finished background task wakes Claude without a new prompt.
+        return True, updated if since < self._idle_at.get(pid, 0) else since
+
+
 @dataclass
 class History:
     """Evidence from one process only. Never transfer it to a new window."""
@@ -130,12 +186,15 @@ class Span:
         return max(0.0, (now if self.end is None else self.end) - self.start)
 
 
-def track(span, busy, now):
-    """The span after one more poll of the same agent."""
+def track(span, busy, now, since=None):
+    """The span after one more poll of the same agent. `since` is when it
+    says that this state began, for agents that write it down."""
     if not busy:
         if span and span.end is None:
-            return Span(span.start, now)
+            return Span(span.start, now if since is None else max(span.start, since))
         return span
+    if since is not None:
+        return Span(since)
     if span and (span.end is None or now - span.end <= RESUME_SECS):
         return Span(span.start)
     return Span(now)

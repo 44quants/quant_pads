@@ -111,6 +111,9 @@ returns to blue when all are idle. The robot uses the same decision.
   session files held open by each process. One running turn keeps the
   pad red through quiet thinking and tool calls. Each poll checks for
   appended events, caching only offsets, sizes and activity flags.
+- **Claude Code** writes its status and the time of the last prompt to
+  `~/.claude/sessions/<pid>.json`. Without that file, or with a status
+  other than busy and idle, it is judged like any other local agent.
 - **OpenCode** uses busy and idle timestamps for sessions matching
   the process working directory. If OpenCode marks a session suspended
   during startup, a new assistant reply after that marker confirms work.

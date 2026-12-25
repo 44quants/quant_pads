@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from quant_pads import activity, app, hypr, usage
 
@@ -65,6 +65,55 @@ class CodexTest(unittest.TestCase):
         self.assertEqual(self.poll(self.a), {10: False})
 
 
+class ClaudeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name, "10.json")
+        self.enterContext(patch.object(activity, "CLAUDE_SESSIONS", tmp.name))
+        self.enterContext(patch.object(activity, "_born", return_value="77"))
+        self.turns = activity.ClaudeTurns()
+
+    def poll(self, status="busy", prompted=100, updated=100, born="77"):
+        self.file.write_text(json.dumps({
+            "status": status, "promptedAt": prompted*1000,
+            "statusUpdatedAt": updated*1000, "procStart": born}))
+        return self.turns.poll({10}).get(10)
+
+    def test_a_turn_counts_from_its_prompt(self):
+        self.assertEqual(self.poll(), (True, 100))
+        self.assertEqual(self.poll(updated=150), (True, 100))   # after a question
+        self.assertEqual(self.poll(prompted=160), (True, 100))  # sent mid-turn
+        self.assertEqual(self.poll("idle", updated=200), (False, 200))
+        self.assertEqual(self.poll(prompted=300, updated=300), (True, 300))
+
+    def test_waking_without_a_prompt(self):
+        self.poll("idle", updated=200)
+        self.assertEqual(self.poll(updated=900), (True, 900))
+
+    def test_anything_unexpected_falls_back(self):
+        self.assertIsNone(self.poll("waiting"))
+        self.assertIsNone(self.poll(born="5"))          # the PID was reused
+        self.assertIsNone(self.poll(status=None))
+        for text in ("[]", "{}", '{"procStart": "77", "status": "busy"}'):
+            self.file.write_text(text)
+            self.assertEqual(self.turns.poll({10}), {}, text)
+        self.file.unlink()
+        self.assertEqual(self.turns.poll({10}), {})
+
+    def test_half_written_file_keeps_the_state(self):
+        self.poll()
+        self.file.write_text('{"status": "id')
+        self.assertEqual(self.turns.poll({10}), {10: (True, 100)})
+
+
+class BornTest(unittest.TestCase):
+    def test_a_name_with_spaces_and_brackets(self):
+        line = "10 (a) b c) S " + " ".join(str(n) for n in range(4, 53))
+        with patch("builtins.open", mock_open(read_data=line)):
+            self.assertEqual(activity._born(10), "22")
+
+
 class ControlTest(unittest.TestCase):
     def setUp(self):
         a = self.a = app.App.__new__(app.App)
@@ -76,6 +125,8 @@ class ControlTest(unittest.TestCase):
         a._spans, a.ws_work = {}, {}
         a._codex = Mock()
         a._codex.poll.return_value = {}
+        a._claude = Mock()
+        a._claude.poll.return_value = {}
         a._browser_media = False
         a.state = hypr.State(ws_pids={11: {1, 2}})
         self.m = a.meter = usage.CpuMeter()
@@ -115,6 +166,18 @@ class ControlTest(unittest.TestCase):
         with patch.object(app.clock, "now", return_value=181):
             self.poll()
         self.assertEqual(self.a.ws_work[12].elapsed(181), 0)
+
+    def test_claude_reports_its_own_time(self):
+        wall = time.time()
+        shown = app.clock.now()
+        self.a._claude.poll.return_value = {10: (True, wall - 4774)}
+        self.assertEqual(self.poll(), {11})     # at once, also after a restart
+        self.assertAlmostEqual(self.a.ws_work[11].elapsed(shown), 4774, delta=2)
+        self.m.agent_cpu[10] = 90               # noise can't keep it busy
+        self.a._claude.poll.return_value = {10: (False, wall - 74)}
+        self.assertFalse(self.poll())
+        self.assertIn(11, self.a._relief_until)
+        self.assertAlmostEqual(self.a.ws_work[11].elapsed(shown), 4700, delta=2)
 
     def test_stopwatch_and_shared_workspace(self):
         for secs, text in ((0, "00:00"), (3599.9, "59:59"), (3600, "1:00:00"),
