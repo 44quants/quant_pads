@@ -171,7 +171,7 @@ A game has no hardware code:
 | Member | Meaning |
 |---|---|
 | `name`, `rules`, `ICON` | the rules card. Five lines, a 50 × 50 icon |
-| `PLAYERS_MIN`, `PLAYERS_MAX`, `WANTS_TARGET` | what the setup screen offers |
+| `PLAYERS_MIN`, `PLAYERS_MAX`, `WANTS_TARGET`, `LEVELS` | what the setup screen offers. `LEVELS` are names, and the index goes to `start(level=)` |
 | `SOUNDS`, `events` | append an event name, the shell plays its notes |
 | `start(players)`, `on_pad(idx)`, `tick(mono)` | the state machine |
 | `pad_color(idx, mono)` | RGB of a pad |

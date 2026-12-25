@@ -49,6 +49,10 @@ anything in `games/`.
   IS the game, tests drive the clock rather than sleep. New games
   with time-critical logic should follow this pattern, not memory's
   direct time.monotonic() calls.
+- Gopher levels: on Normal at most 3 gophers are up and one spawns every
+  0.45 s at best, so a fast player waits for the game. Pace is the first
+  lever, not lifetime. Lifetimes stop at `MIN_LIFE_S`, and bombs keep
+  their full life on every level, because a short-lived bomb is easier.
 - Games can carry `WANTS_TARGET` (knob-1 setup tuning, shell passes
   `target=` at start) and `PLAYERS_MIN/MAX` (jog clamps to what the
   game can host — tic-tac-toe is 2-4, solo is meaningless).

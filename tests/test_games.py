@@ -554,6 +554,43 @@ class GopherLogicTest(unittest.TestCase):
         self.assertTrue(g.over)
         self.assertIsNone(g.on_pad(5))
 
+    def test_levels_get_harder_and_stay_hittable(self):
+        import random
+        from quant_pads.games.gopher import GopherGame, LEVELS, MIN_LIFE_S
+        crowds, spawns, bombs = [], [], []
+        for level in range(len(LEVELS)):
+            clk = Clock()
+            g = GopherGame(rng=random.Random(3), clock=clk)
+            g.start(1, level=level)
+            g.on_pad(0)
+            drive(g, clk, 3.2)
+            seen, crowd = {}, 0
+            while g.stage == "round":
+                for pad, (ti, dies) in g._gophers.items():
+                    if (pad, dies) not in seen:
+                        self.assertGreaterEqual(dies - clk.t, MIN_LIFE_S - 1e-6)
+                        seen[pad, dies] = ti
+                crowd = max(crowd, len(g._gophers))
+                drive(g, clk, 0.02, step=0.02)
+            crowds.append(crowd)
+            spawns.append(len(seen))
+            bombs.append(sum(ti == 3 for ti in seen.values()))
+        for rising in (crowds, spawns, bombs):
+            self.assertEqual(rising, sorted(set(rising)))
+
+    def test_knob1_picks_the_level_only_in_setup(self):
+        m = make_mode()
+        m._engine = None
+        m.on_button("group_b", True)
+        m.on_encoder(1, -9)
+        self.assertEqual(m._level, 0)
+        m.on_encoder(1, 9)
+        self.assertEqual(m._level, 2)
+        m.on_button("play", True)
+        self.assertEqual(m._game.level.name, "Wild")
+        m.on_encoder(1, -1)
+        self.assertEqual((m._level, m._target), (2, 5))
+
 
 def make_ttt(players=2, target=10):
     from quant_pads.games.tictactoe import TicTacToeGame

@@ -6,8 +6,9 @@
 Gophers pop out of pads as colors: whack them before they dive back.
 The cast is the game — green commons are lazy, blues dive fast, gold
 flashes once for big points, and red bombs cost you: speed is nothing
-without discipline. Each player gets one escalating round; hit any pad
-to take your turn. Party turnover beats marathon play.
+without discipline. Three levels set the pace, the crowd and the bombs.
+Each player gets one escalating round; hit any pad to take your turn.
+Party turnover beats marathon play.
 
 The clock is injectable (clock=time.monotonic default) — timing IS
 this game, so tests must drive it, not sleep through it.
@@ -16,6 +17,7 @@ this game, so tests must drive it, not sleep through it.
 import math
 import random
 import time
+from typing import NamedTuple
 
 from . import icons
 from .host import Cue, FINISH, WELCOME, melody
@@ -33,11 +35,34 @@ BLUE = ((0, 120, 255), 1.05, 2, 25)
 GOLD = ((255, 200, 0), 0.7, 5, 5)
 BOMB = ((230, 0, 0), 1.3, -2, 10)
 CAST = (GREEN, BLUE, GOLD, BOMB)
+BOMB_I = 3
+MIN_LIFE_S = 0.45       # below this nobody can see it, aim and hit
+
+
+class Level(NamedTuple):
+    """Pairs run from the start of the round to its end."""
+    name: str
+    interval: tuple     # seconds between spawns
+    cap: tuple          # gophers up at once
+    life: float         # scales the lifetimes in CAST
+    bombs: int          # spawn weight of a bomb
+
+
+# A fast player on Normal mostly waits for the next gopher, so the levels
+# raise the pace first. More bombs keep mashing from being the answer.
+LEVELS = (
+    Level("Normal", (1.1, 0.45), (1, 3), 1.0, BOMB[3]),
+    Level("Hard", (0.65, 0.26), (2, 5), 0.75, 18),
+    Level("Wild", (0.45, 0.18), (3, 7), 0.6, 25),
+)
+LEVEL_DEFAULT = 1
+
 
 class GopherGame:
     name = "GOPHER"
     # The rules badge has room for a pair of paws and two buck teeth.
     ICON = icons.GOPHER
+    LEVELS = tuple(level.name for level in LEVELS)  # knob 1 in setup
     rules = (
         "Hit the lit pads",
         "Green +1    Blue +2",
@@ -76,7 +101,8 @@ class GopherGame:
         self._clock = clock
         self.start(1)
 
-    def start(self, players: int) -> None:
+    def start(self, players: int, level: int = 0) -> None:
+        self.level = LEVELS[level]
         self.players = max(1, players)
         self.scores = [0] * self.players
         self.current = 0              # whose round it is
@@ -131,6 +157,12 @@ class GopherGame:
 
     # -- the world -------------------------------------------------------------
 
+    def _life(self, ti, frac=0.0):
+        life = CAST[ti][1] * (1.0 - 0.3 * frac)      # faster late
+        if ti == BOMB_I:
+            return life         # a bomb that leaves sooner is a kinder one
+        return max(MIN_LIFE_S, life * self.level.life)
+
     def tick(self, mono: float) -> None:
         if self.over:
             return
@@ -169,17 +201,17 @@ class GopherGame:
             del self._gophers[pad]
         if mono >= self._next_spawn:
             frac = elapsed / ROUND_S
-            cap = 1 + int(frac * 2.999)         # 1 -> 3 concurrent
+            lo, hi = self.level.cap
+            cap = lo + int(frac * (hi - lo + 0.999))
             if len(self._gophers) < cap:
                 free = [p for p in range(16) if p not in self._gophers]
                 if free:
                     pad = self._rng.choice(free)
-                    ti = self._rng.choices(range(4),
-                                           weights=[c[3] for c in CAST])[0]
-                    life = CAST[ti][1] * (1.0 - 0.3 * frac)  # faster late
-                    self._gophers[pad] = (ti, mono + life)
-            interval = 1.1 - 0.65 * frac        # 1.1s -> 0.45s
-            self._next_spawn = mono + interval
+                    weights = [c[3] for c in CAST[:BOMB_I]] + [self.level.bombs]
+                    ti = self._rng.choices(range(4), weights=weights)[0]
+                    self._gophers[pad] = (ti, mono + self._life(ti, frac))
+            slow, fast = self.level.interval
+            self._next_spawn = mono + slow - (slow - fast) * frac
 
     # -- presentation ----------------------------------------------------------
 
@@ -192,7 +224,7 @@ class GopherGame:
         if idx in self._gophers and self.stage == "round":
             ti, dies = self._gophers[idx]
             color = CAST[ti][0]
-            life = CAST[ti][1]
+            life = self._life(ti)
             remain = dies - mono
             if remain < life * DIVE_WARN:
                 # blink warning: the dive is coming, swing NOW

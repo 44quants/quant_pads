@@ -373,7 +373,9 @@ game only earns its slot by making great use of the hardware.
   and passes the turn. Slot **B is GOPHER**: whack-a-mole with a cast —
   lazy greens (1pt), fast blues (2pt), a rare flashing gold (5pt) and
   red bombs (−2) that punish indiscriminate mashing. 45 escalating
-  seconds per player; hit any pad to take the hot seat. Slot **F is
+  seconds per player; hit any pad to take the hot seat. **Knob 1** picks
+  the level in setup: *Normal*, *Hard* (the default) or *Wild*. Each step
+  brings more gophers at once, shorter lives and more bombs. Slot **F is
   4X4 TIC-TAC-TOE**: continuous territory skirmish for 2–4 — marks in
   your color, three in a row scores and VANISHES, so blocking is
   never permanent and the skill is fork-building; one placement

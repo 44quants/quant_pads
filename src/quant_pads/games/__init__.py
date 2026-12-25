@@ -45,6 +45,7 @@ class GamesMode:
         self._slot = 0                    # selected group slot
         self._players = 2                 # jog-entered, remembered per session
         self._target = tictactoe.TARGET_DEFAULT  # knob-1, games that want it
+        self._level = gopher.LEVEL_DEFAULT       # the same knob, games with LEVELS
         self._state = "setup"             # setup | running | over
         self._game = None                 # live instance while running/over
         self._vol_steps = 0
@@ -80,6 +81,8 @@ class GamesMode:
         g = cls()
         if getattr(cls, "WANTS_TARGET", False):
             g.start(self._players, target=self._target)
+        elif hasattr(cls, "LEVELS"):
+            g.start(self._players, level=self._level)
         else:
             g.start(self._players)
         return g
@@ -204,6 +207,8 @@ class GamesMode:
                 self._target = max(tictactoe.TARGET_MIN,
                                    min(tictactoe.TARGET_MAX,
                                        self._target + delta))
+            elif hasattr(cls, "LEVELS"):
+                self._level = max(0, min(len(cls.LEVELS) - 1, self._level + delta))
 
     # -- frame -------------------------------------------------------------------
 
@@ -361,6 +366,9 @@ class GamesMode:
             if getattr(cls, "WANTS_TARGET", False):
                 detail = f"KNOB 1  Win at {self._target}"
                 ui.label(c, 96, 30, 158, detail, f, "center")
+            elif hasattr(cls, "LEVELS"):
+                detail = f"KNOB 1  {cls.LEVELS[self._level]}"
+                ui.label(c, 96, 30, 158, detail, f, "center")
             else:
                 for i in range(4):
                     x = 119 + 30*i
@@ -399,10 +407,11 @@ class GamesMode:
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         """Controls only. Never expose a memory board through SHIFT."""
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
+        knob = "Level" if hasattr(self._game_cls(), "LEVELS") else "4x4 win target"
         rows = ([("PADS", "Play"), ("PLAY", "Start, 2x ends"), ("ENTER", "Same as PLAY"),
                  ("CONTROL", "Next mode")] if half == 0 else
                 [("A B E F", "Pick a game"), ("JOG", "Players / start"),
-                 ("KNOB 1", "4x4 win target"), ("KNOB 8", "Dim / lock")])
+                 ("KNOB 1", knob), ("KNOB 8", "Dim / lock")])
         if not half and self._state == "running":
             rows.insert(2, ("JOG", "System volume"))
         if half and hasattr(self._game_cls(), "controls"):
