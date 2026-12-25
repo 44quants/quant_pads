@@ -234,7 +234,8 @@ appears on their faces and they start to dance, small nods first.
   live on the upbeat, one waits for the snare and one takes it easy at half
   speed. More bass means deeper moves.
 - Each agent is a character with its own faces, its own way of moving and a
-  favorite place in the beat. Codex stays cool, Goose is goofy, Amp growls.
+  favorite place in the beat. Codex thinks in prompts, Copilot scans the
+  room, Goose whistles.
 - They are robots. Heads are rigid boxes that travel, slide and rise on a
   telescopic neck. Servos move fast, then stand still, which also keeps
   the LCD sharp. Eyes, hands and gadgets do the expressing.
@@ -242,17 +243,19 @@ appears on their faces and they start to dance, small nods first.
   back the whole floor bursts up and bounces while it rains bits. A short
   break ends in one deep slam.
 - Guests come in one by one until there are six, and nobody has to push
-  past anybody. Everyone picks their own step: conducting, finger snaps,
-  live coding, the Robot, the sprinkler, a dab, air drums, glow sticks,
-  a piston neck, a head on a rail. The energy of the track decides which. Music without
-  a beat makes them float.
+  past anybody. Everyone picks their own step: live coding, patching a
+  modular synth, soldering, watching the bass on an oscilloscope, pushing
+  up the glasses, a Vulcan salute, the Robot, a piston neck, air drums. The
+  energy of the track decides which. Music without a beat makes them float.
 - They glance at each other, answer glances and wave at newcomers. One of
   them runs the decks. Now and then somebody by the door leaves and
   another one comes in.
-- Every half a minute or so something happens: a beach ball crosses both
-  screens from hand to hand, two of them high-five on the snare, somebody
-  takes a selfie with the neighbors, drinks too much coffee, talks to a
-  rubber duck, loses the head on a spring, crashes and reboots, or buffers.
+- They talk like geeks. One says `ping`, a neighbor answers `pong` on the
+  next kick.
+- Every half a minute or so something happens: a d20 flies over both screens
+  from hand to hand, somebody solves a magic cube or plays Pong, two of them
+  high-five on the snare, one explains a bug to a rubber duck, has too much
+  coffee, crashes and reboots, or buffers.
 - In silence they wait for the next track. They rub their hands, stand on
   tiptoes and drum their fingers while the DJ digs through the crate and
   holds up a record. The first sound makes them jump.

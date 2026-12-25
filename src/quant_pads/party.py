@@ -22,9 +22,9 @@ SLOTS = (44, 128, 212, 324, 408, 492)
 DOORWAY = 112                   # keep this clear before the next one enters
 BOOTH = 4                       # the DJ's place, the middle of the right screen
 CAST = 6                        # a full house, everybody in front
-GAGS = {"coffee": 12, "duck": 8, "spring": 8, "glitch": 8, "buffer": 8,
-        "selfie": 12, "five": 8}    # how long they last, in beats
-HOP = 2                         # beats the beach ball flies between two hands
+GAGS = {"coffee": 12, "duck": 8, "cube": 14, "glitch": 8, "buffer": 8,
+        "console": 12, "five": 8}   # how long they last, in beats
+HOP = 2                         # beats the die flies between two hands
 OFF = 70                        # pixels past the edge where nobody is visible
 
 _BITS = {"0": ("###", "#.#", "#.#", "#.#", "###"), "1": (".#.", "##.", ".#.", ".#.", "###")}
@@ -87,12 +87,36 @@ def _eyes(kind, gx, gy):
             elif kind == "flat":
                 c.fill_rect(ex - 7, y - 2, 15, 5)
                 c.fill_rect(ex + gx - 2, y - 1, 5, 3, False)
-            elif kind == "wired":
-                robot._rounded(c, ex - 8, y - 7, 17, 15)
-                c.fill_rect(ex - 1, y - 1, 3, 3, False)
-            elif kind == "squint":                  # > <
-                for i in range(-5, 6):
-                    c.fill_rect(ex + side*(abs(i) - 3) - 1, y + i, 4, 1)
+            elif kind == "big":                     # wow
+                robot._rounded(c, ex - 9, y - 8, 19, 17)
+                c.fill_rect(ex + gx - 4, y + gy - 4, 9, 9, False)
+                c.fill_rect(ex + gx - 3, y + gy - 3, 4, 4)
+                c.fill_rect(ex + gx + 2, y + gy + 2, 2, 2)
+            elif kind == "glasses":
+                robot._rounded(c, ex - 10, y - 8, 21, 17)
+                robot._rounded(c, ex - 8, y - 6, 17, 13, False)
+                c.fill_rect(ex + gx*3//4 - 3, y + gy - 3, 7, 7)
+                c.fill_rect(ex + gx*3//4 - 2, y + gy - 2, 2, 2, False)
+            elif kind.startswith("bits"):           # thinks in binary
+                on = int(kind[4:]) >> (side < 0) & 1
+                robot._rounded(c, ex - 6, y - 7, 13, 15)
+                c.fill_rect(ex - 3, y - 4, 7, 9, False)
+                if on:
+                    c.fill_rect(ex - 6, y - 7, 13, 15, False)
+                    c.fill_rect(ex - 1, y - 7, 4, 13)
+                    c.fill_rect(ex - 4, y - 5, 3, 3)
+                    c.fill_rect(ex - 4, y + 5, 10, 3)
+            elif kind.startswith("prompt"):         # >_
+                if side < 0:
+                    for i in range(-6, 7):
+                        c.fill_rect(ex + 3 - abs(i), y + i, 4, 1)
+                elif kind[6:] == "1":
+                    c.fill_rect(ex - 7, y + 4, 13, 3)
+            elif kind == "dots":
+                robot._rounded(c, ex - 4, y - 3, 9, 8)
+            elif kind == "equal":                   # = =, thinking
+                c.fill_rect(ex - 6, y - 4, 13, 3)
+                c.fill_rect(ex - 6, y + 2, 13, 3)
             elif kind == "star":
                 for i in range(-7, 8):
                     half = (7, 4, 3, 2, 1, 1, 0, 0)[abs(i)]
@@ -101,20 +125,13 @@ def _eyes(kind, gx, gy):
                 if side == 1:
                     c.frame_rect(x - 21, y - 5, 43, 11)
                     c.fill_rect(x + gx - 5, y - 3, 11, 7)
-            elif kind == "odd" and side == 1:       # one eye zoomed out
-                robot._rounded(c, ex - 4, y - 3, 9, 8)
-                c.fill_rect(ex - 1, y, 3, 3, False)
             else:
                 robot._rounded(c, ex - 7, y - 6, 15, 13)
                 c.fill_rect(ex + gx - 3, y + gy - 3, 7, 7, False)
                 c.fill_rect(ex + gx - 2, y + gy - 2, 2, 2)
-                if kind == "half":                  # heavy lids
-                    c.fill_rect(ex - 7, y - 6, 15, 6, False)
-                    c.fill_rect(ex - 8, y - 1, 17, 2)
-                elif kind == "fierce":
-                    for i in range(-8, 9):          # lids slant toward the nose
-                        cut = 5 - side*i//2
-                        c.fill_rect(ex + i, y - 7, 1, max(0, cut), False)
+                if kind == "brow" and side == 1:    # fascinating
+                    for i in range(-7, 8):
+                        c.fill_rect(ex + i, y - 10 - (i > -3) + (i > 4), 1, 2)
         if kind == "shades":
             c.fill_rect(x - 25, y - 8, 51, 17, False)
             robot.sunglasses(c, x, y - 7)
@@ -134,17 +151,14 @@ def _mouth(kind):
             fill(x - 1, y, 3, 4, False)
         elif kind == "flat":
             fill(x - 5, y + 2, 11, 2)
-        elif kind == "teeth":
-            fill(x - 7, y - 1, 15, 7)
-            for i in range(4):
-                fill(x - 5 + 3*i, y, 2, 2, False)
-                fill(x - 5 + 3*i, y + 3, 2, 2, False)
         elif kind == "grille":
             for i in range(5):
                 fill(x - 6 + 3*i, y, 1, 5)
         elif kind == "wave":
-            for i in range(-7, 8):
-                fill(x + i, y + 1 + abs((i + 7) % 6 - 3), 1, 2)
+            for i, high in enumerate((0, 1, 0, 1, 0)):  # a square wave
+                fill(x - 10 + 4*i, y + 3 - 3*high, 5, 2)
+                if i:
+                    fill(x - 10 + 4*i, y, 1, 5)
         elif kind == "shout":
             robot._rounded(c, x - 6, y - 1, 13, 7)
             fill(x - 4, y + 1, 9, 2, False)
@@ -160,9 +174,6 @@ def _mouth(kind):
                 fill(x + 5*side - 1, y, 3, 3)
             if kind == "grin":
                 fill(x - 3, y, 7, 6)
-            elif kind == "tongue":
-                fill(x, y + 3, 5, 4)
-                fill(x + 2, y + 4, 1, 2, False)
         for side in (-1, 1):
             for i in (-2, 1):
                 fill(x + side*20 + i, y + 1, 2, 3)
@@ -182,6 +193,12 @@ def _hand(shape, frame):
             fill(x - 9, y, 19, 3)
             fill(x - 6, y + 3, 13, 4)
             return
+        if shape == "vulcan":
+            fill(x - 7, y + 2, 15, 7)
+            for i, up in ((-9, 7), (-5, 8), (3, 8), (7, 7)):
+                for k in range(up):             # two pairs, spread apart
+                    fill(x + i + (k // 4) * (-1 if i < 0 else 1), y + 2 - k, 3, 1)
+            return
         fingers = int(shape[1]) if shape[0] == "f" else 0
         fill(x - 7, y + 2, 15, 6)
         fill(x - 6, y + 1, 13, 8)
@@ -195,6 +212,10 @@ def _hand(shape, frame):
             _line(c, x, y, x + 9, y - 12, 2)
         elif shape == "stick":
             _line(c, x, y + 3, x + (-13 if frame else 13), y + 1, 2)
+        elif shape == "iron":                   # the hot end points inward
+            way = 1 if frame == 0 else -1
+            _line(c, x + 4*way, y + 5, x + 12*way, y + 10, 3)
+            _line(c, x + 12*way, y + 10, x + 17*way, y + 14, 1)
         elif shape == "glow":
             angle = frame * math.pi / 8
             u, v = 15*math.cos(angle), 15*math.sin(angle)
@@ -228,9 +249,61 @@ def _bubble(text, font):
     return draw
 
 
-def _spring(c, x, y):
-    for i in range(13):
-        c.fill_rect(x + (-6, -2, 2, -2)[i % 4], y + i, 6, 1)
+def _scope(c, x, y):
+    robot._rounded(c, x - 27, y, 55, 20)
+    c.fill_rect(x - 25, y + 2, 41, 15, False)
+    for i in (0, 6):                            # two knobs
+        c.fill_rect(x + 19, y + 4 + i, 5, 4, False)
+
+
+def _rack(c, x, y):
+    """A few modules with jacks. The cable is drawn live."""
+    c.fill_rect(x - 32, y, 65, 14)
+    c.fill_rect(x - 31, y + 1, 63, 12, False)
+    for jack in moves.JACKS:
+        c.fill_rect(x + jack - 2, y + 3, 5, 5)
+        c.fill_rect(x + jack, y + 5, 1, 1, False)
+    for i in (-18, -6, 6, 18):
+        c.fill_rect(x + i, y + 1, 1, 12)
+
+
+def _board(c, x, y):
+    c.fill_rect(x - 22, y, 45, 9)
+    c.fill_rect(x - 21, y + 1, 43, 8, False)
+    c.fill_rect(x - 16, y + 2, 11, 6)           # a chip with its legs
+    for i in range(4):
+        c.fill_rect(x - 15 + 3*i, y + 1, 1, 8)
+    c.fill_rect(x - 2, y + 4, 22, 1)
+    c.fill_rect(x + 5, y + 3, 3, 3)
+    c.fill_rect(x + 14, y + 3, 3, 3)
+
+
+def _cube(turn):
+    """Nine tiles of the magic cube. They all match when turn is 9."""
+    def draw(c, x, y):
+        c.fill_rect(x - 10, y - 10, 21, 21)
+        c.fill_rect(x - 9, y - 9, 19, 19, False)
+        for k in range(9):
+            left, top = x - 8 + k % 3 * 6, y - 8 + k // 3 * 6
+            c.fill_rect(left, top, 5, 5)
+            if turn < 9 and (k * 5 + turn * 7 + k * turn) % 9 >= 2 + turn // 2:
+                c.fill_rect(left + 1, top + 1, 3, 3, False)
+    return draw
+
+
+def _console(ball):
+    """A gray brick from 1989, playing Pong."""
+    def draw(c, x, y):
+        robot._rounded(c, x - 19, y - 8, 39, 25)
+        c.fill_rect(x - 9, y - 6, 19, 15, False)
+        c.fill_rect(x - 8, y - 4 + ball, 1, 5)
+        c.fill_rect(x + 8, y + 3 - ball, 1, 5)
+        c.fill_rect(x - 5 + ball*2, y - 3 + ball*2, 2, 2)
+        c.fill_rect(x - 16, y + 1, 5, 1, False)
+        c.fill_rect(x - 14, y - 1, 1, 5, False)
+        c.fill_rect(x + 13, y, 2, 2, False)
+        c.fill_rect(x + 15, y + 3, 2, 2, False)
+    return draw
 
 
 def _mug(steam):
@@ -271,22 +344,19 @@ def _record(c, x, y):
     c.fill_rect(x, y, 1, 1)
 
 
-def _phone(c, x, y):
-    c.fill_rect(x - 7, y - 14, 15, 18)
-    c.fill_rect(x - 5, y - 12, 11, 14, False)
-    c.fill_rect(x - 3, y - 10, 4, 4)            # the lens looks at them
-
-
-def _ball(frame):
-    """A beach ball. Its stripes turn a little with every beat."""
+def _die(flip):
+    """A d20. Rolls over with every beat."""
     def draw(c, x, y):
-        for dy in range(-9, 10):
-            half = math.isqrt(95 - dy*dy)
-            for dx in range(-half, half + 1):
-                edge = half - abs(dx) < 2 or abs(dy) > 8
-                angle = math.atan2(dy, dx) + frame * math.pi / 6
-                if edge or int(angle / (math.pi/3) + 12) % 2:
-                    c.fill_rect(x + dx, y + dy, 1, 1)
+        rim = [(round(x + 10*math.sin(k*math.pi/3)), round(y - 10*math.cos(k*math.pi/3)))
+               for k in range(6)]
+        way = -1 if flip else 1
+        face = [(x, y - 6*way), (x + 5, y + 3*way), (x - 5, y + 3*way)]
+        for shape in (rim, face):
+            for a, b in zip(shape, [*shape[1:], shape[0]]):
+                _line(c, *a, *b, 1)
+        for corner, near in zip(face, ((0,), (2,), (4,)) if way > 0 else ((3,), (1,), (5,))):
+            for k in near:
+                _line(c, *corner, *rim[k], 1)
     return draw
 
 
@@ -325,6 +395,7 @@ class Dancer:
         self.glee = moves.MOODS[moves.CHARACTER[name][3]]
         self.mood_until = 0.0
         self.face = ("", "")        # as drawn last
+        self.quip = ("", 0.0, 0.0)  # what to say, from beat, to beat
         self.changed = -9.0         # beat of the last change of step
         self.until = 0.0
         self.turn = self.gaze = self.gaze_y = 0.0
@@ -480,6 +551,9 @@ class Party:
             d.gag, d.buddy = "", None
             if d.state == "dance":
                 self._take_up(d, step, "down", self.party_until + 4 * (d.offset % 4 == 2))
+        for d, word in zip(self.rng.sample(self.dancers, min(2, len(self.dancers))),
+                           ("wow", "nice!")):
+            d.quip = (word, self.pos + 1.5, self.pos + 5)
         self.ball = None
         self.confetti = [[self.rng.uniform(0, stage.WIDTH), self.rng.uniform(-50, -4),
                           self.rng.uniform(18, 34), self.rng.choice("01")]
@@ -554,8 +628,8 @@ class Party:
             self._start_gag(dancing, now)
             return
         scene = self.rng.choices(
-            ("swap", "visor", "wave", "trick", "dance"),
-            (1.5, 2, 0 if calm else 2, 1, 2))[0]
+            ("swap", "visor", "wave", "trick", "talk", "dance"),
+            (1.5, 2, 0 if calm else 2, 1, 4, 1))[0]
         d = self.rng.choice(dancing)
         if scene == "dance":
             return                  # nothing beats just dancing
@@ -569,18 +643,35 @@ class Party:
             d.visor_until = self.pos + 8
         elif scene == "wave":
             self.wave_from = 2 * math.ceil(self.pos / 2)
+        elif scene == "talk":
+            self._talk(d, dancing)
         elif scene == "trick":
             d.shades = not d.shades and not any(o.shades for o in self.dancers)
             d.grin_until = now + 2
 
-    def _start_gag(self, dancing, now, gag=None):
-        gag = gag or self.rng.choice([*GAGS, "ball"])
+    def _talk(self, d, dancing):
+        """Somebody says something clever. Sometimes a neighbor answers."""
         start = 2 * math.ceil(self.pos / 2)
-        if gag == "ball":
+        near = [o for o in dancing if 0 < abs(o.x - d.x) < 120]
+        if near and self.rng.random() < 0.5:
+            o = self.rng.choice(near)
+            say, answer = self.rng.choice(moves.TALKS)
+            d.quip, o.quip = (say, start, start + 3), (answer, start + 2, start + 6)
+            d.eyes_on, d.glance_until = o, self._at + 5 * self.pace
+            o.eyes_on, o.glance_until = d, self._at + 7 * self.pace
+        else:
+            d.quip = (self.rng.choice(moves.QUIPS), start, start + 4)
+
+    def _start_gag(self, dancing, now, gag=None):
+        gag = gag or self.rng.choice([*GAGS, "die"])
+        start = 2 * math.ceil(self.pos / 2)
+        if gag == "die":
             order = sorted((d for d in self.dancers if d.state == "dance"),
                            key=lambda d: d.x)
             way = self.rng.choice((1, -1))
             self.ball = (start + 2, order[::way], way)
+            last = start + 2 + HOP * (len(order) - 1)
+            self.ball[1][-1].quip = ("20!", last, last + 4)
             return
         cast = [self.rng.choice(dancing)]
         if gag == "five":
@@ -589,17 +680,18 @@ class Party:
                 cast = list(self.rng.choice(pairs))
                 cast[0].buddy, cast[1].buddy = cast[1], cast[0]
             else:
-                gag = "selfie"
+                gag = "cube"
         for d in cast:
             d.gag, d.gag_from, d.visor = gag, start, ""
         if gag == "five":
+            cast[0].quip = ("nice!", start + 5, start + 8)
             return
         # The neighbors can't help but look.
         d = cast[0]
         for o in sorted((o for o in self.dancers if o is not d),
                         key=lambda o: abs(o.x - d.x))[:2]:
             o.eyes_on, o.glance_until = d, now + 3.0
-            if gag == "selfie":
+            if gag in ("cube", "console"):      # this may take a while
                 o.glance_until = now + 12 * self.pace
                 o.reply = None
 
@@ -825,18 +917,29 @@ class Party:
             shake = 1.5 * math.sin(now * 55)
             return moves.Pose(5*n, shake, ((-30 + 3*shake, 44, "f7"),
                                                 (30, 46 - shake, "f0")),
-                              "wired", "flat", (0, 0), "mug")
+                              "big", "flat", (0, 0), "mug")
         if d.gag == "duck":                 # explains the bug, on the beat
             # Held out toward the middle of the screen, never behind the bezel.
             side = 1 if d.x % (lcd.WIDTH + stage.GAP) < lcd.WIDTH / 2 else -1
             hold, rest = (45*side, 36 + 6*n, "f0"), (-22*side, 50, "mitt")
             return moves.Pose(6*n, 2*side, (rest, hold) if side > 0 else (hold, rest),
                               "", "sing2" if int(b) % 2 else "smile", (0.9*side, 0.3), "duck")
-        if d.gag == "spring":
-            grab = p > 6
-            hands = (((-34, 34, "f7"), (34, 34, "f7")) if grab else
-                     ((-36, 46, "f7"), (36, 46, "f7")))
-            return moves.Pose(3*n, 0, hands, "wired", "flat" if grab else "o", (0, 0.4))
+        if d.gag == "cube":                 # one turn per beat, then the reveal
+            if p < 9:
+                turn = 3 * moves.swing(b)
+                return moves.Pose(4*n, 0, ((-15, 48 + turn, "f0"), (15, 48 - turn, "f0")),
+                                  "", "flat", (0, 1), "cube")
+            up = moves.smooth((p - 9) * 2) * (1 - moves.smooth(p - 13))
+            side = 1 if d.x % (lcd.WIDTH + stage.GAP) < lcd.WIDTH / 2 else -1
+            hold = (side * (15 + 26*up), 48 - 20*up + 4*n, "f0")
+            rest = (-22 * side, 50, "mitt")
+            return moves.Pose(5*n, 0, (rest, hold) if side > 0 else (hold, rest),
+                              "star", "grin", None, "solved")
+        if d.gag == "console":
+            press = 2 * (int(b * 2) % 2)
+            won = p > 9
+            return moves.Pose(4*n - 5*won*(1-n), 0, ((-23, 50 + press, "f0"), (23, 52 - press, "f0")),
+                              "smile" if won else "", "grin" if won else "flat", (0, 1), "console")
         if d.gag == "five":                 # up, wait for it, on the snare
             side = 1 if d.buddy.x > d.x else -1
             reach = abs(d.buddy.x - d.x) / 2 - 6
@@ -848,15 +951,6 @@ class Party:
                               (rest, hand) if side > 0 else (hand, rest), "",
                               "grin" if p > 4 else "smile", None,
                               "five" if 5 <= p < 5.7 and side > 0 else "")
-        if d.gag == "selfie":               # everybody squeeze in
-            side = 1 if d.x % (lcd.WIDTH + stage.GAP) < lcd.WIDTH / 2 else -1
-            up = moves.smooth(p / 1.5) * (1 - moves.smooth(p - 10.5))
-            hold = (side * (22 + 20*up), 50 - 26*up, "f0")
-            peace = (-40*side, 50 - 32*up, "f6" if up > 0.5 else "f0")
-            return moves.Pose(4*n*(1-up), -2*side*up,
-                              (peace, hold) if side > 0 else (hold, peace),
-                              "smile" if p > 3 else "", "grin", (0.8*side, 0),
-                              "flash" if p % 4 >= 3 and p % 4 < 3.4 and p < 10 else "phone")
         if d.gag == "glitch":
             jolt = self.rng.choice((-5, 0, 0, 4)) if p < 3 else 0
             return moves.Pose(0 if p < 6 else 5*n, jolt,
@@ -964,6 +1058,7 @@ class Party:
                 self._paint_dancer(d, now)
             else:
                 self._paint_dancer(d, now, hands=False)
+        self._paint_words(now)
         here = self.dj is not None and self.dj.state != "walk" and self.leaving_at is None
         self.booth = max(0.0, min(1.0, self.booth + (dt if here or (
             self.dj and self.booth > 0 and self.leaving_at is None) else -dt) * 2.5))
@@ -973,10 +1068,26 @@ class Party:
             self._paint_hands(self.dj, self._pose(self.dj, now), self.dj.x, now)
         if self.ball:
             x, y = self._ball_at()
-            turn = math.floor(self.pos * 2) * self.ball[2] % 4
-            self.stage.put(self.sprites.get(("ball", turn), _ball(turn)), x, y)
+            turn = math.floor(self.pos) % 2
+            self.stage.put(self.sprites.get(("die", turn), _die(turn), ((-7, -8, 15, 17),)), x, y)
             if self.pos > self.ball[0] + HOP * len(self.ball[1]):
                 self.ball = None
+
+    def _paint_words(self, now):
+        """Speech bubbles go on top, between two heads."""
+        used = []
+        for d in self.dancers:
+            word, start, end = d.quip
+            if d.state != "dance" or not start <= self.pos < end:
+                word = self._pose(d, now).prop if d.state == "listen" else ""
+                if word not in ("!", "..."):
+                    continue
+            right = d.x % (lcd.WIDTH + stage.GAP) < 200
+            x = d.x + (42 if right else -42)
+            if any(abs(x - o) < 50 for o in used):
+                continue
+            used.append(x)
+            self.stage.put(self.sprites.get(("say", word), _bubble(word, self.font)), x, 1)
 
     def _ball_at(self):
         """It lands in the next pair of hands with every kick."""
@@ -1022,11 +1133,6 @@ class Party:
         kick = now - max(g.hits[0], g.hits[1]) < 0.12
         x = d.x + pose.shift
         y = 12.5 + sink
-        if d.gag == "spring" and self.pos >= d.gag_from:
-            p = self.pos - d.gag_from
-            y -= 11 * abs(math.cos(math.pi * p / 2)) * (1 - moves.smooth(p - 6))
-            st.put(get("spring", _spring, ((-6, 0, 13, 13),)), x, y + 34)
-            sink += 11
         foot = round(47 + max(-2, sink * 0.6) + neck)
         self._paint_neck(d.x, x, round(y) + 34, foot)
         st.put(get(("torso", kick), _torso(kick), ((-20, 3, 41, 20),)),
@@ -1046,13 +1152,40 @@ class Party:
         if lift < 14:
             st.put(get("cups", _cups), x, y - lift)
         self._paint_face(d, pose, x, y, now)
-        if pose.prop in ("!", "..."):
-            st.put(get(pose.prop, _bubble(pose.prop, self.font)),
-                   x + (38 if d.x % (lcd.WIDTH + stage.GAP) < 200 else -38), 1)
         if hands:
+            if d.gag == "cube" and pose.prop == "cube":
+                turn = max(0, min(8, int(self.pos - d.gag_from)))
+                st.put(get(("cube", turn), _cube(turn)), x, 51)
+            elif pose.prop == "console":
+                ball = (0, 1, 2, 1)[int(self.pos * 2) % 4]
+                st.put(get(("console", ball), _console(ball)), x, 51)
+            elif pose.prop == "solved":
+                hx, hy, _ = max(pose.hands, key=lambda hand: abs(hand[0]))
+                st.put(get(("cube", 9), _cube(9)), x + hx, hy - 9)
             if pose.prop == "keys":
                 st.put(get("keys", _keys, ((-36, 0, 73, 9),)), d.x, 54)
+            elif pose.prop in ("scope", "patch", "board", "spark"):
+                self._paint_gear(d, pose)
             self._paint_hands(d, pose, x, now, 0.5 * max(0, sink))
+
+    def _paint_gear(self, d, pose):
+        st, get, bar = self.stage, self.sprites.get, self.stage.bar
+        if pose.prop == "scope":                # the real signal, of course
+            st.put(get("scope", _scope, ((-27, 0, 55, 20),)), d.x, 44)
+            for i in range(20):
+                h = 7 * self.wall[i] * math.sin(i * 1.3 + self.pos * math.pi)
+                bar(d.x - 24 + 2*i, 53 - h, 2, 2)
+        elif pose.prop == "patch":
+            st.put(get("rack", _rack, ((-32, 0, 65, 14),)), d.x, 51)
+            hx, hy, _ = min(pose.hands, key=lambda hand: abs(hand[0]))
+            start = -24 if hx > -20 else 24
+            cable = [(d.x + start + (hx - start)*t/16, 55 + (hy - 50)*t/16 - 14*t*(16-t)/256)
+                     for t in range(17)]
+            for size, lit in ((4, False), (2, True)):
+                for cx, cy in cable:
+                    bar(cx - size/2, cy - size/2, size, size, lit)
+        else:
+            st.put(get("board", _board, ((-22, 0, 45, 9),)), d.x, 56)
 
     def _paint_neck(self, x, head, top, foot):
         """A telescope between the body and the head, thinner toward the top."""
@@ -1098,7 +1231,7 @@ class Party:
         # Unless the step tells otherwise, everyone wears their own face.
         if d.state == "dance" and not d.gag:
             eyes, mouth = eyes or d.mood[0], mouth or d.mood[1]
-        if d.eyes_on is not None and eyes in ("closed", "flat", "half"):
+        if d.eyes_on is not None and eyes in ("closed", "flat", "equal"):
             eyes = ""               # nobody greets a friend with closed eyes
         if now < d.grin_until and d.glee not in [
                 o.face for o in self.dancers if o is not d]:
@@ -1116,15 +1249,21 @@ class Party:
             # Humming along with whatever is in the middle of the mix.
             mid = self.levels[2] if d.offset in (2, 6) and self.vigor > 0.5 else 0
             mouth = f"sing{round(3*mid)}" if mid > 0.4 else "smile"
+        if eyes == "bits":
+            shown = f"bits{math.floor(self.pos) % 4}"
+        elif eyes == "prompt":
+            shown = f"prompt{int(self.pos % 1 < 0.6)}"
+        else:
+            shown = eyes
         if mouth == "sing":
             mouth = f"sing{round(4 * self.levels[2])}"
         d.face = (eyes, mouth)
         gx, gy = round(4 * gx), round(3 * gy)
         if eyes == "scan":
             gx, gy = round(7 * moves.swing(self.pos / 2)) * 2, 0
-        elif eyes in ("smile", "closed", "shades", "wired", "squint", "star"):
+        elif eyes in ("smile", "closed", "shades", "star", "bits", "prompt", "dots", "equal"):
             gx = gy = 0
-        st.put(get(("eyes", eyes, gx, gy), _eyes(eyes, gx, gy), outline=False),
+        st.put(get(("eyes", shown, gx, gy), _eyes(shown, gx, gy), outline=False),
                x + fx, y + 14 + fy)
         st.put(get(("mouth", mouth), _mouth(mouth), outline=False),
                x + fx, y + 22 + fy)
@@ -1191,7 +1330,7 @@ class Party:
                 frame = int(self.pos * 4 + side*3) % 8
             elif shape == "lamp":
                 frame = int(self.pos % 1 < 0.6)
-            elif shape == "stick":
+            elif shape in ("stick", "iron"):
                 frame = side
             solid = ((-7, 0, 15, 8),)
             # Lowered hands ride the body. Raised ones keep their own path.
@@ -1202,12 +1341,12 @@ class Party:
             if side == 1 and pose.prop == "mug":
                 steam = int(now * 4) % 2
                 st.put(get(("mug", steam), _mug(steam)), x + hx, hy + 2)
-        if pose.prop in ("phone", "flash"):
-            hx, hy, _ = min(pose.hands, key=lambda hand: hand[2] != "f0")
-            st.put(get("phone", _phone), x + hx, hy)
-            if pose.prop == "flash":
-                for dx, dy in ((0, -12), (-12, -6), (12, -6), (-9, -20), (9, -20)):
-                    st.put(get("star", _star), x + hx + dx, hy + dy)
+        if pose.prop == "glint":
+            st.put(get("star", _star), x + 22, 14 + pose.dip)
+        elif pose.prop == "spark":
+            tip = min((h for h in enumerate(pose.hands) if h[1][2] == "iron"),
+                      default=(1, (23, 0, "")))
+            st.put(get("star", _star), x + tip[1][0] + (17 if tip[0] == 0 else -17), 54)
         elif pose.prop == "five":
             hx, hy, _ = pose.hands[1]
             for dx, dy in ((8, -12), (-4, -9), (20, -9)):

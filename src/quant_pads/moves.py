@@ -182,21 +182,44 @@ def _robot(b, a):
     return Pose(3 * nod(b), slide, ((lx, ly, "f7"), (rx, ry, "f7")), "flat", "flat")
 
 
-def _sprinkler(b, a):
-    """One hand behind the head, the other waters the lawn. Dad of all moves."""
-    x, = step(b, ((14,), (22,), (30,), (38,), (46,), (46,), (30,), (14,)), 0.3)
-    return Pose((3 + 4*a) * nod(b), 0, ((-30, 18, "f7"), (x, 47, "f0")),
-                "", "grin", ((x - 30) / 18, 0.4))
+def _specs(b, a):
+    """Pushes the glasses up on the snare. Well, actually."""
+    up = 1 - kick(b)
+    return Pose((3 + 4*a) * nod(b), 0,
+                ((-22, 50, "mitt"), (24 - 21*up, 50 - 14*up, "f4" if up > 0.5 else "f0")),
+                "glasses", "smirk", (0.3, -0.2), "glint" if 1 <= b % 2 < 1.35 else "")
 
 
-def _dab(b, a):
-    lx, ly, rx, ry, slide, down = step(b / 2, (
-        (-28, 46, 28, 46, 0, 0), (12, 27, 47, 10, 3, 5),
-        (-28, 46, 28, 46, 0, 0), (-47, 10, -12, 27, -3, 5)), 0.13)
-    hit = down > 4
-    return Pose(down + 3*a*nod(b), slide,
-                ((lx, ly, "f0"), (rx, ry, "f7" if hit and rx > 40 else "f0")),
-                "closed" if hit else "", "grin" if hit else "")
+def _vulcan(b, a):
+    """Live long and prosper, to the beat."""
+    n = nod(b)
+    return Pose((4 + 4*a) * n, 0, ((-22, 48 + 2*n, "mitt"), (40, 14 + 6*n, "vulcan")),
+                "brow", "flat")
+
+
+def _scope(b, a):
+    """Holds an oscilloscope and admires the low end."""
+    n = nod(b)
+    return Pose((3 + 4*a) * n, 0, ((-31, 47 + 2*n, "mitt"), (31, 47 + 2*n, "mitt")),
+                look=(0, 1), prop="scope")
+
+
+JACKS = (-24, -12, 0, 12, 24)
+
+
+def _patch(b, a):
+    """Patches a modular synth, one jack per beat."""
+    x, = step(b, ((12,), (24,), (0,), (12,), (24,), (-12,)), 0.35)
+    lift = 7 * math.sin(math.pi * max(0.0, (b % 1 - 0.65) / 0.35))
+    return Pose((3 + 4*a) * nod(b), 0, ((-33, 48, "f0"), (x, 45 - lift, "f0")),
+                look=(x / 24, 1), prop="patch")
+
+
+def _solder(b, a):
+    """Touches the iron to the board on every beat. It is not smoking, it is flux."""
+    n = nod(b)
+    return Pose((3 + 3*a) * n, 0, ((-28, 49, "mitt"), (23, 38 + 5*n, "iron")),
+                look=(0.2, 1), prop="spark" if n > 0.6 and b % 1 < 0.3 else "board")
 
 
 def _jump(b, a):
@@ -210,7 +233,7 @@ def _piston(b, a):
     out = 1 - kick(b)
     y = 49 - 5*out
     return Pose(6 - 10*out, 0, ((-27, y, "f0"), (27, y, "f0")),
-                "wired" if out > 0.5 else "", "o" if out > 0.5 else "flat",
+                "big" if out > 0.5 else "", "o" if out > 0.5 else "flat",
                 (0, 0), neck=8*out)
 
 
@@ -230,30 +253,30 @@ def _rail(b, a):
 
 
 CALM = {"nod": _nod, "float": _float, "conduct": _conduct, "lantern": _lantern,
-        "chin": _chin, "snap": _snap}
+        "chin": _chin, "snap": _snap, "scope": _scope, "patch": _patch}
 GROOVY = {"nod": _nod, "snap": _snap, "clap": _clap, "type": _type, "count": _count,
-          "roof": _roof, "disco": _disco, "twist": _twist, "robot": _robot, "sprinkler": _sprinkler,
-          "dab": _dab,
-          "piston": _piston, "jack": _jack, "rail": _rail}
+          "roof": _roof, "disco": _disco, "twist": _twist, "robot": _robot,
+          "piston": _piston, "jack": _jack, "rail": _rail, "specs": _specs,
+          "vulcan": _vulcan, "scope": _scope, "patch": _patch, "solder": _solder}
 HOT = {"pump": _pump, "horns": _horns, "drums": _drums, "glow": _glow, "roof": _roof,
-       "robot": _robot, "clap": _clap, "type": _type, "disco": _disco, "jump": _jump, "dab": _dab,
-       "piston": _piston, "jack": _jack}
+       "robot": _robot, "clap": _clap, "type": _type, "disco": _disco, "jump": _jump,
+       "piston": _piston, "jack": _jack, "vulcan": _vulcan, "patch": _patch,
+       "solder": _solder}
 MOVES = {**CALM, **GROOVY, **HOT}
 ON_SNARE = {"snap", "clap", "drums"}     # these only make sense on the beat
-ACTED = {"robot", "piston", "jack", "rail", "dab", "type"}   # the face is part of it
+ACTED = {"robot", "piston", "jack", "rail", "type", "specs", "vulcan"}   # the face is part of it
 PEAK = ("jump", "pump", "horns", "roof", "glow", "piston", "drums")     # after a drop
 
 # Everyone can do everything. These come up more often.
 TASTE = {
-    "claude": ("conduct", "count", "chin"), "codex": ("type", "robot", "rail"),
-    "opencode": ("pump", "type", "glow"), "gemini": ("glow", "float", "clap"),
-    "devin": ("drums", "pump", "jack"), "cursor-agent": ("disco", "type", "rail"),
-    "aider": ("clap", "sprinkler", "snap"), "amp": ("horns", "roof", "pump"),
-    "goose": ("twist", "dab", "float"), "ollama": ("horns", "piston", "twist"),
-    "chatgpt": ("disco", "lantern", "roof"), "perplexity": ("chin", "count", "disco"),
-    "copilot": ("piston", "sprinkler", "lantern"), "grok": ("float", "dab", "glow"),
+    "claude": ("conduct", "specs", "chin"), "codex": ("type", "solder", "rail"),
+    "opencode": ("pump", "type", "patch"), "gemini": ("glow", "float", "vulcan"),
+    "devin": ("drums", "solder", "jack"), "cursor-agent": ("disco", "type", "rail"),
+    "aider": ("clap", "scope", "snap"), "amp": ("horns", "patch", "pump"),
+    "goose": ("twist", "horns", "float"), "ollama": ("horns", "piston", "scope"),
+    "chatgpt": ("disco", "lantern", "specs"), "perplexity": ("chin", "count", "specs"),
+    "copilot": ("piston", "solder", "lantern"), "grok": ("vulcan", "robot", "glow"),
 }
-
 
 # Where in the music somebody lives. Everybody is in time, not in unison.
 FEELS = {"down": lambda b: b,           # deep on the kick
@@ -263,37 +286,42 @@ FEELS = {"down": lambda b: b,           # deep on the kick
 CROWD = {"up": 2, "back": 1, "slow": 1}     # at most, and OFFBEAT of them together
 OFFBEAT = 3
 
-# Eyes and mouth. Empty eyes look around.
+# Eyes and mouth. Empty eyes look around. These are geeks having a good
+# time: curious, focused or impressed. Never angry, never silly.
 MOODS = {
     "happy": ("", "smile"), "joy": ("smile", "grin"), "lost": ("closed", "smile"),
-    "cool": ("flat", "smirk"), "wink": ("wink", "smirk"), "cheeky": ("wink", "tongue"),
-    "sleepy": ("half", "flat"), "smug": ("half", "smirk"), "squint": ("squint", "teeth"),
-    "scan": ("scan", "grille"), "odd": ("odd", "wave"), "singer": ("closed", "sing"),
-    "loud": ("smile", "shout"), "fierce": ("fierce", "teeth"), "whistle": ("", "whistle"),
-    "starry": ("star", "grin"), "wow": ("star", "o"), "goofy": ("odd", "tongue"),
-    "machine": ("", "grille"), "growl": ("fierce", "wave"),
+    "cool": ("flat", "smirk"), "wink": ("wink", "smirk"), "calm": ("dots", "smile"),
+    "focus": ("equal", "flat"), "scan": ("scan", "grille"), "nerd": ("glasses", "smile"),
+    "geek": ("glasses", "grin"), "curious": ("brow", "o"), "hmm": ("brow", "smirk"),
+    "prompt": ("prompt", "flat"), "bits": ("bits", "smile"), "wow": ("big", "o"),
+    "nice": ("star", "grin"), "singer": ("closed", "sing"), "whistle": ("", "whistle"),
+    "machine": ("", "grille"), "signal": ("smile", "wave"),
 }
-SHOCK = (("wired", "o"), ("star", "shout"), ("squint", "teeth"), ("odd", "o"),
-         ("smile", "grin"), ("wired", "teeth"))
+SHOCK = (("big", "o"), ("star", "grin"), ("glasses", "o"), ("brow", "shout"),
+         ("smile", "shout"), ("bits", "o"))
 
 # How each one moves, where they like to be in the beat, the faces they
 # make and the one for when they are pleased.
 CHARACTER = {
-    "claude": ("glide", "back", ("lost", "happy", "singer", "smug"), "joy"),
-    "codex": ("still", "down", ("machine", "cool", "scan", "whistle"), "starry"),
-    "opencode": ("deep", "down", ("fierce", "loud", "squint", "happy"), "loud"),
-    "gemini": ("glide", "up", ("starry", "joy", "wink", "wow"), "starry"),
-    "devin": ("bounce", "down", ("squint", "growl", "whistle", "smug"), "cheeky"),
-    "cursor-agent": ("neck", "up", ("wink", "whistle", "cool", "happy"), "wink"),
-    "aider": ("still", "back", ("singer", "sleepy", "machine", "happy"), "joy"),
-    "amp": ("deep", "down", ("growl", "fierce", "loud", "wow"), "squint"),
-    "goose": ("neck", "up", ("goofy", "odd", "cheeky", "loud"), "goofy"),
-    "ollama": ("bounce", "slow", ("sleepy", "smug", "lost", "odd"), "cheeky"),
-    "chatgpt": ("glide", "slow", ("happy", "joy", "singer", "wink"), "joy"),
-    "perplexity": ("neck", "back", ("odd", "whistle", "smug", "wow"), "wow"),
-    "copilot": ("still", "slow", ("scan", "cool", "machine", "sleepy"), "smug"),
-    "grok": ("bounce", "up", ("cheeky", "growl", "scan", "goofy"), "cheeky"),
+    "claude": ("glide", "back", ("lost", "nerd", "singer", "curious"), "joy"),
+    "codex": ("still", "down", ("prompt", "cool", "machine", "focus"), "nice"),
+    "opencode": ("deep", "down", ("prompt", "happy", "signal", "focus"), "geek"),
+    "gemini": ("glide", "up", ("nice", "joy", "wink", "wow"), "nice"),
+    "devin": ("bounce", "down", ("hmm", "whistle", "focus", "bits"), "joy"),
+    "cursor-agent": ("neck", "up", ("wink", "whistle", "cool", "prompt"), "wink"),
+    "aider": ("still", "back", ("singer", "nerd", "machine", "calm"), "geek"),
+    "amp": ("deep", "down", ("signal", "cool", "wow", "joy"), "nice"),
+    "goose": ("neck", "up", ("whistle", "curious", "happy", "geek"), "joy"),
+    "ollama": ("bounce", "slow", ("calm", "lost", "bits", "signal"), "joy"),
+    "chatgpt": ("glide", "slow", ("happy", "geek", "singer", "wow"), "nice"),
+    "perplexity": ("neck", "back", ("hmm", "curious", "nerd", "whistle"), "wow"),
+    "copilot": ("still", "slow", ("scan", "cool", "bits", "machine"), "geek"),
+    "grok": ("bounce", "up", ("hmm", "scan", "wow", "calm"), "wink"),
 }
+
+# What geeks shout at a party. Five characters fit between two heads.
+QUIPS = ("nice!", "wow", "oh!", "0xFF", "42", "1337", "O(1)", "i++", "sudo", "~/")
+TALKS = (("ping", "pong"), ("SYN", "ACK"), ("tick", "tock"), ("0", "1"), ("6*9", "42?"))
 
 
 def feel(rng, name, others):

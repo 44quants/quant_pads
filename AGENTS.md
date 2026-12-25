@@ -726,6 +726,9 @@ transform cost several-fold (this mistake was made twice).
   `_change_mood` never repeats a face on the floor. Any scene for the whole
   floor (drop, break) needs a variant per dancer. Steps set a face only when
   it belongs to the step (`ACTED`).
+- The dancers are geeks: curious, focused, impressed. The user rejected
+  angry or sly eyes, bared teeth, tongues, dabs and other kid-like gags.
+  Lowered lids and zigzag mouths read as evil at this size.
 - Fire the drop on the first kick back. Judging it by averages was half a
   second late. Confidence is held in a break, or a long one ended in a drop
   that nobody danced to. After 20 s it is no break, just quiet music.

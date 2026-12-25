@@ -180,6 +180,21 @@ class MovesTest(unittest.TestCase):
         for _, feel, faces, glee in moves.CHARACTER.values():
             self.assertIn(feel, moves.FEELS)
             self.assertLessEqual({*faces, glee}, set(moves.MOODS))
+        for eyes, mouth in (*moves.MOODS.values(), *moves.SHOCK):
+            # Unknown names would silently draw the plain face.
+            if eyes:
+                kind = {"bits": "bits1", "prompt": "prompt1"}.get(eyes, eyes)
+                self.assertNotEqual(self.pixels(party._eyes(kind, 0, 0)),
+                                    self.pixels(party._eyes("", 0, 0)), eyes)
+            if mouth not in ("smile", "sing"):
+                self.assertNotEqual(self.pixels(party._mouth(mouth)),
+                                    self.pixels(party._mouth("smile")), mouth)
+
+    @staticmethod
+    def pixels(draw):
+        c = lcd.Canvas()
+        draw(c, 128, 30)
+        return bytes(c.buf)
         for liked in moves.TASTE.values():
             self.assertLessEqual(set(liked), set(moves.MOVES))
 
@@ -410,11 +425,11 @@ class PartyTest(unittest.TestCase):
             self.assertEqual(d.gag, "", gag)
 
     @unittest.skipIf(np is None, "needs the beat")
-    def test_the_ball_meets_every_pair_of_hands_and_leaves(self):
+    def test_the_die_meets_every_pair_of_hands_and_leaves(self):
         hall = Hall(drums(140, 40))
         p = hall.run(14)
         p._next_scene = 1e9
-        p._start_gag([], hall.t, "ball")
+        p._start_gag([], hall.t, "die")
         first, order, _ = p.ball
         met = []
 
@@ -425,6 +440,18 @@ class PartyTest(unittest.TestCase):
         self.assertEqual(len(met), len(order))
         self.assertLess(max(met), 8)
         self.assertIsNone(p.ball)
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_geek_talk_is_answered_on_the_next_kick(self):
+        p = Hall(drums(120, 30)).run(24)
+        a, b = sorted((d for d in p.dancers if d is not p.dj), key=lambda d: d.x)[:2]
+        with mock.patch.object(p.rng, "random", return_value=0.1):
+            p._talk(a, [a, b])
+        self.assertIn((a.quip[0], b.quip[0]), moves.TALKS)
+        self.assertEqual(a.quip[1] % 2, 0)
+        self.assertEqual(b.quip[1], a.quip[1] + 2)
+        for word in (*moves.QUIPS, *sum(moves.TALKS, ())):
+            self.assertLessEqual(len(word), 5)
 
     def test_everyone_leaves_and_can_be_called_back(self):
         hall = Hall(drums(120, 40))
