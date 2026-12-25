@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The display loop, background lanes and the desktop connection."""
 
+import json
 import os
 import socket
 import tempfile
@@ -121,6 +122,38 @@ class BrokenConfigTest(unittest.TestCase):
                 mine = app.load_config()
         self.assertEqual((mine["tick"], mine["agent_comms"], mine["agent_log_dirs"]),
                          (1, {"x"}, {"x": ["a", "b"]}))
+
+
+class WakeUpTest(unittest.TestCase):
+    def test_no_display_yet_keeps_the_last_state_and_recovers(self):
+        """Right after a resume Hyprland answers without a usable monitor."""
+        a = app.App.__new__(app.App)
+        a._mode, a._poll_at, a._desktop_moved = "control", 1e9, False
+        a.cfg, a._last_errors = {"poll_interval": 0.5}, {}
+        monitor = {"name": "DP-1", "x": 0, "y": 0, "focused": True,
+                   "activeWorkspace": {"id": 4}}
+        def reply(monitors):
+            return mock.patch.object(hypr, "_query", return_value=[
+                json.dumps(monitors), "[]", "[]", "{}"])
+        def event():
+            a._desktop_moved = True
+            a._poll_desktop(1e9)
+        with mock.patch.object(hypr, "_blocks", return_value={}), \
+                mock.patch("builtins.print") as log:
+            with reply([monitor]):
+                event()
+            before = a.state
+            for asleep in ([], [{"name": "DP-1"}]):
+                with reply(asleep):
+                    event()
+                    event()
+                self.assertIs(a.state, before)
+            self.assertEqual(log.call_count, 1)      # said once, not per poll
+            with reply([dict(monitor, activeWorkspace={"id": 7})]):
+                event()
+            self.assertIsNot(a.state, before)
+            self.assertEqual(a.state.monitors[0].name, "DP-1")
+            self.assertNotIn("poll", a._last_errors)
 
 
 class HyprlandTest(unittest.TestCase):
