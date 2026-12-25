@@ -70,8 +70,8 @@ class Stage:
         self.on = [0] * lcd.HEIGHT
         self.mask = [0] * lcd.HEIGHT
 
-    def put(self, sprite, x, y, lean=0.0, foot=48):
-        """Blit with the origin at x, y. Lean shears everything above foot."""
+    def put(self, sprite, x, y):
+        """Blit with the origin at x, y. Sprites are rigid, like robots."""
         x, y = round(x), round(y)
         if not -CENTER < x < WIDTH + CENTER:
             return
@@ -80,11 +80,8 @@ class Stage:
         for dy, lit, shape in sprite.rows:
             row = y + dy
             if 0 <= row < lcd.HEIGHT:
-                s = shift
-                if lean:
-                    s -= round(lean * (foot - row) / foot)
-                on[row] = on[row] & ~(shape << s) | lit << s
-                mask[row] |= shape << s
+                on[row] = on[row] & ~(shape << shift) | lit << shift
+                mask[row] |= shape << shift
 
     def bar(self, x, y, w, h=1, lit=True):
         """A plain rectangle in stage coordinates."""

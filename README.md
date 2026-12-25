@@ -230,19 +230,22 @@ from both sides, put on headphones, hold a hand to one ear and watch the
 raw sound on their visors. Once the tracker finds the beat, the tempo
 appears on their faces and they start to dance, small nods first.
 
-- They nod like people do: down on the kick, up on the snare, with a short
-  rest at both ends. Nobody chases every bass note. The slow pulse feels
-  natural and stays sharp on the LCD. More bass means deeper moves.
+- They hit every beat, deep on the kick and lighter on the snare. One of
+  them takes it easy at half speed. More bass means deeper moves.
+- They are robots. Heads are rigid boxes that travel, slide and rise on a
+  telescopic neck. Servos move fast, then stand still, which also keeps
+  the LCD sharp. Eyes, hands and gadgets do the expressing.
 - When the bass leaves, everybody sinks lower and lower. On the first kick
   back the whole floor bursts up and bounces while it rains bits. A short
   break ends in one deep slam.
-- The floor fills up to six. Everyone picks their own step: conducting,
-  finger snaps, live coding, the Robot, the sprinkler, a dab, air drums,
-  glow sticks, horns. The energy of the track decides which. Music without
+- Guests come in one by one until there are six, and nobody has to push
+  past anybody. Everyone picks their own step: conducting, finger snaps,
+  live coding, the Robot, the sprinkler, a dab, air drums, glow sticks,
+  a piston neck, a head on a rail. The energy of the track decides which. Music without
   a beat makes them float.
 - They glance at each other, answer glances and wave at newcomers. One of
-  them runs the decks. Now and then somebody leaves for a break and walks
-  out behind the others.
+  them runs the decks. Now and then somebody by the door leaves and
+  another one comes in.
 - Every half a minute or so something happens: a beach ball crosses both
   screens from hand to hand, two of them high-five on the snare, somebody
   takes a selfie with the neighbors, drinks too much coffee, talks to a

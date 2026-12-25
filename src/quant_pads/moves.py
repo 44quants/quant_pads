@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The dance steps. All of them ride one slow pulse.
+"""The dance steps, for robots.
 
-People do not nod at every sound. They go down on the kick, come up on the
-snare and rest for a moment at both ends. That rest matters twice here,
-because the LCD blurs whatever keeps moving. So every step glides to its
-pose, arrives on the beat and holds it.
+Heads are rigid boxes. They never tilt or bend. They travel straight down
+and up, slide sideways, and rise on a telescopic neck. Faces, hands and
+gadgets do the talking. Servos move fast and then stand still. That
+stillness matters twice, because the LCD blurs whatever keeps moving.
 
 A move maps the beat position b, whose whole numbers are beats, and the
 energy a from 0 to 1 to a Pose. Kicks sit on even beats, snares on odd.
@@ -21,13 +21,13 @@ REST = ((-22, 50, "mitt"), (22, 50, "mitt"))
 
 class Pose(NamedTuple):
     dip: float = 0.0            # pixels down
-    lean: float = 0.0           # pixels the head leans over
-    shift: float = 0.0          # pixels sideways
+    shift: float = 0.0          # pixels the head slides sideways
     hands: tuple = REST
     eyes: str = ""              # empty follows the dancer's attention
     mouth: str = ""
     look: tuple | None = None   # where the pupils go, -1 to 1
     prop: str = ""
+    neck: float = 0.0           # pixels the telescope is out
 
 
 def smooth(x):
@@ -35,8 +35,8 @@ def smooth(x):
     return x * x * (3 - 2*x)
 
 
-def step(b, keys, travel=0.6):
-    """Hold each beat's pose, then glide to arrive on the next."""
+def step(b, keys, travel=0.4):
+    """Hold each beat's pose, then move to arrive on the next."""
     k = math.floor(b)
     s = smooth((b - k - 1 + travel) / travel)
     return tuple(p + (q-p)*s for p, q in
@@ -44,56 +44,68 @@ def step(b, keys, travel=0.6):
 
 
 def nod(b):
-    """The main pulse. 1 on the kick, 0 on the snare, resting at both."""
-    return step(b, ((1,), (0,)), 0.66 if math.floor(b) % 2 else 0.8)[0]
+    """Down on every beat, deep on the kick, lighter on the snare.
+
+    Drops within a quarter beat, stays, returns, and rests again. The head
+    stands still for more than half of the time.
+    """
+    k = math.floor(b + 0.25)
+    p = b - k
+    depth = 1 + p/0.25 if p < 0 else 1 - max(0.0, min(1.0, (p - 0.3) / 0.2))
+    return depth * (0.65 if k % 2 else 1)
+
+
+def kick(b):
+    """1 on the kick, 0 on the snare."""
+    return step(b, ((1,), (0,)), 0.25)[0]
 
 
 def swing(b):
-    """From side to side, -1 to 1, arriving with every second kick."""
-    return step(b / 2, ((-1,), (1,)), 0.6)[0]
+    """From side to side, -1 on the kick, 1 on the snare."""
+    return 1 - 2*kick(b)
 
 
 def _nod(b, a):
-    n = nod(b)
-    return Pose((3 + 5*a) * n, 0, 0, ((-22, 50, "mitt"), (22, 45 + 5*n, "mitt")))
+    n, k = nod(b), kick(b)
+    return Pose((4 + 5*a) * n, 0, ((-22, 44 + 6*k, "mitt"), (22, 50 - 6*k, "mitt")))
 
 
 def _float(b, a):
     s = math.cos(math.pi * b / 4)
     drift = 4 * math.sin(math.pi * b / 4)
-    return Pose(2 + 2*nod(b), 4*s, 5*s,
+    return Pose(3 * nod(b), 5*s,
                 ((-35 + 5*s, 43 + drift, "f7"), (35 + 5*s, 43 - drift, "f7")), "closed")
 
 
 def _conduct(b, a):
-    x, y = step(b / 2, ((30, 45), (22, 32), (49, 28), (42, 10)))
-    return Pose((3 + 3*a) * nod(b), 0, 0,
+    x, y = step(b, ((30, 45), (22, 32), (49, 28), (42, 10)), 0.5)
+    return Pose((3 + 4*a) * nod(b), 0,
                 ((-24, 48 - 0.25*(45-y), "mitt"), (x, y, "baton")), "closed")
 
 
 def _lantern(b, a):
-    s = swing(b)
-    return Pose((2 + 3*a) * nod(b), 2*s, 3*s, ((-22, 50, "mitt"), (41 + 6*s, 15, "lamp")))
+    s, = step(b / 2, ((-1,), (1,)), 0.2)
+    return Pose((3 + 3*a) * nod(b), 3*s, ((-22, 50, "mitt"), (41 + 6*s, 15, "lamp")))
 
 
 def _chin(b, a):
     n = nod(b)
-    return Pose((3 + 4*a) * n, 2, 0, ((-13, 53, "mitt"), (11, 46 + 2*n, "f0")),
+    return Pose((4 + 4*a) * n, 0, ((-13, 53, "mitt"), (11, 46 + 2*n, "f0")),
                 "closed", "smirk")
 
 
 def _snap(b, a):
     s = swing(b)
     snap = "snap" if 1 <= b % 2 < 1.35 else ""
-    return Pose((3 + 4*a) * nod(b), 0, 4*s,
-                ((-32 + 5*s, 42 - 3*s, "f1" if snap else "f0"),
-                 (32 + 5*s, 42 + 3*s, "f4" if snap else "f0")), prop=snap)
+    return Pose((3 + 4*a) * nod(b), 3*s,
+                ((-32 + 5*s, 42 - 4*s, "f1" if snap else "f0"),
+                 (32 + 5*s, 42 + 4*s, "f4" if snap else "f0")), prop=snap)
 
 
 def _clap(b, a):
-    n = nod(b)
-    x = 9 + 21*n                # together on the snare, open on the kick
-    return Pose((3 + 4*a) * n, 0, 0, ((-x, 40 + 3*n, "f7"), (x, 40 + 3*n, "f7")),
+    x = 9 + 21*kick(b)          # together on the snare, open on the kick
+    y = 40 + 3*nod(b)
+    return Pose((4 + 4*a) * nod(b), 0, ((-x, y, "f7"), (x, y, "f7")),
                 prop="clap" if 1 <= b % 2 < 1.3 else "")
 
 
@@ -104,113 +116,140 @@ def _type(b, a):
         down = (tick + side) % 2 == 0 and tick % 8 != 6
         reach = (3, -4, 0, 5)[(tick // 2 + 3*side) % 4]
         hands.append(((side*2 - 1)*21 + reach, 48 + (2 if down else -3), "mitt"))
-    return Pose((3 + 3*a) * nod(b), 0, 0, tuple(hands), "", "o",
+    return Pose((3 + 4*a) * nod(b), 0, tuple(hands), "", "o",
                 ((-0.7, 0.7)[int(b / 2) % 2], 1), "keys")
 
 
 def _count(b, a):
-    """Counts the bars on the fingers. In unary, a polite subset of binary."""
+    """Counts the bar on the fingers. In unary, a polite subset of binary."""
     n = nod(b)
-    return Pose((3 + 4*a) * n, 0, 0,
-                ((-22, 48 + 2*n, "mitt"), (41, 18 + 5*n, f"f{(4, 6, 7, 0)[int(b / 2) % 4]}")),
+    return Pose((4 + 4*a) * n, 0,
+                ((-22, 48 + 2*n, "mitt"), (41, 18 + 5*n, f"f{(4, 6, 7, 0)[int(b) % 4]}")),
                 look=(0.9, -0.3))
 
 
 def _roof(b, a):
     n = nod(b)
-    y = 27 - (13 + 4*a) * n     # the hands push up as the knees give in
-    return Pose((4 + 4*a) * n, 0, 0, ((-41, y, "palm"), (41, y, "palm")), look=(0, -0.8))
+    y = 27 - (13 + 4*a) * n     # the hands push up as the body goes down
+    return Pose((4 + 5*a) * n, 0, ((-41, y, "palm"), (41, y, "palm")), look=(0, -0.8))
 
 
 def _disco(b, a):
-    x, y, lean = step(b / 2, ((44, 9, 3), (6, 48, -2)))
-    return Pose((3 + 4*a) * nod(b), lean, 0,
+    x, y = step(b, ((44, 9), (6, 48)))
+    return Pose((3 + 5*a) * nod(b), 0,
                 ((-30, 50, "f0"), (x, y, "f4" if y < 28 else "f0")))
 
 
 def _twist(b, a):
     s = swing(b)
-    return Pose((2 + 3*a) * nod(b), -2*s, 5*s,
+    return Pose((3 + 3*a) * nod(b), 5*s,
                 ((-31 - 3*s, 42 + 6*s, "f7"), (31 - 3*s, 42 - 6*s, "f7")), "smile")
 
 
 def _pump(b, a):
-    side = 1 if b % 16 < 8 else -1
-    up = (41*side, 28 - 18*nod(b), "f0")
+    n, side = nod(b), 1 if b % 16 < 8 else -1
+    up = (41*side, 28 - 18*n, "f0")
     rest = (-24*side, 49, "f0")
-    return Pose((4 + 5*a) * nod(b), 0, 0, (up, rest) if side < 0 else (rest, up), "", "grin")
+    return Pose((4 + 6*a) * n, 0, (up, rest) if side < 0 else (rest, up), "", "grin")
 
 
 def _horns(b, a):
     n = nod(b)
-    return Pose((5 + 5*a) * n, 0, 0, ((-42, 10 + 7*n, "f5"), (42, 10 + 7*n, "f5")),
+    return Pose((5 + 6*a) * n, 0, ((-42, 10 + 7*n, "f5"), (42, 10 + 7*n, "f5")),
                 "closed", "grin")
 
 
 def _drums(b, a):
-    n = nod(b)                  # one stick for the kick, one for the snare
-    return Pose((3 + 4*a) * n, 0, 0, ((-39, 34 + 13*n, "stick"), (39, 47 - 13*n, "stick")),
+    k = kick(b)                 # one stick for the kick, one for the snare
+    return Pose((4 + 4*a) * nod(b), 0,
+                ((-39, 34 + 13*k, "stick"), (39, 47 - 13*k, "stick")),
                 look=(0, 0.8), mouth="o")
 
 
 def _glow(b, a):
     s = swing(b)
-    return Pose((3 + 4*a) * nod(b), 2*s, 0,
+    return Pose((3 + 5*a) * nod(b), 2*s,
                 ((-37 + 5*s, 24 + 9*s, "glow"), (37 + 5*s, 24 - 9*s, "glow")), "smile")
 
 
-_ANGLES = ((-41, 16, 30, 50, 3), (-34, 48, 42, 16, -3), (-41, 30, 41, 30, 0),
-           (-10, 50, 42, 12, 3), (-41, 12, 10, 50, -3), (-38, 44, 38, 20, 0))
+_ANGLES = ((-41, 16, 30, 50, 4), (-34, 48, 42, 16, -4), (-41, 30, 41, 30, 0),
+           (-10, 50, 42, 12, 4), (-41, 12, 10, 50, -4), (-38, 44, 38, 20, 0))
 
 
 def _robot(b, a):
-    # The Robot, by robots. Joints lock, then wait for the next kick.
-    lx, ly, rx, ry, lean = step(b / 2, _ANGLES, 0.3)
-    return Pose(2 * nod(b), lean, 0, ((lx, ly, "f7"), (rx, ry, "f7")), "flat", "flat")
+    # The Robot, by robots. Joints lock, then wait for the next beat.
+    lx, ly, rx, ry, slide = step(b, _ANGLES, 0.25)
+    return Pose(3 * nod(b), slide, ((lx, ly, "f7"), (rx, ry, "f7")), "flat", "flat")
 
 
 def _sprinkler(b, a):
     """One hand behind the head, the other waters the lawn. Dad of all moves."""
-    x, = step(b, ((14,), (22,), (30,), (38,), (46,), (46,), (30,), (14,)), 0.5)
-    return Pose((2 + 3*a) * nod(b), 0, 0, ((-30, 18, "f7"), (x, 47, "f0")),
+    x, = step(b, ((14,), (22,), (30,), (38,), (46,), (46,), (30,), (14,)), 0.3)
+    return Pose((3 + 4*a) * nod(b), 0, ((-30, 18, "f7"), (x, 47, "f0")),
                 "", "grin", ((x - 30) / 18, 0.4))
 
 
 def _dab(b, a):
-    k = b / 2
-    lx, ly, rx, ry, lean, down = step(k, (
-        (-28, 46, 28, 46, 0, 0), (12, 27, 47, 10, 4, 5),
-        (-28, 46, 28, 46, 0, 0), (-47, 10, -12, 27, -4, 5)), 0.5)
+    lx, ly, rx, ry, slide, down = step(b / 2, (
+        (-28, 46, 28, 46, 0, 0), (12, 27, 47, 10, 3, 5),
+        (-28, 46, 28, 46, 0, 0), (-47, 10, -12, 27, -3, 5)), 0.13)
     hit = down > 4
-    return Pose(down + 3*a*nod(b), lean, 0,
+    return Pose(down + 3*a*nod(b), slide,
                 ((lx, ly, "f0"), (rx, ry, "f7" if hit and rx > 40 else "f0")),
                 "closed" if hit else "", "grin" if hit else "")
 
 
 def _jump(b, a):
     n = nod(b)
-    return Pose(-5 + (11 + 2*a) * n, 0, 0, ((-41, 8 + 5*n, "palm"), (41, 8 + 5*n, "palm")),
+    return Pose(-5 + (11 + 2*a) * n, 0, ((-41, 8 + 5*n, "palm"), (41, 8 + 5*n, "palm")),
                 "smile", "grin")
+
+
+def _piston(b, a):
+    """The neck fires on the snare and is hammered back in by the kick."""
+    out = 1 - kick(b)
+    y = 49 - 5*out
+    return Pose(6 - 10*out, 0, ((-27, y, "f0"), (27, y, "f0")),
+                "wired" if out > 0.5 else "", "o" if out > 0.5 else "flat",
+                (0, 0), neck=8*out)
+
+
+def _jack(b, a):
+    """Cranks its own head up, click by click, then drops it on the one."""
+    up, = step(b, ((0,), (1/3,), (2/3,), (1,)), 0.25)
+    crank = 43 - 5 * (int(b * 2) % 2)
+    return Pose(6 - 10*up, 0, ((-24, 50, "mitt"), (34, crank, "f0")),
+                "", "grin" if up < 0.1 else "flat", (0, 0.8 - 1.6*up), neck=9*up)
+
+
+def _rail(b, a):
+    """The head runs along a rail, one stop per beat."""
+    x, = step(b, ((-6,), (0,), (6,), (0,)), 0.25)
+    return Pose((2 + 3*a) * nod(b), x, ((-30, 46, "f7"), (30, 46, "f7")),
+                "flat", "smirk", (x / 6, 0))
 
 
 CALM = {"nod": _nod, "float": _float, "conduct": _conduct, "lantern": _lantern,
         "chin": _chin, "snap": _snap}
 GROOVY = {"nod": _nod, "snap": _snap, "clap": _clap, "type": _type, "count": _count,
           "roof": _roof, "disco": _disco, "twist": _twist, "robot": _robot, "sprinkler": _sprinkler,
-          "dab": _dab}
+          "dab": _dab,
+          "piston": _piston, "jack": _jack, "rail": _rail}
 HOT = {"pump": _pump, "horns": _horns, "drums": _drums, "glow": _glow, "roof": _roof,
-       "robot": _robot, "clap": _clap, "type": _type, "disco": _disco, "jump": _jump, "dab": _dab}
+       "robot": _robot, "clap": _clap, "type": _type, "disco": _disco, "jump": _jump, "dab": _dab,
+       "piston": _piston, "jack": _jack}
 MOVES = {**CALM, **GROOVY, **HOT}
+ON_SNARE = {"snap", "clap", "drums"}     # wrong at half speed
 
 # Everyone can do everything. These come up more often.
 TASTE = {
-    "claude": ("conduct", "count", "chin"), "codex": ("type", "robot", "count"),
+    "claude": ("conduct", "count", "chin"), "codex": ("type", "robot", "rail"),
     "opencode": ("pump", "type", "glow"), "gemini": ("glow", "float", "clap"),
-    "devin": ("drums", "pump", "nod"), "cursor-agent": ("disco", "type", "snap"),
+    "devin": ("drums", "pump", "jack"), "cursor-agent": ("disco", "type", "rail"),
     "aider": ("clap", "sprinkler", "snap"), "amp": ("horns", "roof", "pump"),
-    "goose": ("twist", "dab", "float"), "ollama": ("horns", "nod", "twist"),
+    "goose": ("twist", "dab", "float"), "ollama": ("horns", "piston", "twist"),
     "chatgpt": ("disco", "lantern", "roof"), "perplexity": ("chin", "count", "disco"),
-    "copilot": ("robot", "sprinkler", "lantern"), "grok": ("float", "dab", "glow"),
+    "copilot": ("piston", "sprinkler", "lantern"), "grok": ("float", "dab", "glow"),
 }
 
 

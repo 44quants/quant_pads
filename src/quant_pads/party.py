@@ -19,6 +19,7 @@ LEAD = 0.055
 CURTAIN = 0.55                  # the info and tape screens sink out of view
 EXIT = 2.6                      # nobody stays longer than this after the lights
 SLOTS = (44, 128, 212, 324, 408, 492)
+DOORWAY = 112                   # keep this clear before the next one enters
 BOOTH = 4                       # the DJ's place, the middle of the right screen
 CAST = 6                        # a full house, everybody in front
 GAGS = {"coffee": 12, "duck": 8, "spring": 8, "glitch": 8, "buffer": 8,
@@ -271,9 +272,9 @@ class Dancer:
         self.patience = rng.uniform(1.4, 3.0)
         self.phones = rng.random() < 0.5 and name != "aider"
         self.shades = rng.random() < 0.15
-        self.flair = rng.uniform(0.75, 1.15)
-        self.lag = rng.uniform(0.0, 0.1)    # beats. Nobody is a metronome
-        self.body = [0.0, 0.0, 0.0]         # dip, lean and shift as drawn
+        self.flair = rng.uniform(0.85, 1.15)
+        self.lag = rng.uniform(0.0, 0.05)   # beats. No two servos are alike
+        self.body = [0.0, 0.0, 0.0]         # dip, neck and shift as drawn
         self.buddy = None           # the other half of a high five
         self.offset = rng.choice((0, 2, 4, 6))
         self.step = self.last = None
@@ -320,6 +321,8 @@ class Party:
         self.booth = 0.0            # 0 under the floor, 1 in place
         self.spin = 0.0
         self._drops = 0
+        self.slow = None            # one of them takes it at half speed
+        self._slow_until = 0.0
         self.ball = None            # (first beat, who hits it, direction)
         self.slam_at = -9.0         # when the music last came crashing back
         self.lively_at = -9.0       # when sound returned after silence
@@ -333,7 +336,9 @@ class Party:
         self._next_scene = 8.0
         self._dj_since = 0.0
         self._quiet_since = None
-        self._arrivals = [now + d for d in (0.15, 0.6, 1.2, 5.0, 10.0, 17.0)]
+        # The left door serves the places before this one.
+        self.split = self.rng.choice((2, 3, 4))
+        self._arrivals = [now + d for d in (0.15, 1.0, 4.0, 6.5, 10.0, 14.0)]
 
     # -- lifecycle ------------------------------------------------------------
 
@@ -355,7 +360,7 @@ class Party:
         for d in self.dancers:
             d.leaving = False
             d.walk_to(d.slot, now)
-        self._arrivals = [now + 1.5*i for i in range(1, CAST + 1 - len(self.dancers))]
+        self._arrivals = [now + 2.5*i for i in range(1, CAST + 1 - len(self.dancers))]
 
     def _send_off(self, d, now):
         d.leaving = True
@@ -434,23 +439,36 @@ class Party:
 
     # -- directing ------------------------------------------------------------
 
-    def _free(self):
-        taken = {d.slot for d in self.dancers if not d.leaving}
-        return [s for s in range(len(SLOTS)) if s not in taken]
+    def _way_in(self):
+        """(door, place) for the next guest, or None while the doors are busy.
 
-    def _invite(self, now, slot=None):
-        free = self._free()
-        if not free or not self.bench:
+        Everyone takes the deepest place that is free, so nobody ever has to
+        pass anybody. The next one waits until the doorway is clear.
+        """
+        taken = {d.slot for d in self.dancers if not d.leaving}
+        ways = []
+        for door, places in ((-OFF + 4, range(self.split)),
+                             (stage.WIDTH + OFF - 4, range(len(SLOTS) - 1, self.split - 1, -1))):
+            deepest = None
+            for place in places:
+                if place in taken:
+                    break
+                deepest = place
+            if deepest is not None and all(abs(d.x - door) > DOORWAY or
+                                           d.state != "walk" for d in self.dancers):
+                ways.append((door, deepest))
+        return self.rng.choice(ways) if ways else None
+
+    def _invite(self, now):
+        way = self._way_in()
+        if not way or not self.bench:
             return None
-        if slot is None:
-            # Spread out first. The booth belongs to the DJ.
-            free = [s for s in free if s != BOOTH] or free
-            crowd = [d.slot for d in self.dancers]
-            slot = max(free, key=lambda s: (min((abs(s-o) for o in crowd), default=9),
-                                            self.rng.random()))
-        x = -OFF + 4 if slot < 3 else stage.WIDTH + OFF - 4
+        x, slot = way
         d = Dancer(self.rng, self.bench.pop(0), x, slot, now)
         self.dancers.append(d)
+        if slot == BOOTH:
+            self.dj, self._dj_since = d, self.pos
+            d.phones = d.name != "aider"
         # Somebody notices who comes through the door.
         near = [o for o in self.dancers if o is not d and o.state != "walk"]
         if near:
@@ -463,13 +481,8 @@ class Party:
         g = self.groove
         if self.leaving_at is not None:
             return
-        while self._arrivals and now >= self._arrivals[0]:
+        if self._arrivals and now >= self._arrivals[0] and self._invite(now):
             self._arrivals.pop(0)
-            if len(self.dancers) < CAST:
-                self._invite(now)
-        settled = [d for d in self.dancers if d.state != "walk"]
-        if self.dj is None and settled and now - self.began > 3.0:
-            self._new_dj(now, settled)
         if not (g.period and g.playing(now)) or self.pos < max(
                 self._next_scene, self.party_until):
             return
@@ -478,24 +491,32 @@ class Party:
         dancing = [d for d in self.dancers if d.state == "dance" and d is not self.dj]
         if not dancing:
             return
-        if self.pos - self._dj_since > 160 and not g.breakdown and len(dancing) > 1:
-            self._new_dj(now, dancing)
+        if self.pos >= self._slow_until or self.slow not in dancing:
+            self.slow, self._slow_until = self.rng.choice(dancing), self.pos + 48
+            if self.slow.step in moves.ON_SNARE:
+                self.slow.until = self.pos
+        full = len(self.dancers) == CAST and not any(d.leaving for d in self.dancers)
+        if self.pos - self._dj_since > 200 and not g.breakdown and full:
+            # The DJ is done. The one by the door goes first, then two new
+            # ones come in, so nobody walks through anybody.
+            for d in self.dancers:
+                if d.slot >= BOOTH:
+                    self._send_off(d, now)
+            self._arrivals += [now + 1.5, now + 4]
             return
         if self.pos >= self._next_gag and not g.breakdown:
             self._next_gag = self.pos + self.rng.uniform(36, 60)
             self._start_gag(dancing, now)
             return
         scene = self.rng.choices(
-            ("stroll", "swap", "visor", "wave", "trick", "dance"),
-            (1, 1, 2, 0 if calm else 2, 1, 2))[0]
+            ("swap", "visor", "wave", "trick", "dance"),
+            (1.5, 2, 0 if calm else 2, 1, 2))[0]
         d = self.rng.choice(dancing)
         if scene == "dance":
             return                  # nothing beats just dancing
-        if scene == "stroll":
-            free = [s for s in self._free() if s != BOOTH]
-            if free:
-                d.walk_to(self.rng.choice(free), now)
-        elif scene == "swap" and len(self.dancers) >= CAST:
+        if scene == "swap" and full and not g.breakdown:
+            # Only from the places by the doors. The others would have to push.
+            d = self.rng.choice([d for d in self.dancers if d.slot in (0, len(SLOTS) - 1)])
             self._send_off(d, now)
             self._arrivals.append(now + 1.2)
         elif scene == "visor":
@@ -537,18 +558,6 @@ class Party:
                 o.glance_until = now + 12 * self.pace
                 o.reply = None
 
-    def _new_dj(self, now, candidates):
-        """The booth changes hands. The old DJ goes back to the floor."""
-        d = min(candidates, key=lambda o: (abs(o.x - SLOTS[BOOTH]) > 170,
-                                           self.rng.random()))
-        old, self.dj = self.dj, d
-        self._dj_since = self.pos
-        place = d.slot
-        d.walk_to(BOOTH, now)
-        d.phones = d.name != "aider"
-        if old is not None:
-            old.walk_to(place if place != BOOTH else 3, now)
-
     # -- one dancer -----------------------------------------------------------
 
     def _move(self, d, now, dt):
@@ -573,6 +582,8 @@ class Party:
         d.warm = max(0.0, min(1.0, d.warm + (dt/6 if d.state != "listen" else -dt)))
         if d.state == "dance" and self.pos >= d.until:
             taken = {o.step for o in self.dancers if o is not d}
+            if d is self.slow:
+                taken |= moves.ON_SNARE
             drive = g.drive * (0.6 + 0.4*d.warm) if g.period else 0.0
             d.last, d.step = d.step, moves.pick(self.rng, d.name, drive, taken)
             d.changed = self.pos
@@ -646,21 +657,21 @@ class Party:
         g = self.groove
         if d.state == "walk":
             s = math.sin(math.pi * b)
-            pose = moves.Pose(1.5 + 1.5 * math.cos(2 * math.pi * b), 2 if d.turn > 0 else -2, 0,
+            pose = moves.Pose(1.5 + 1.5 * math.cos(2 * math.pi * b), 2 if d.turn > 0 else -2,
                               ((-25, 48 - 4*s, "mitt"), (25, 48 + 4*s, "mitt")))
         elif d.state == "listen":
             if not g.playing(now):
                 return self._await_track(d, now)
             if now - self.lively_at < 1.1:
                 hop = abs(math.sin((now - self.lively_at) * math.pi / 0.37))
-                return moves.Pose(-7 * hop, 0, 0, ((-42, 12 - 5*hop, "f7"),
+                return moves.Pose(-7 * hop, 0, ((-42, 12 - 5*hop, "f7"),
                                                    (42, 12 - 5*hop, "f7")),
                                   "smile", "grin", None, "!")
             # Hand to the ear, head tilted. The nod creeps in before the lock.
             side = 1 if d.offset % 4 else -1
             near = 34 + round(math.sin(now * 5 + d.blink) > 0.6)
             cup, rest = (near*side, 27, "f7"), (-21*side, 50, "mitt")
-            return moves.Pose(5 * g.confidence * n if g.period else 0, 3*side, 0,
+            return moves.Pose(5 * g.confidence * n if g.period else 0, 3*side,
                               (rest, cup) if side > 0 else (cup, rest),
                               "closed" if (now + d.blink) % 3 < 1.6 else "",
                               "flat", (0.4*side, -0.9))
@@ -669,7 +680,7 @@ class Party:
         elif d is self.dj:
             pose = self._spin(d, b, a, now)
         elif g.locked and b < self.party_until and now - self.slam_at < 0.8:
-            pose = moves.Pose(-7, 0, 0, ((-41, 7, "f7"), (41, 7, "f7")), "", "grin")
+            pose = moves.Pose(-6, 0, ((-41, 7, "f7"), (41, 7, "f7")), "", "grin", neck=7)
         elif g.locked and b < self.party_until:
             pose = moves._jump(b, a)
         elif g.breakdown and g.locked:
@@ -679,15 +690,17 @@ class Party:
             hands = ((-24, 46, "f0"), (24, 46 + tremble, "f0"))
             if d.offset % 4 == 0:
                 hands = ((-41, 44 - 26*low, "f7"), (41, 44 - 26*low + tremble, "f7"))
-            pose = moves.Pose(2*n + 13*low, 0, 0, hands, "", "o" if low > 0.5 else "",
+            pose = moves.Pose(2*n + 13*low, 0, hands, "", "o" if low > 0.5 else "",
                               (0, -1))
         else:
-            pose = moves.MOVES[d.step](b, a)
+            t = b/2 if d is self.slow else b
+            pose = moves.MOVES[d.step](t, a)
             blend = moves.smooth((b - d.changed) / 2)
             if d.last and blend < 1:
-                old = moves.MOVES[d.last](b, a)
+                old = moves.MOVES[d.last](t, a)
                 pose = pose._replace(
-                    lean=old.lean + (pose.lean - old.lean)*blend,
+                    dip=old.dip + (pose.dip - old.dip)*blend,
+                    neck=old.neck + (pose.neck - old.neck)*blend,
                     shift=old.shift + (pose.shift - old.shift)*blend,
                     hands=tuple((o[0] + (n[0]-o[0])*blend, o[1] + (n[1]-o[1])*blend, n[2])
                                 for o, n in zip(old.hands, pose.hands)),
@@ -721,24 +734,24 @@ class Party:
             if p < 6:
                 up = moves.smooth(p / 1.5) * (1 - moves.smooth(p - 4.5))
                 x, y = 30 - 18*up, 48 - 9*up
-                return moves.Pose(4*n, -2*up, 0, ((-22, 50, "mitt"), (x, y, "f0")),
+                return moves.Pose(4*n, -2*up, ((-22, 50, "mitt"), (x, y, "f0")),
                                   "closed" if up > 0.7 else "", "o" if up > 0.7 else "",
                                   (0.5, 0.8), "mug")
             shake = 1.5 * math.sin(now * 55)
-            return moves.Pose(5*n, 0, shake, ((-30 + 3*shake, 44, "f7"),
+            return moves.Pose(5*n, shake, ((-30 + 3*shake, 44, "f7"),
                                                 (30, 46 - shake, "f0")),
                               "wired", "flat", (0, 0), "mug")
         if d.gag == "duck":                 # explains the bug, on the beat
             # Held out toward the middle of the screen, never behind the bezel.
             side = 1 if d.x % (lcd.WIDTH + stage.GAP) < lcd.WIDTH / 2 else -1
             hold, rest = (45*side, 36 + 6*n, "f0"), (-22*side, 50, "mitt")
-            return moves.Pose(6*n, 2*side, 0, (rest, hold) if side > 0 else (hold, rest),
+            return moves.Pose(6*n, 2*side, (rest, hold) if side > 0 else (hold, rest),
                               "", "sing2" if int(b) % 2 else "smile", (0.9*side, 0.3), "duck")
         if d.gag == "spring":
             grab = p > 6
             hands = (((-34, 34, "f7"), (34, 34, "f7")) if grab else
                      ((-36, 46, "f7"), (36, 46, "f7")))
-            return moves.Pose(3*n, 0, 0, hands, "wired", "flat" if grab else "o", (0, 0.4))
+            return moves.Pose(3*n, 0, hands, "wired", "flat" if grab else "o", (0, 0.4))
         if d.gag == "five":                 # up, wait for it, on the snare
             side = 1 if d.buddy.x > d.x else -1
             reach = abs(d.buddy.x - d.x) / 2 - 6
@@ -746,7 +759,7 @@ class Party:
             meet = moves.smooth((p - 4.3) / 0.7)
             hand = (side * (22 + (reach - 10 - 22)*up + 10*meet*up), 50 - 34*up, "f7")
             rest = (-22*side, 50, "mitt")
-            return moves.Pose(4*n*(1-up), 2*side*up, 3*side*meet*up,
+            return moves.Pose(4*n*(1-up), 3*side*meet*up,
                               (rest, hand) if side > 0 else (hand, rest), "",
                               "grin" if p > 4 else "smile", None,
                               "five" if 5 <= p < 5.7 and side > 0 else "")
@@ -755,13 +768,13 @@ class Party:
             up = moves.smooth(p / 1.5) * (1 - moves.smooth(p - 10.5))
             hold = (side * (22 + 20*up), 50 - 26*up, "f0")
             peace = (-40*side, 50 - 32*up, "f6" if up > 0.5 else "f0")
-            return moves.Pose(4*n*(1-up), -2*side*up, 0,
+            return moves.Pose(4*n*(1-up), -2*side*up,
                               (peace, hold) if side > 0 else (hold, peace),
                               "smile" if p > 3 else "", "grin", (0.8*side, 0),
                               "flash" if p % 4 >= 3 and p % 4 < 3.4 and p < 10 else "phone")
         if d.gag == "glitch":
             jolt = self.rng.choice((-5, 0, 0, 4)) if p < 3 else 0
-            return moves.Pose(0 if p < 6 else 5*n, 0, jolt,
+            return moves.Pose(0 if p < 6 else 5*n, jolt,
                               ((-24 - jolt, 50, "mitt"), (24, 50, "mitt")))
         # Buffering. Stuck mid-step, then catching up at double speed.
         stuck = d.gag_from + 0.5
@@ -774,26 +787,26 @@ class Party:
         t = quiet + 2.9 * (self.dancers.index(d) if d in self.dancers else 0)
         toward = 1 if self.dj is None or self.dj.x > d.x else -1
         if quiet < 1.6:                     # wait, what?
-            return moves.Pose(-2, 0, 0, moves.REST, "", "o",
+            return moves.Pose(-2, 0, moves.REST, "", "o",
                               (0.9 * math.sin(now * 5 + d.offset), 0))
         if d is self.dj:
             return self._next_record(quiet)
         phase = t % 11
         if phase < 3.5:                     # rubbing hands
             rub = 3 * math.sin(now * 16)
-            return moves.Pose(1 + abs(rub)/3, 5*toward, 2*toward,
+            return moves.Pose(1 + abs(rub)/3, 2*toward,
                               ((-8 + rub, 45, "f0"), (8 - rub, 45, "f0")),
                               "", "grin", (0.9*toward, 0.3))
         if phase < 6:                       # tiptoes, can you see what's next?
             up = min(1, (phase - 3.5) * 4, (6 - phase) * 4)
-            return moves.Pose(-6*up, 9*toward*up, 4*toward*up, moves.REST, "", "o",
+            return moves.Pose(-6*up, 4*toward*up, moves.REST, "", "o",
                               (0.9*toward, 0.4))
         if phase < 8.5:                     # drumming fingers
             tick = int(now * 11) % 3
-            return moves.Pose(1, 0, 0, ((-22, 50, "mitt"), (22, 48 + tick, "mitt")),
+            return moves.Pose(1, 0, ((-22, 50, "mitt"), (22, 48 + tick, "mitt")),
                               "", "flat", (0.3, -1))
         shiver = math.sin(now * 30)         # here it comes
-        return moves.Pose(-2 + shiver, 0, shiver/2, ((-30, 36 + shiver, "f0"),
+        return moves.Pose(-2 + shiver, shiver/2, ((-30, 36 + shiver, "f0"),
                                                      (30, 36 - shiver, "f0")),
                           "smile", "grin", None, "..." if phase < 10 else "")
 
@@ -802,15 +815,15 @@ class Party:
         p = (quiet - 1.6) % 7.5
         if p < 2:                           # head down in the crate
             dig = 3 * math.sin(quiet * 9)
-            return moves.Pose(10 * moves.smooth(p * 3), 6, 0,
+            return moves.Pose(10 * moves.smooth(p * 3), 6,
                               ((-20 + dig, 50, "mitt"), (16 - dig, 50, "mitt")),
                               "", "flat", (0.4, 1))
         if p < 5:                           # this one?
             up = min(1, (p - 2) * 3)
-            return moves.Pose(2, -3, 0, ((-22, 48, "mitt"), (43, 48 - 22*up, "f0")),
+            return moves.Pose(2, -3, ((-22, 48, "mitt"), (43, 48 - 22*up, "f0")),
                               "", "grin" if p > 3.6 else "o", (0.9, 0.1), "record")
         down = moves.smooth((p - 5) * 2)
-        return moves.Pose(3 + 3*down, 4, 0, ((-25, 46, "mitt"), (43 - 16*down, 26 + 18*down, "f0")),
+        return moves.Pose(3 + 3*down, 4, ((-25, 46, "mitt"), (43 - 16*down, 26 + 18*down, "f0")),
                           "", "smirk", (0.7, 0.9), "record" if p < 5.6 else "")
 
     def _spin(self, d, b, a, now):
@@ -822,10 +835,10 @@ class Party:
         bar = int(b // 8) % 4
         left = (-25 + jerk, 43, "mitt")
         if b < self.party_until and g.locked:
-            return moves.Pose(-3 + 9*n, 0, 0, (left, (41, 9 + 5*n, "f0")), "smile", "grin")
+            return moves.Pose(-3 + 9*n, 0, (left, (41, 9 + 5*n, "f0")), "smile", "grin")
         if g.breakdown and g.locked:        # has the filter, and all the power
             rise = moves.smooth((g._gone - 1) / 6)
-            return moves.Pose(3*n, 0, 0, (left, (41, 42 - 32*rise, "f4")), "", "smirk",
+            return moves.Pose(3*n, 0, (left, (41, 42 - 32*rise, "f4")), "", "smirk",
                               (0.6, -0.4))
         if bar in (0, 2) or a < 0.35:
             right = (35, 25 + 3*n, "f0")                        # cueing
@@ -834,7 +847,7 @@ class Party:
         else:
             right = (41, 28 - 16*n, "f4" if a < 0.7 else "f0")
         look = (-0.5, 0.9) if bar % 2 == 0 else None
-        return moves.Pose((4 + 4*a) * n, 0, 0, (left, right), "", "", look)
+        return moves.Pose((4 + 4*a) * n, 0, (left, right), "", "", look)
 
     # -- painting -------------------------------------------------------------
 
@@ -910,18 +923,18 @@ class Party:
         st, get = self.stage, self.sprites.get
         g = self.groove
         pose = self._pose(d, now)
-        goal = [pose.dip, pose.lean, pose.shift]
+        goal = [pose.dip, pose.neck, pose.shift]
         since = now - self.slam_at
         if since < 0.7 and self.pos >= self.party_until:
             goal[0] = 11 * (1 - moves.smooth((since - 0.3) / 0.4))
-        # Muscles have a top speed, and what moves faster is only a blur.
-        for i, top in enumerate((75, 25, 50)):
+        # Servos have a top speed. This also hides every change of plan.
+        for i, top in enumerate((130, 110, 90)):
             way = goal[i] - d.body[i]
             d.body[i] += max(-top * self._dt, min(top * self._dt, way))
-        sink, lean, shift = d.body
-        lean = round(lean)
-        pose = pose._replace(dip=sink, lean=lean, shift=shift)
-        kick = self.pos % 2 < 0.6 and g.playing(now) and g.period > 0
+        sink, neck, shift = d.body
+        pose = pose._replace(dip=sink, neck=neck, shift=shift)
+        # The lamp on the chest shows the bass as it is heard.
+        kick = now - max(g.hits[0], g.hits[1]) < 0.12
         x = d.x + pose.shift
         y = 12.5 + sink
         if d.gag == "spring" and self.pos >= d.gag_from:
@@ -929,8 +942,10 @@ class Party:
             y -= 11 * abs(math.cos(math.pi * p / 2)) * (1 - moves.smooth(p - 6))
             st.put(get("spring", _spring, ((-6, 0, 13, 13),)), x, y + 34)
             sink += 11
+        foot = round(47 + max(-2, sink * 0.6) + neck)
+        self._paint_neck(d.x, x, round(y) + 34, foot)
         st.put(get(("torso", kick), _torso(kick), ((-20, 3, 41, 20),)),
-               d.x + pose.shift/2, 47 + max(-2, sink * 0.6))
+               d.x, foot)
         if d.name == "amp":         # a level meter for hair, wired to the music
             tall = tuple(round(4 * v) for v in self.levels)
             helmet = get(("amp", tall), self._amp(tall), ((-29, 0, 59, 35),))
@@ -941,11 +956,11 @@ class Party:
             helmet = get((d.name, frame), _helmet(d.name, frame), ((-29, 0, 59, 35),))
         lift = 14 * (1 - self._phones_on(d, now)) if d.phones else 14
         if lift < 14:
-            st.put(get("band", _band), x, y - lift, lean)
-        st.put(helmet, x, y, lean)
+            st.put(get("band", _band), x, y - lift)
+        st.put(helmet, x, y)
         if lift < 14:
-            st.put(get("cups", _cups), x, y - lift, lean)
-        self._paint_face(d, pose, x, y, lean, now)
+            st.put(get("cups", _cups), x, y - lift)
+        self._paint_face(d, pose, x, y, now)
         if pose.prop in ("!", "..."):
             st.put(get(pose.prop, _bubble(pose.prop, self.font)),
                    x + (38 if d.x % (lcd.WIDTH + stage.GAP) < 200 else -38), 1)
@@ -953,6 +968,16 @@ class Party:
             if pose.prop == "keys":
                 st.put(get("keys", _keys, ((-36, 0, 73, 9),)), d.x, 54)
             self._paint_hands(d, pose, x, now, 0.5 * max(0, sink))
+
+    def _paint_neck(self, x, head, top, foot):
+        """A telescope between the body and the head, thinner toward the top."""
+        bar = self.stage.bar
+        for y in range(top, foot + 1):
+            half = 3 if (y - top) % 4 < 2 else 5
+            bar(head - half - 1, y, 2*half + 3, 1, False)
+            bar(head - half, y, 2*half + 1)
+        if foot - top > 6:                      # the outer tube
+            bar(x - 8, foot - 4, 17, 5)
 
     @staticmethod
     def _phones_on(d, now):
@@ -971,19 +996,18 @@ class Party:
                 c.fill_rect(x - 20 + i*6, y - h, 4, h)
         return draw
 
-    def _paint_face(self, d, pose, x, y, lean, now):
+    def _paint_face(self, d, pose, x, y, now):
         st, get = self.stage, self.sprites.get
         fx = round(4 * d.turn)
         # The face slides down the visor as the head nods forward.
         fy = round(2 * min(1, max(0, pose.dip) / 6))
-        # The helmet leans, so the features need the same shear.
         visor = d.visor if d.state == "dance" else ""
         if d.state == "listen" and self.groove.playing(now) and now - d.since > 0.9:
             visor = "scope"         # still searching for the beat in there
         if d.gag and d.state == "dance":
             visor = self._gag_visor(d) or visor
         if visor:
-            self._paint_visor(visor, x + lean*0.55, y, now)
+            self._paint_visor(visor, x, y, now)
             return
         eyes, mouth = pose.eyes, pose.mouth
         if d.eyes_on is not None and eyes in ("closed", "flat"):
@@ -1007,9 +1031,9 @@ class Party:
         if eyes in ("smile", "closed", "shades", "wired"):
             gx = gy = 0
         st.put(get(("eyes", eyes, gx, gy), _eyes(eyes, gx, gy), outline=False),
-               x + fx, y + 14 + fy, lean)
+               x + fx, y + 14 + fy)
         st.put(get(("mouth", mouth), _mouth(mouth), outline=False),
-               x + fx, y + 22 + fy, lean)
+               x + fx, y + 22 + fy)
 
     def _gag_visor(self, d):
         p = self.pos - d.gag_from

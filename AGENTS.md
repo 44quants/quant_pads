@@ -706,15 +706,19 @@ transform cost several-fold (this mistake was made twice).
   take about 0.6 ms a frame. Keep live drawing to `Stage.bar`.
 - Hand shapes are finger bits. Never use f2, it is a middle finger.
 - Keep confetti behind the dancers. In front it reads as broken pixels.
-- The user asked for this balance: a full floor of six, few walks, walkers
-  behind everyone, one gag at a time about every half a minute, most of the
-  attention on moving to the music. Silence means anticipation.
-- Bodies ride `moves.nod`, one cycle per two beats, resting at both ends.
-  Following each bass hit was tried and rejected: it looked like spectrum
-  bars and blurred. The LCD smears whatever keeps moving, tilts most of
-  all. tests/test_party.py limits head speed. Keep `lean` at 4 px or less.
-- Check the nod against the low end on real tracks. Heads must go down on
-  the bass beats, up on the snare. No local track was inverted.
+- The user asked for this balance: a full floor of six, few walks, one gag
+  at a time about every half a minute, most of the attention on moving to
+  the music. Silence means anticipation.
+- Nobody walks over anybody. Each door fills its deepest free place first
+  and waits for a clear doorway. Only the places by the doors change hands.
+  A new DJ comes in after the old one and the neighbor by the door left.
+- Heads are rigid. The user rejected tilted and sheared heads, so `Stage.put`
+  cannot bend a sprite. Express with eyes, mouth, hands, gadgets, sliding
+  (`shift`) and the telescope (`neck`).
+- `moves.nod` hits every beat, deeper on the kick, and stands still for half
+  of the time. Two versions failed on the hardware: following each bass hit
+  looked like spectrum bars and blurred, one nod per two beats looked like
+  not dancing at all. Only `Party.slow` runs at half speed.
 - Fire the drop on the first kick back. Judging it by averages was half a
   second late. Confidence is held in a break, or a long one ended in a drop
   that nobody danced to. After 20 s it is no break, just quiet music.
