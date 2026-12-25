@@ -438,6 +438,30 @@ class ControlTest(unittest.TestCase):
             self.assertFalse(self.poll())
 
     @patch("quant_pads.app.os.readlink", return_value="/repo")
+    def test_opencode_works_while_the_model_thinks(self, _):
+        # Recorded from a live session: nothing but the prompt for 18 s.
+        start = int(time.time()*1000) - 5000
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                app, "OPENCODE_DB", tmp+"/db"):
+            db = sqlite3.connect(app.OPENCODE_DB)
+            self.addCleanup(db.close)
+            db.executescript("""
+                CREATE TABLE session_v2(id,directory,time_busy,time_idle,time_updated,time_suspended);
+                CREATE TABLE session_message(session_id,seq,type,time_created);
+            """)
+            db.execute("INSERT INTO session_v2 VALUES (1,'/repo',?,?,?,?)",
+                       (start, start-18841, start-2, start))
+            db.execute("INSERT INTO session_message VALUES (1,1,'idle',?)", (start-18841,))
+            db.commit()
+            self.assertFalse(self.a._opencode_live({10})[0])
+            db.execute("INSERT INTO session_message VALUES (1,2,'user',?)", (start-2,))
+            db.commit()
+            self.assertEqual(self.a._opencode_live({10}), (True, start/1000))
+            db.execute("INSERT INTO session_message VALUES (1,3,'idle',?)", (start+4000,))
+            db.commit()
+            self.assertFalse(self.a._opencode_live({10})[0])
+
+    @patch("quant_pads.app.os.readlink", return_value="/repo")
     def test_opencode_lifecycle(self, _):
         now = int(time.time()*1000)
         with tempfile.TemporaryDirectory() as tmp, patch.object(

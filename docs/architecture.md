@@ -118,8 +118,9 @@ returns to blue when all are idle. The robot uses the same decision.
   busy one whose terminal stays silent for 10 seconds waits for an answer
   and counts as idle until its spinner is back.
 - **OpenCode** uses busy and idle timestamps for sessions matching
-  the process working directory. If OpenCode marks a session suspended
-  during startup, a new assistant reply after that marker confirms work.
+  the process working directory. It marks a session suspended at the start
+  of every turn, so the turn counts as open until its idle message. After
+  a later mark only a new assistant reply confirms work.
   Two instances in the same directory
   can share a status. Older databases use recent unfinished assistant
   messages and tools. Abandoned OpenCode work and silent Codex turns

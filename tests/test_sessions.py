@@ -115,6 +115,10 @@ class IntroTest(unittest.TestCase):
         self.assertEqual(says(1, 113, 1), ("claude", ["Knobs and jog"]))
         self.assertIsNone(says(1, 114, 5))
         self.assertIsNotNone(says(1, 200, 1))           # back from another mode
+        a._identities = {3: {(30, "opencode"), (31, "opencode")}}
+        a._titles = {30: "Arm", 31: "Arm"}              # client and server
+        self.assertEqual(says(3, 300, 5), ("opencode", ["Arm"]))
+        self.assertIsNone(says(3, 305, 1))
 
     def test_two_rows_stay_clear_of_the_agent_name(self):
         big, small = lcd.Font([b"\xff"*16]*256, 8, 16), lcd.Font([b"\xff"*8]*256, 8, 8)

@@ -1401,6 +1401,7 @@ class App:
         items = [(name, self._titles[pid])
                  for pid, name in sorted(self._identities.get(ws, ()))
                  if self._titles.get(pid)]
+        items = list(dict.fromkeys(items))      # OpenCode runs as two processes
         key, start, seen = self._intro
         # A new name starts over, and so does coming back from another mode.
         if key != (ws, items) or t - seen > 1.0:
@@ -1602,10 +1603,13 @@ class App:
                             # Headless startup can stamp busy and suspended together.
                             if busy == suspended and (updated or 0) > suspended:
                                 return True, busy/1000
-                            # Interactive startup can stamp suspension 1 ms AFTER
-                            # busy. Require a reply begun after that marker. An
-                            # update to an older reply cannot undo a real pause.
-                            if sid is not None and suspended > busy:
+                            # The mark is set with the start of every turn (0 or
+                            # 1 ms apart) and cleared at its end, so it says
+                            # nothing by itself. The turn is open until an idle
+                            # message closes it, also while the model thinks and
+                            # the prompt is still the newest one. A mark set later
+                            # is a real pause, which only a new reply undoes.
+                            if sid is not None and suspended >= busy:
                                 try:
                                     row = db.execute(
                                         "SELECT type, time_created FROM session_message"
@@ -1614,7 +1618,10 @@ class App:
                                 except sqlite3.OperationalError:
                                     # Older schemas lack the message sequence.
                                     continue
-                                if row and row[0] == "assistant" and row[1] > suspended:
+                                if row and (
+                                        row[0] in ("user", "assistant")
+                                        and suspended - busy <= 5
+                                        or row[0] == "assistant" and row[1] > suspended):
                                     return True, busy/1000
                     return activity.merge(ended)
                 # Older databases: only unfinished work from the latest
