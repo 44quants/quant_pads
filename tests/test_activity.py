@@ -47,8 +47,11 @@ class CodexTest(unittest.TestCase):
         self.assertEqual(self.poll(self.a, self.b), {10: True})
         self.assertEqual(self.poll(self.a, age=activity.STALE_SECS+1), {10: False})
         self.assertEqual(self.poll(self.b), {10: False})
-        self.assertEqual(self.poll(), {})
+        # Without a file nothing was asked yet, unless it can't be seen.
+        self.assertEqual(self.poll(), {10: False})
         self.assertFalse(self.turns._cursors)
+        with patch.object(activity, "_rollouts", side_effect=PermissionError):
+            self.assertEqual(self.turns.poll({10}, time.time()), {})
 
     @patch.object(activity, "TAIL_BYTES", 256)
     def test_large_tool_output_keeps_known_turn(self):
@@ -218,6 +221,18 @@ class ControlTest(unittest.TestCase):
         self.assertEqual(self.poll(), {11})
         span = self.a.ws_work[11]
         self.assertAlmostEqual(span.elapsed(app.clock.now()), 600, delta=2)
+
+    def test_codex_startup_and_approval_are_idle(self):
+        self.m.agents = {10: (1, "codex")}
+        self.a._codex.poll.return_value = {10: (False, None)}
+        self.m.pty_rate, self.m.agent_cpu = {1: 5000}, {10: 90}
+        self.assertFalse(self.poll(5))
+        self.a._codex.poll.return_value = {10: (True, time.time())}
+        self.assertEqual(self.poll(30), {11})
+        self.m.pty_rate = {1: 0}                # asks for permission
+        self.assertFalse(self.poll(22))
+        self.m.pty_rate = {1: 4300}
+        self.assertEqual(self.poll(), {11})
 
     def test_helpers_of_an_agent_are_not_agents(self):
         # A fork of an idle Claude shares its spinning terminal.

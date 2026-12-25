@@ -1445,7 +1445,7 @@ class App:
             unique = sum(n == name for _, _, n in local) == 1
             if pid in known:
                 busy, since = known[pid]
-                if name == "claude" and busy:
+                if busy:           # Claude or Codex
                     rate = meter.pty_rate.get(root)
                     typing = meter.pty_w_rate.get(root, 0) > cfg["agent_pty_input_bps"]
                     if hist.waits(mono, rate is not None and rate < activity.SILENT_BPS,

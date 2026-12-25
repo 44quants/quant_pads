@@ -57,12 +57,9 @@ def merge(states):
 
 
 def _rollouts(pid):
-    """Only session files currently open in this Codex process."""
-    try:
-        fds = os.listdir(f"/proc/{pid}/fd")
-    except OSError:
-        return
-    for fd in fds:
+    """Only session files currently open in this Codex process. Raises
+    OSError when that can't be seen."""
+    for fd in os.listdir(f"/proc/{pid}/fd"):
         try:
             path = os.readlink(f"/proc/{pid}/fd/{fd}")
         except OSError:
@@ -91,8 +88,14 @@ class CodexTurns:
         current = {}
         states = {}
         for pid in pids:
-            turns = []
-            for path in _rollouts(pid):
+            try:
+                paths = list(_rollouts(pid))
+            except OSError:
+                continue
+            # The file is created by the first prompt and stays open. Starting
+            # up or typing that prompt isn't work.
+            turns = [] if paths else [(False, None)]
+            for path in paths:
                 try:
                     info = os.stat(path, follow_symlinks=False)
                     if not stat.S_ISREG(info.st_mode):
@@ -228,7 +231,8 @@ class History:
 
 
 # A working Claude redraws all the time: 1000 B/s and more, never quiet for
-# longer than half a second in 45 s of three sessions.
+# longer than half a second in 45 s of three sessions. Codex stayed above
+# 400 B/s through a whole recorded turn and sent nothing before and after.
 SILENT_SECS = 10.0
 SILENT_BPS = 10.0
 
