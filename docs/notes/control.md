@@ -1,0 +1,92 @@
+# Notes: Control mode
+
+Desktop polling, agent detection, dictation, input handling and mode
+switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
+`usage.py`, `jobs.py` or `maschine.py`.
+
+## Responsiveness (measured 2026-12)
+
+- Control went from 14.5% to 5.7% of a core at twice the refresh rate.
+  Hyprland is polled in one batch over its socket (0.2 ms against 11 ms
+  for four hyprctl processes) and NVML replaced nvidia-smi (0.4 ms
+  against 40 ms). The desktop is polled only in Control.
+- **Nothing that spawns a process belongs in `_frame()` or a HID
+  callback.** Submit it to a lane in jobs.py. One lane keeps order, and
+  a waiting job under the same key is replaced by the newer one.
+- `_wake` paints early after input or a desktop event. In Jam,
+  `send_display` asks `urgent_pads` between LCD strips, so a strike lights
+  its pad in about 2 ms (4 ms worst) instead of 30 (100 worst).
+- Audio, Jam, Games and splashes run at FRAME = 36 ms. A 40 s Jam soak on
+  the real MK2 kept 748 input reports/s with a 3.4 ms longest gap. Repeat
+  that soak before raising the report rate.
+- hyprctl's repl discards io.write and answers "ok" to a chunk without a
+  value. Only `return` can report failure. The old check never failed,
+  so shortcuts sent to missing windows counted as delivered.
+- A Hyprland request whose reply is lost must not be repeated through
+  hyprctl. It could close a second window.
+- Use `clock.now()` for app timers and `time.time()` only against file
+  dates and database rows. NTP steps used to freeze gestures.
+
+## Mode switching
+
+- The HID reader counts every press. The mode worker owns the active
+  lifecycle and rechecks the requested mode after teardown. Never replay
+  a backlog of intermediate audio routes. Spectrum retry delays must
+  use stop.wait() or every Audio exit pays a full second after parec dies.
+
+## Agent detection
+
+- A single Codex PID can hold several rollout files open. Check all of
+  them. Live headers can include an ordinal between timestamp and type.
+  Item completion and tool output do not end a turn. Keep tests synthetic.
+- OpenCode's shared database changes even when the visible session is
+  idle. Prefer time_busy/time_idle in milliseconds by directory. Historical
+  running tool rows can survive a completed session.
+- Headless OpenCode can set time_suspended and time_busy to the same
+  millisecond at launch, then update the session while both run and
+  serve are quiet. Accept a tie only with later session progress.
+  Interactive OpenCode also stamped suspension 1 ms AFTER busy, with
+  the new assistant reply created 14 ms after suspension. Check the
+  latest message by seq in that session. An older reply updated after
+  suspension doesn't count. A subsequent idle still ends the turn.
+- Difference CPU counters per PID before grouping. Summing lifetime
+  counters first lets an exiting tool erase a sibling's current CPU.
+
+## Work timer and clock panel
+
+- Busy detection flickers. Of 65 journaled Claude pauses, 37 ended within
+  5 s and only two more within 20 s. `activity.RESUME_SECS` bridges them,
+  or the timer restarts mid-turn. Spans belong to an agent process, not to
+  a workspace, and survive the other modes, where nothing is polled.
+- The clock panel is the one place that shows `time.time()`. `clock.now()`
+  ignores NTP corrections, so it would display a wrong time after boot.
+
+## Dictation (voxtype)
+
+- Backend caps takes at `max_duration_secs = 60` — recording can end
+  under a held button. `_watch_dictation` polls `voxtype status`
+  (idle/recording/transcribing) ~1/s while we believe we record,
+  with a 3s grace for warm-up.
+- Pad 16: dark at rest, red blink while recording, green flash on
+  double-tap Enter. REC button = click-to-talk toggle (NOT hold), no
+  tap actions. During a take: one tap stops; double-tap stops and
+  queues Enter fired only after the transcript pastes
+  (`_enter_when_transcribed`, ~20s cap). REC key LED is single-color
+  hardware; pads are RGB.
+
+## Input and transport regression checks
+
+- One HID report can contain both SHIFT and CONTROL, or a jog release
+  and the last turn. Publish SHIFT before callbacks and process the turn
+  before releasing the jog. Require a matching Control press. An empty
+  cached client list can mean a failed poll. Only a fresh explicit []
+  confirms shutdown. Always mock shutdown and close_active in tests.
+- A disconnected MK2 loses release edges. Clear holds on unplug and
+  invalidate the closed descriptor before retrying. Other threads can
+  reuse its number while the device is absent.
+- Consume a dictation hold once. Otherwise the recorder timeout becomes
+  a new start on the next tick. A failed status poll is unknown. A result
+  from an earlier take must never stop or submit a newer one.
+- An absent stream PID and a failed mpv probe both produce None, which
+  used to pass the equality check. Require a positive PID. Match IPC
+  replies by request_id, since events can precede a split reply.

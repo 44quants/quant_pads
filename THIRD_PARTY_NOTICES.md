@@ -1,4 +1,6 @@
-# Third-party protocol references
+# Third-party notices
+
+Protocol documentation and bundled recordings by others.
 
 quant_pads was written against publicly documented, reverse-engineered
 descriptions of the Maschine MK2 HID protocol. No code from these projects

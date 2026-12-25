@@ -20,8 +20,8 @@ Pad colors (solid, highest priority wins):
     gray   — empty
 
 A group button's LED takes its monitor's highest-priority workspace
-color.  The dedicated PLAY button toggles media play/pause in both
-modes (green LED while a player exists); pad 16
+color.  The dedicated PLAY button toggles media play/pause outside
+Games (green LED while a player exists); pad 16
 (bottom-right) is hold-to-dictate with a double-tap Enter, REC is
 click-to-dictate — both blink while voxtype listens.
 The jog wheel cycles every open window (monitors
@@ -34,10 +34,10 @@ nav-cluster Enter button toggles fullscreen on the focused window, and
 a triple-press of Erase sweeps GPU memory (unload all ollama models,
 then deepseek stop).
 Left LCD shows system stats; right LCD shows an animated robot on
-agent workspaces, else the workspace's app titles.
+agent workspaces, the workspace's app titles, or a clock on an empty one.
 
-CONTROL switches to Hypr Audio mode (audio.py — media center: EQ
-knobs, spectrum pads, cassette screen, transport on arrows + jog).
+CONTROL cycles Control -> Audio (audio.py) -> Jam (jam.py) -> Games
+(games/), SHIFT+CONTROL goes back.  See docs/guide.md.
 """
 
 from __future__ import annotations
@@ -188,8 +188,8 @@ DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_LIVE = (180, 0, 0)
 DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
 
-# dedicated PLAY button (bottom-right of the unit): play/pause in both
-# modes; LED is lit green whenever an MPRIS player exists
+# dedicated PLAY button (bottom-right of the unit): play/pause outside
+# Games; LED is lit green whenever an MPRIS player exists
 PLAY_LED_IDLE = 30           # player present
 PLAY_LED_LIVE = 90           # actually playing
 ERASE_FLASH = (160, 50, 0)   # orange — erase's own led is white-only,
@@ -1141,7 +1141,7 @@ class App:
             return
         if idx == 1:
             # leftmost knob: system volume, ~0.15% per tick. Deltas pile
-            # up here and the main loop flushes one wpctl per tick —
+            # up here and the main loop flushes one change per tick —
             # spawning per HID report (~750/s) is a process storm.
             self._vol_acc += delta * 0.15
             return
@@ -1739,7 +1739,7 @@ class App:
     def update_buttons(self) -> None:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
-        # CONTROL is the mode key — keep it lit white in both modes
+        # CONTROL is the mode key — keep it lit white in every mode
         if self._mode != self._led_mode:
             # Each mode only paints its own buttons. Without this, PAD MODE
             # stayed lit in every other mode after leaving Jam in FixVel.

@@ -1,8 +1,9 @@
 # quant_pads user config — copy to ~/.config/quant_pads/config.toml.
 # Every key is optional; these are the shipped defaults.
+# Read once at startup: systemctl --user restart quant-pads
 
 poll_interval = 0.5    # hyprland + cpu poll, seconds
-tick = 0.1             # main loop tick (led/anim refresh)
+tick = 0.05            # Control mode refresh, seconds
 
 # --- agent activity -----------------------------------------------------------
 agent_busy_cpu = 8.0   # cpu% above which an agent counts as active
