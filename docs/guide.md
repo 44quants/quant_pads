@@ -87,7 +87,7 @@ How "working" is decided is described in
 | knob 1 | system volume |
 | knob 2 | seek a YouTube video by 5 s. Only when its window is focused |
 | knob 6 | move the focused window to another monitor |
-| knob 7 | move the focused window to another workspace |
+| knob 7 | move the focused window to another workspace. Every tenth of a turn is one slot, at any speed, and the right LCD shows where it landed |
 
 ### Screens
 

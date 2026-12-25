@@ -336,6 +336,7 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _led_mode = "control"
     _jam = None
+    _slot_steps = 0                  # knob 7 steps the main loop hasn't made yet
     _notice = ("", 0.0)              # short message on the right LCD, end time
     _dictation = False
     _poweroff_at = 0.0               # when the power-off question came up
@@ -785,7 +786,7 @@ class App:
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
-        self._jog_dir = 0
+        self._jog_dir = self._slot_steps = 0
         self._jog_down = self._jog_dirty = False
         if self._dictation:
             self._dictation = False
@@ -1005,6 +1006,28 @@ class App:
         self._enc_accum[idx] = 0.0
         self._enc_last[idx] = now
         return 1 if acc > 0 else -1
+
+    def _enc_slots(self, idx: int, delta: int, travel: int = 96) -> int:
+        """Steps by distance alone: `travel` ticks each, at any speed.
+
+        For picking one of many slots. _enc_step repeats on a timer, so a
+        turn went on stepping until the hand stopped. A turn of the knob is
+        1024 ticks, about one round of the ten slots. The first step comes
+        at two thirds, and stepping back needs a third of the travel, so a
+        shaky finger doesn't bounce between two slots.
+        """
+        now = clock.now()
+        acc = self._enc_accum.get(idx, 0.0)
+        if now - self._enc_last_tick.get(idx, 0.0) > 0.5:
+            acc = 0.0
+        self._enc_last_tick[idx] = now
+        acc += delta
+        step = 0
+        if abs(acc) >= travel * 2/3:
+            step = 1 if acc > 0 else -1
+            acc -= step * travel
+        self._enc_accum[idx] = acc
+        return step
 
     def _free_vram(self) -> None:
         """Graceful VRAM sweep, off the main loop: ollama stop every
@@ -1241,12 +1264,10 @@ class App:
         if idx == 7:
             # 2nd from right: move active window through the ws slots of
             # its monitor's block, wrapping last -> first
-            step = self._enc_step(idx, delta)
+            step = self._enc_slots(idx, delta)
             if step:
-                try:
-                    self._move_window_ws(step)
-                except Exception as e:
-                    print(f"move ws failed: {e}", file=sys.stderr, flush=True)
+                self._slot_steps += step    # the main loop moves the window
+                self._wake.set()
             return
         if idx == 6:
             # 3rd from right: move active window to the active ws of the
@@ -1279,11 +1300,14 @@ class App:
         win = next((c for c in st.clients if c.address == st.active_win),
                    None)
         if win is None:
+            self._say("No window focused")
             return
         slot = (win.workspace_id - 1) % 10 + 1
         new_slot = (slot - 1 + direction) % 10 + 1
         print(f"move win -> slot {new_slot}", file=sys.stderr, flush=True)
         hypr.move_window_slot(new_slot)
+        # With the monitors off this is the only place to see it land.
+        self._say(f"Window in slot {new_slot}", 1.2)
 
     def _move_window_mon(self, direction: int) -> None:
         st = hypr.poll()
@@ -2201,7 +2225,7 @@ class App:
         if self._jam is not None:
             self._jam.reset_input()
         self._jog_down = self._jog_dirty = False
-        self._jog_dir = self._erase_count = 0
+        self._jog_dir = self._slot_steps = self._erase_count = 0
         self._look_until = 0.0
         self._dictation_at = 0.0  # cancel any pending post-transcript Enter
         if self._dictation:
@@ -2321,6 +2345,13 @@ class App:
                 self._jog_cycle(d)
             except Exception as e:
                 print(f"jog failed: {e}", file=sys.stderr, flush=True)
+        if self._slot_steps:
+            d, self._slot_steps = self._slot_steps, 0
+            try:
+                self._move_window_ws(d)
+            except Exception as e:
+                print(f"move ws failed: {e}", file=sys.stderr, flush=True)
+                self._say("Can't move window")
         # Keep the fraction. A slow turn collects less than half a percent
         # per tick, and dropping it made the knob ignore slow turns.
         steps = round(self._vol_acc)

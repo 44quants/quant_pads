@@ -81,6 +81,11 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   before releasing the jog. Require a matching Control press. An empty
   cached client list can mean a failed poll. Only a fresh explicit []
   confirms shutdown. Always mock shutdown and close_active in tests.
+- Knob 7 steps by distance, not on a timer. With a step per 32 ticks and
+  0.25 s, 140 journaled moves never skipped a slot, but any normal turn ran
+  at the time limit and overshot (3, 2, 1, 2, 3, 2, 1). Moves land the same
+  with the monitor blanked. Reaching a slot that holds a window can light it
+  again, probably by the cursor warp and Hyprland's `mouse_move_enables_dpms`.
 - A disconnected MK2 loses release edges. Clear holds on unplug and
   invalidate the closed descriptor before retrying. Other threads can
   reuse its number while the device is absent.
