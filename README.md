@@ -230,20 +230,23 @@ from both sides, put on headphones, hold a hand to one ear and watch the
 raw sound on their visors. Once the tracker finds the beat, the tempo
 appears on their faces and they start to dance, small nods first.
 
-- The low end moves them. The tracker learns which sixteenths of the bar
-  the kick and bass hit, so bodies sink with the bass line, on time and
-  syncopated. Mids and highs only help with counting.
-- When the bass leaves, some raise their hands with the tension. On the
-  first kick back everybody slams down, and after a long break they jump
-  while it rains bits.
-- Everyone picks their own step: conducting, finger snaps, live coding,
-  the Robot, air drums, glow sticks, horns. The energy of the track
-  decides which. Music without a beat makes them float.
+- They nod like people do: down on the kick, up on the snare, with a short
+  rest at both ends. Nobody chases every bass note. The slow pulse feels
+  natural and stays sharp on the LCD. More bass means deeper moves.
+- When the bass leaves, everybody sinks lower and lower. On the first kick
+  back the whole floor bursts up and bounces while it rains bits. A short
+  break ends in one deep slam.
+- The floor fills up to six. Everyone picks their own step: conducting,
+  finger snaps, live coding, the Robot, the sprinkler, a dab, air drums,
+  glow sticks, horns. The energy of the track decides which. Music without
+  a beat makes them float.
 - They glance at each other, answer glances and wave at newcomers. One of
-  them runs the decks. Now and then somebody strolls behind the others or
-  leaves for a break.
-- Every minute or so one of them has a moment: too much coffee, a rubber
-  duck, a neck on a spring, a crash and reboot, or a buffering spinner.
+  them runs the decks. Now and then somebody leaves for a break and walks
+  out behind the others.
+- Every half a minute or so something happens: a beach ball crosses both
+  screens from hand to hand, two of them high-five on the snare, somebody
+  takes a selfie with the neighbors, drinks too much coffee, talks to a
+  rubber duck, loses the head on a spring, crashes and reboots, or buffers.
 - In silence they wait for the next track. They rub their hands, stand on
   tiptoes and drum their fingers while the DJ digs through the crate and
   holds up a record. The first sound makes them jump.

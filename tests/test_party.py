@@ -96,14 +96,6 @@ class GrooveTest(unittest.TestCase):
         self.assertEqual(g.drops, before + 1)
         self.assertFalse(g.breakdown)
 
-    def test_learns_syncopated_bass_and_expects_it(self):
-        g = groove.Groove(STEP)
-        listen(g, drums(100, 20, kick=(0, 0.75), snare=(1,), hats=(0.5, 1.5)))
-        even = round(g.beat(100 + 40 * 0.6)) % 2
-        self.assertGreater(g.bass(even + 0.75), 0.6)
-        self.assertGreater(g.bass(even), 0.6)
-        self.assertLess(g.bass(even + 1.45), 0.2)
-
     def test_drop_fires_on_the_first_kick_back(self):
         g = groove.Groove(STEP)
         end = listen(g, drums(120, 16))
@@ -111,6 +103,19 @@ class GrooveTest(unittest.TestCase):
         listen(g, drums(120, 0.08), end)
         self.assertEqual(g.drops, 1)
         self.assertGreater(g.break_length, 4)
+
+    def test_a_long_break_keeps_the_beat_but_not_forever(self):
+        g = groove.Groove(STEP)
+        end = listen(g, drums(120, 24))
+        end = listen(g, drums(120, 16, kick=(), snare=()), end)
+        self.assertTrue(g.locked and g.breakdown)
+        listen(g, drums(120, 0.1), end)
+        self.assertTrue(g.locked)
+        self.assertEqual(g.drops, 1)
+        g = groove.Groove(STEP)
+        end = listen(g, drums(120, 24))
+        listen(g, drums(120, 25, kick=(), snare=()), end)
+        self.assertFalse(g.breakdown)
 
     def test_drive_ranks_hard_over_gentle(self):
         soft = [[v*0.45 for v in hop] for hop in drums(74, 12, hats=())]
@@ -137,10 +142,20 @@ class MovesTest(unittest.TestCase):
                     self.assertTrue(-60 < x < 60 and -2 < y < 58, (name, x, y))
                     self.assertNotEqual(shape, "f2", name)      # a rude finger
 
-    def test_nods_land_on_the_beat(self):
-        self.assertAlmostEqual(moves.hit(7), 1)
-        self.assertAlmostEqual(moves.hit(6.999), 1, delta=0.02)
-        self.assertLess(moves.hit(6.6), 0.05)
+    def test_the_nod_goes_down_on_kicks_and_rests_at_both_ends(self):
+        for b, want in ((8, 1), (9, 0), (10, 1), (7.99, 1), (8.15, 1), (9.3, 0)):
+            self.assertAlmostEqual(moves.nod(b), want, delta=0.02)
+
+    def test_heads_move_slowly_enough_for_the_lcd(self):
+        # The panel blurs anything faster. At 100 beats a minute, in pixels a second.
+        for name, move in moves.MOVES.items():
+            poses = [move(i / 40, 1.0) for i in range(640)]
+            for a, b in zip(poses, poses[1:]):
+                speed = [abs(getattr(a, k) - getattr(b, k)) * 40 * 100/60
+                         for k in ("dip", "lean", "shift")]
+                self.assertLess(speed[0], 62, name)
+                self.assertLess(speed[1], 28, name)
+                self.assertLess(speed[2], 28, name)
 
     def test_nobody_copies_a_step_and_calm_music_gets_calm_steps(self):
         rng = random.Random(3)
@@ -273,13 +288,34 @@ class PartyTest(unittest.TestCase):
         self.assertFalse(any(d.state == "dance" for d in p.dancers))
 
     @unittest.skipIf(np is None, "needs the beat")
-    def test_bodies_drop_with_bass_and_ignore_hats(self):
-        low, high = [], []
-        for hops, seen in ((drums(120, 20), low),
-                           (drums(120, 20, kick=(), snare=()), high)):
-            Hall(hops).run(18, lambda p: seen.append(p.thump))
-        self.assertGreater(max(low[300:]), 0.8)
-        self.assertLess(max(high[300:]), 0.45)          # a polite nod
+    def test_bodies_go_down_once_per_bar_half_however_busy_the_bass(self):
+        for kick in ((0,), (0, 0.5, 0.75, 1, 1.5)):
+            hall, dips = Hall(drums(120, 40, kick=kick)), []
+
+            def watch(p):
+                d = next((d for d in p.dancers if d.state == "dance" and
+                          d is not p.dj and not d.gag), None)
+                dips.append(d.body[0] if d else 0)
+            p = hall.run(14)
+            p._next_scene = 1e9
+            for d in p.dancers:
+                d.until = 1e9
+            hall.run(16, watch)
+            middle = (max(dips) + min(dips)) / 2
+            downs = sum(a < middle <= b for a, b in zip(dips, dips[1:]))
+            self.assertAlmostEqual(downs, 16, delta=1)
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_they_sink_in_a_break_and_burst_at_the_drop(self):
+        hall = Hall(drums(120, 20) + drums(120, 8, kick=(), snare=()) + drums(120, 8))
+        p = hall.run(27.5)
+
+        def bodies():
+            return [d.body[0] for d in p.dancers if d.state == "dance" and
+                    d is not p.dj and not d.gag]
+        self.assertGreater(min(bodies()), 9)
+        hall.run(1.0)
+        self.assertLess(max(bodies()), 0)
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_walkers_pass_behind(self):
@@ -298,10 +334,28 @@ class PartyTest(unittest.TestCase):
             hall = Hall(drums(140, 30))
             p = hall.run(14)
             p._next_scene = 1e9
-            d = next(d for d in p.dancers if d.state == "dance" and d is not p.dj)
-            d.gag, d.gag_from = gag, math.ceil(p.pos)
+            floor = [d for d in p.dancers if d.state == "dance" and d is not p.dj]
+            p._start_gag(floor, hall.t, gag)
+            d = next(d for d in floor if d.gag)
             hall.run(8)
             self.assertEqual(d.gag, "", gag)
+
+    @unittest.skipIf(np is None, "needs the beat")
+    def test_the_ball_meets_every_pair_of_hands_and_leaves(self):
+        hall = Hall(drums(140, 40))
+        p = hall.run(14)
+        p._next_scene = 1e9
+        p._start_gag([], hall.t, "ball")
+        first, order, _ = p.ball
+        met = []
+
+        def watch(p):
+            if p.ball and p.pos >= first + party.HOP * len(met) and len(met) < len(order):
+                met.append(abs(p._ball_at()[0] - order[len(met)].x))
+        hall.run(14, watch)
+        self.assertEqual(len(met), len(order))
+        self.assertLess(max(met), 8)
+        self.assertIsNone(p.ball)
 
     def test_everyone_leaves_and_can_be_called_back(self):
         hall = Hall(drums(120, 40))

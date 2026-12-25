@@ -706,11 +706,15 @@ transform cost several-fold (this mistake was made twice).
   take about 0.6 ms a frame. Keep live drawing to `Stage.bar`.
 - Hand shapes are finger bits. Never use f2, it is a middle finger.
 - Keep confetti behind the dancers. In front it reads as broken pixels.
-- The user asked for this balance: about four on stage, roughly one walk a
-  minute, walkers behind everyone, one gag at a time and rarely, most of
-  the attention on moving to the music. Silence means anticipation.
-- Counting and moving use different bands. `WEIGHTS` and `SNARE` only find
-  tempo and phase, and lowering the mids there broke the tempo of a test
-  track. What is visible follows `Groove.pattern` and sub and bass hits.
+- The user asked for this balance: a full floor of six, few walks, walkers
+  behind everyone, one gag at a time about every half a minute, most of the
+  attention on moving to the music. Silence means anticipation.
+- Bodies ride `moves.nod`, one cycle per two beats, resting at both ends.
+  Following each bass hit was tried and rejected: it looked like spectrum
+  bars and blurred. The LCD smears whatever keeps moving, tilts most of
+  all. tests/test_party.py limits head speed. Keep `lean` at 4 px or less.
+- Check the nod against the low end on real tracks. Heads must go down on
+  the bass beats, up on the snare. No local track was inverted.
 - Fire the drop on the first kick back. Judging it by averages was half a
-  second late.
+  second late. Confidence is held in a break, or a long one ended in a drop
+  that nobody danced to. After 20 s it is no break, just quiet music.

@@ -18,11 +18,11 @@ SLOWEST, FASTEST = 58, 185      # beats per minute
 FAVORITE, SPREAD = 112, 0.62    # tempo people tap along to, and octaves around it
 SPAN = 8.2                      # seconds of onsets behind every estimate
 REFRESH = 0.36
+LONGEST_BREAK = 20              # seconds. After that it is just quiet music
 LOCK = 0.34                     # confidence that counts as having found the beat
 QUIET = 0.9                     # silence this long stops the music
 SNARE = 2.0                     # extra say of the snare in where the beat falls
-WEIGHTS = (1.0, 0.7, 0.8, 0.45)  # for counting only. Bodies follow sub and bass
-STEPS = 16                      # sixteenths in the bar whose bass line we learn
+WEIGHTS = (1.0, 0.7, 0.8, 0.45)  # snares and hats help to count
 
 
 class Groove:
@@ -38,7 +38,6 @@ class Groove:
         self.drive = 0.0            # how hard the track pushes, 0 to 1
         self.drops = 0              # times the kick came back after a break
         self.break_length = 0.0     # how long the last one kept us waiting
-        self.pattern = ()           # (beat in the bar, strength) of the low end
         self.hits = [0.0] * 4       # last onset per band, on the caller's clock
         self.force = [0.0] * 4
         self.heard_at = -1e9
@@ -88,7 +87,12 @@ class Groove:
         self._level += (loud - self._level) * self.step / (0.2 if loud > self._level else 1.0)
         self._feel_break(levels[0], now)
         if self._count % self.every == 0 and np is not None:
+            sure = self.confidence
             self._listen(now)
+            if 0.8 < self._gone < LONGEST_BREAK:
+                # Without a kick nothing confirms the beat. Trust the count,
+                # or a long break ends in a drop that nobody dances to.
+                self.confidence = max(sure, self.confidence)
 
     def _feel_break(self, low, now):
         """A kick that leaves for a while and returns is the drop."""
@@ -111,7 +115,12 @@ class Groove:
     @property
     def breakdown(self):
         """The kick is missing, tension builds."""
-        return self._gone > 1.6
+        return 1.6 < self._gone < LONGEST_BREAK
+
+    @property
+    def surge(self):
+        """How far the bass is above what this track had so far, 0 to 1."""
+        return max(0.0, min(1.0, 2.5 * (self._low / max(0.08, self._usual_low) - 1.1)))
 
     def _listen(self, now):
         filled = min(self._count, self.size)
@@ -221,7 +230,6 @@ class Groove:
                             number + whole)
         self.confidence += 0.45 * (found - self.confidence)
         self._backbeat(bands, lag, back[k])
-        self._learn_bass(bands, now)
 
     def _backbeat(self, bands, lag, back):
         """Number the beats so that the snare falls on odd ones."""
@@ -235,30 +243,6 @@ class Groove:
             sums[(number - k) % 2] += float(snare[max(0, i-3):i+4].max())
         if sums[0] > 1.25 * max(0.05, sums[1]) and at % (4 * self.every) == 0:
             self._anchor = (self._anchor[0], number + 1)
-
-    def _learn_bass(self, bands, now):
-        """Which sixteenths of the bar hit low, newest bars first."""
-        low = bands[0] + 0.7 * bands[1]
-        filled = len(low)
-        ages = np.arange(filled - 1, -1, -1) * self.step
-        at, number = self._anchor
-        beats = number + (now - ages - at) / self.period
-        slots = np.round(beats * 4).astype(int) % STEPS
-        weight = low * 0.75**(ages / (4 * self.period))
-        found = np.bincount(slots, weight, STEPS)
-        top = float(found.max())
-        self.pattern = tuple((i / 4, float(v / top)) for i, v in enumerate(found)
-                             if v > 0.3 * top) if top > 0.05 else ()
-
-    def bass(self, beat):
-        """The low end expected at a beat, 0 to 1. Dives ahead of each hit."""
-        value = 0.0
-        for place, strength in self.pattern:
-            d = (beat - place + 2) % 4 - 2
-            if -0.24 < d < 0.6:
-                shape = 1 - d/0.6 if d >= 0 else 1 + d/0.24
-                value = max(value, strength * shape * shape)
-        return value
 
     def _measure_drive(self, bands, filled):
         recent = bands[:, -min(filled, int(4 / self.step)):]
