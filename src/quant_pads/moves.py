@@ -320,7 +320,7 @@ CHARACTER = {
 }
 
 # What geeks shout at a party. Five characters fit between two heads.
-QUIPS = ("nice!", "wow", "oh!", "0xFF", "42", "1337", "O(1)", "i++", "sudo", "~/")
+QUIPS = ("oh!", "0xFF", "42", "1337", "O(1)", "i++", "sudo", "~/")
 TALKS = (("ping", "pong"), ("SYN", "ACK"), ("tick", "tock"), ("0", "1"), ("6*9", "42?"))
 
 

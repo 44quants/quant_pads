@@ -279,7 +279,7 @@ class PartyTest(unittest.TestCase):
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_the_floor_stays_varied_and_alive(self):
-        same, frames, walks, was = 0, [0], [0], [0]
+        same, frames, walks = 0, [0], [0]
 
         def watch(p):
             nonlocal same
@@ -288,14 +288,12 @@ class PartyTest(unittest.TestCase):
                      d is not p.dj and p.pos - d.changed > 1 and d.step != "nod"]
             same += len(steps) != len(set(steps))
             self.assertLessEqual(len(p.dancers), party.CAST + 1)
-            walking = sum(d.state == "walk" for d in p.dancers)
-            if hall.t > hall.began + 14:
-                walks[0] += max(0, walking - was[0])
-            was[0] = walking
+            if hall.t > hall.began + 18:
+                walks[0] += any(d.state == "walk" for d in p.dancers)
         hall = Hall(drums(126, 90), seed=5)
         hall.run(88, watch)
         self.assertLess(same, frames[0] * 0.05)
-        self.assertLess(walks[0], 7)                    # the music matters more
+        self.assertLess(walks[0], frames[0] * 0.3)      # the music matters more
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_the_shared_beat_never_runs_back_and_meets_the_kick(self):
@@ -373,21 +371,37 @@ class PartyTest(unittest.TestCase):
             p = hall.run(30, watch)
             self.assertGreater(near[0], 72, seed)
             self.assertEqual(len(p.dancers), party.CAST)
-            self.assertEqual(p.dj.slot, party.BOOTH)
+            self.assertIn(p.dj, p.row)
 
     @unittest.skipIf(np is None, "needs the beat")
-    def test_a_new_dj_and_a_late_swap_keep_their_distance(self):
-        hall, near = Hall(drums(120, 60), 3), [999]
-        p = hall.run(26)
-        old, p._dj_since, p._next_scene = p.dj, -999, 0
+    def test_breaks_leave_room_and_nobody_bumps_into_anybody(self):
+        beat = drums(120, 4)
+        for seed in (1, 4, 8):
+            hall, near = Hall(beat * 60, seed), [999]
+            out, back, spans, djs, sizes = {}, [], [], set(), set()
 
-        def watch(p):
-            xs = sorted(d.x for d in p.dancers)
-            near[0] = min([near[0], *(b - a for a, b in zip(xs, xs[1:]))])
-        hall.run(20, watch)
-        self.assertIsNotNone(p.dj)
-        self.assertIsNot(p.dj, old)
-        self.assertGreater(near[0], 72)
+            def watch(p):
+                xs = sorted(d.x for d in p.dancers)
+                near[0] = min([near[0], *(b - a for a, b in zip(xs, xs[1:]))])
+                djs.add(p.dj and p.dj.name)
+                here = {d for d in p.dancers}
+                for at, name in p.away:
+                    out.setdefault((at, name), hall.t)
+                for key in [k for k in out if k not in p.away]:
+                    back.append(hall.t - out.pop(key))
+                if not any(d.state == "walk" for d in here) and not p.filling:
+                    sizes.add(len(here))
+                    left = sum(x < lcd.WIDTH for x in xs)
+                    self.assertLessEqual(abs(2*left - len(xs)), 1)
+                    self.assertEqual([d.place for d in p.row], xs)
+            hall.run(230, watch)
+            self.assertGreater(near[0], 70, seed)
+            self.assertTrue(3 <= len(back) <= 9, back)
+            self.assertGreaterEqual(min(back), party.BREAK[0] - 0.1)
+            self.assertLess(max(back), party.BREAK[1] + 12)     # a drop may hold them up
+            self.assertGreaterEqual(min(sizes), party.CAST - 2)
+            self.assertIn(party.CAST, sizes)
+            self.assertGreaterEqual(len(djs - {None}), 2)
 
     @unittest.skipIf(np is None, "needs the beat")
     def test_they_sink_in_a_break_and_burst_at_the_drop(self):
@@ -444,7 +458,7 @@ class PartyTest(unittest.TestCase):
     @unittest.skipIf(np is None, "needs the beat")
     def test_geek_talk_is_answered_on_the_next_kick(self):
         p = Hall(drums(120, 30)).run(24)
-        a, b = sorted((d for d in p.dancers if d is not p.dj), key=lambda d: d.x)[:2]
+        a, b = p.row[:2]
         with mock.patch.object(p.rng, "random", return_value=0.1):
             p._talk(a, [a, b])
         self.assertIn((a.quip[0], b.quip[0]), moves.TALKS)

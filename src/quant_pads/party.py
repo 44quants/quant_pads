@@ -20,7 +20,9 @@ CURTAIN = 0.55                  # the info and tape screens sink out of view
 EXIT = 2.6                      # nobody stays longer than this after the lights
 SLOTS = (44, 128, 212, 324, 408, 492)
 DOORWAY = 112                   # keep this clear before the next one enters
-BOOTH = 4                       # the DJ's place, the middle of the right screen
+SPREAD = ((), (128,), (76, 180), (44, 128, 212))    # places on one screen
+EVERY = 25, 38                  # seconds between changes on the floor
+BREAK = 10, 30                  # seconds somebody stays away
 CAST = 6                        # a full house, everybody in front
 GAGS = {"coffee": 12, "duck": 8, "cube": 14, "glitch": 8, "buffer": 8,
         "console": 12, "five": 8}   # how long they last, in beats
@@ -371,10 +373,10 @@ def _star(c, x, y):
 # -- cast --------------------------------------------------------------------
 
 class Dancer:
-    def __init__(self, rng, name, x, slot, now):
+    def __init__(self, rng, name, x, place, now):
         self.name = name
         self.x = float(x)
-        self.slot = slot
+        self.place = place          # where to stand, in stage pixels
         self.state = "walk"         # walk, listen, dance
         self.since = now
         self.arrived = False
@@ -411,8 +413,8 @@ class Dancer:
         self.warm = 0.0             # grows from first nod to full dance
         self.blink = rng.uniform(0, 4)
 
-    def walk_to(self, slot, now):
-        self.slot, self.state, self.since = slot, "walk", now
+    def walk_to(self, place, now):
+        self.place, self.state, self.since = place, "walk", now
 
 
 class Party:
@@ -446,11 +448,18 @@ class Party:
         self.party_until = 0.0      # everyone jumps until this beat
         self.wave_from = None
         self.confetti = []
-        self.wall = [0.0] * (stage.WIDTH // 8 + 2)
+        self.wall = [0.0] * ((stage.WIDTH + 2*OFF) // 8 + 2)   # the DJ may be outside
         self._wall_at = 0.0
         self.levels = [0.0] * 4
         self._next_scene = 8.0
         self._dj_since = 0.0
+        self._last_dj = None
+        self.booth_at = 408.0       # the booth has wheels and follows the DJ
+        self.row = []               # who stays, from left to right
+        self.filling = True         # until everybody has been here once
+        self.away = []              # (when to return, name) of those on a break
+        self._next_change = 0.0
+        self._last_out = ("", 0)    # who took the last break, and by which door
         self._quiet_since = None
         # The left door serves the places before this one.
         self.split = self.rng.choice((2, 3, 4))
@@ -475,8 +484,12 @@ class Party:
         self.began = now - CURTAIN * (1 - self._curtain(now))
         for d in self.dancers:
             d.leaving = False
-            d.walk_to(d.slot, now)
-        self._arrivals = [now + 2.5*i for i in range(1, CAST + 1 - len(self.dancers))]
+            d.walk_to(d.place, now)
+        self.row = sorted(self.dancers, key=lambda d: d.x)
+        if not self.filling:
+            self._arrange(now)
+        self._arrivals = [now + 2.5*i for i in range(
+            1, CAST + 1 - len(self.dancers) - len(self.away))]
 
     def _send_off(self, d, now):
         d.leaving = True
@@ -505,6 +518,10 @@ class Party:
             self.bench.append(d.name)
             if d is self.dj:
                 self.dj = None
+            if d in self.row:
+                self.row.remove(d)
+            elif self.leaving_at is None:
+                self.away.append((now + self.rng.uniform(*BREAK), d.name))
         if self.leaving_at is not None and (
                 not self.dancers and self.booth <= 0 or now - self.leaving_at > EXIT):
             self.done = True
@@ -551,9 +568,6 @@ class Party:
             d.gag, d.buddy = "", None
             if d.state == "dance":
                 self._take_up(d, step, "down", self.party_until + 4 * (d.offset % 4 == 2))
-        for d, word in zip(self.rng.sample(self.dancers, min(2, len(self.dancers))),
-                           ("wow", "nice!")):
-            d.quip = (word, self.pos + 1.5, self.pos + 5)
         self.ball = None
         self.confetti = [[self.rng.uniform(0, stage.WIDTH), self.rng.uniform(-50, -4),
                           self.rng.uniform(18, 34), self.rng.choice("01")]
@@ -564,38 +578,82 @@ class Party:
     def _way_in(self):
         """(door, place) for the next guest, or None while the doors are busy.
 
-        Everyone takes the deepest place that is free, so nobody ever has to
+        At first everyone takes the deepest place that is free. Later they
+        stop by the door and the others make room. Either way nobody has to
         pass anybody. The next one waits until the doorway is clear.
         """
-        taken = {d.slot for d in self.dancers if not d.leaving}
+        taken = [d.place for d in self.row]
         ways = []
-        for door, places in ((-OFF + 4, range(self.split)),
-                             (stage.WIDTH + OFF - 4, range(len(SLOTS) - 1, self.split - 1, -1))):
-            deepest = None
-            for place in places:
+        for door, places in ((-OFF + 4, SLOTS[:self.split]),
+                             (stage.WIDTH + OFF - 4, SLOTS[:self.split - 1:-1])):
+            deepest = None if self.filling else places[0]
+            for place in places if self.filling else ():
                 if place in taken:
                     break
                 deepest = place
             if deepest is not None and all(abs(d.x - door) > DOORWAY or
                                            d.state != "walk" for d in self.dancers):
                 ways.append((door, deepest))
+        if len(ways) == 2 and not self.filling and self.rng.random() < 0.6:
+            # Back by the other door, and the whole row has moved up by one.
+            return max(ways, key=lambda way: abs(way[0] - self._last_out[1]))
         return self.rng.choice(ways) if ways else None
 
-    def _invite(self, now):
+    def _arrange(self, now, cross=False):
+        """Spread the row evenly. Cross moves somebody to the other screen."""
+        n = len(self.row)
+        here = sum(d.place < lcd.WIDTH for d in self.row)
+        plans = []
+        for left in range(max(0, n - 3), min(3, n) + 1):
+            if abs(2*left - n) > 1 or cross and left == here:
+                continue
+            places = [*SPREAD[left], *(x + lcd.WIDTH + stage.GAP for x in SPREAD[n - left])]
+            plans.append((sum(abs(d.x - x) for d, x in zip(self.row, places)), places))
+        if not plans:
+            return False
+        for d, place in zip(self.row, min(plans)[1]):
+            if d.place != place:
+                d.walk_to(place, now)
+        return True
+
+    def _change_places(self, now):
+        """Somebody takes a break, or the others use the space they left."""
+        busy = self.ball or any(d.gag or d.state != "dance" for d in self.dancers)
+        if busy:
+            return False
+        ends = [d for d in (self.row[0], self.row[-1]) if d is not self.dj]
+        if len(self.row) == CAST or len(self.row) == CAST - 1 and self.rng.random() < 0.4:
+            # Not the same one again, if somebody else can go.
+            d = self.rng.choice([d for d in ends if d.name != self._last_out[0]] or ends)
+            self._last_out = d.name, d.x
+            self.row.remove(d)
+            self._send_off(d, now)
+            return self._arrange(now)
+        return self._arrange(now, cross=True)
+
+    def _invite(self, now, name=None):
         way = self._way_in()
-        if not way or not self.bench:
+        away = [n for _, n in self.away]
+        strangers = [n for n in self.bench if n not in away]
+        if not way or not (name or strangers):
             return None
-        x, slot = way
-        d = Dancer(self.rng, self.bench.pop(0), x, slot, now)
+        x, place = way
+        name = name or strangers[0]
+        self.bench.remove(name)
+        d = Dancer(self.rng, name, x, place, now)
         d.shades = d.shades and not any(o.shades for o in self.dancers)
         self.dancers.append(d)
-        if slot == BOOTH:
-            self.dj, self._dj_since = d, self.pos
-            d.phones = d.name != "aider"
+        self.row.append(d)
+        self.row.sort(key=lambda o: o.x)
+        if not self.filling:
+            self._arrange(now)
+        elif len(self.row) == CAST:
+            self.filling = False
+            self._next_change = now + self.rng.uniform(*EVERY)
         # Somebody notices who comes through the door.
         near = [o for o in self.dancers if o is not d and o.state != "walk"]
         if near:
-            host = min(near, key=lambda o: abs(o.x - SLOTS[slot]))
+            host = min(near, key=lambda o: abs(o.x - place))
             host.greet_until = now + 2.6
             host.eyes_on, host.glance_until = d, now + 3.2
         return d
@@ -606,6 +664,20 @@ class Party:
             return
         if self._arrivals and now >= self._arrivals[0] and self._invite(now):
             self._arrivals.pop(0)
+        if self.dj is None and self.booth == 0 and now - self.began > 3:
+            self._new_dj()
+        music = g.period and g.playing(now)
+        tense = music and (g.breakdown or self.pos < self.party_until)
+        if self.away and now >= min(self.away)[0] and not tense and len(self.dancers) < CAST:
+            back = min(self.away)
+            # Mostly the same one returns. Sometimes a friend comes instead.
+            friend = self.rng.random() < 0.3
+            if self._invite(now, None if friend else back[1]):
+                self.away.remove(back)
+                self._next_change = max(self._next_change, now + 14)    # settle first
+        elif music and not tense and not self.filling and now >= self._next_change:
+            moved = self._change_places(now)
+            self._next_change = now + (self.rng.uniform(*EVERY) if moved else 3)
         if not (g.period and g.playing(now)) or self.pos < max(
                 self._next_scene, self.party_until):
             return
@@ -614,31 +686,20 @@ class Party:
         dancing = [d for d in self.dancers if d.state == "dance" and d is not self.dj]
         if not dancing:
             return
-        full = len(self.dancers) == CAST and not any(d.leaving for d in self.dancers)
-        if self.pos - self._dj_since > 200 and not g.breakdown and full:
-            # The DJ is done. The one by the door goes first, then two new
-            # ones come in, so nobody walks through anybody.
-            for d in self.dancers:
-                if d.slot >= BOOTH:
-                    self._send_off(d, now)
-            self._arrivals += [now + 1.5, now + 4]
+        if self.pos - self._dj_since > 200 and not tense and self.dj:
+            self._last_dj, self.dj = self.dj, None  # the booth sinks, somebody else is next
             return
         if self.pos >= self._next_gag and not g.breakdown:
             self._next_gag = self.pos + self.rng.uniform(36, 60)
             self._start_gag(dancing, now)
             return
         scene = self.rng.choices(
-            ("swap", "visor", "wave", "trick", "talk", "dance"),
-            (1.5, 2, 0 if calm else 2, 1, 4, 1))[0]
+            ("visor", "wave", "trick", "talk", "dance"),
+            (2, 0 if calm else 2, 1, 4, 2))[0]
         d = self.rng.choice(dancing)
         if scene == "dance":
             return                  # nothing beats just dancing
-        if scene == "swap" and full and not g.breakdown:
-            # Only from the places by the doors. The others would have to push.
-            d = self.rng.choice([d for d in self.dancers if d.slot in (0, len(SLOTS) - 1)])
-            self._send_off(d, now)
-            self._arrivals.append(now + 1.2)
-        elif scene == "visor":
+        if scene == "visor":
             d.visor = self.rng.choice(("levels", "scope", "bits"))
             d.visor_until = self.pos + 8
         elif scene == "wave":
@@ -648,6 +709,16 @@ class Party:
         elif scene == "trick":
             d.shades = not d.shades and not any(o.shades for o in self.dancers)
             d.grin_until = now + 2
+
+    def _new_dj(self):
+        """The booth rises in front of somebody else."""
+        able = [d for d in self.row if d.state != "walk" and not d.gag and
+                d is not self._last_dj]
+        if len(able) < 2:
+            return
+        self.dj = self.rng.choice(able)
+        self.dj.phones = self.dj.name != "aider"
+        self.booth_at, self._dj_since = self.dj.x, self.pos
 
     def _talk(self, d, dancing):
         """Somebody says something clever. Sometimes a neighbor answers."""
@@ -675,7 +746,7 @@ class Party:
             return
         cast = [self.rng.choice(dancing)]
         if gag == "five":
-            pairs = [(a, b) for a in dancing for b in dancing if 0 < b.x - a.x < 90]
+            pairs = [(a, b) for a in dancing for b in dancing if 0 < b.x - a.x < 110]
             if pairs:
                 cast = list(self.rng.choice(pairs))
                 cast[0].buddy, cast[1].buddy = cast[1], cast[0]
@@ -684,7 +755,6 @@ class Party:
         for d in cast:
             d.gag, d.gag_from, d.visor = gag, start, ""
         if gag == "five":
-            cast[0].quip = ("nice!", start + 5, start + 8)
             return
         # The neighbors can't help but look.
         d = cast[0]
@@ -767,7 +837,7 @@ class Party:
         return pose if step in moves.ACTED else pose._replace(eyes="", mouth="")
 
     def _walk(self, d, now, dt):
-        goal = SLOTS[d.slot]
+        goal = d.place
         if d.leaving:
             goal = -OFF - 6 if d.x < stage.WIDTH/2 else stage.WIDTH + OFF + 6
         way = goal - d.x
@@ -780,6 +850,7 @@ class Party:
             speed *= min(1, 0.25 + abs(way) / 30)
         d.x += math.copysign(min(abs(way), speed * dt), way)
         if abs(goal - d.x) < 0.5 and not d.leaving:
+            d.x = float(goal)
             first, d.arrived = not d.arrived, True
             if d.found and not first:
                 d.state, d.changed, d.last = "dance", self.pos, None
@@ -807,7 +878,7 @@ class Party:
                 other.reply = (math.floor(self.pos) + 2, d)     # a beat to notice
         turn = 0.0
         if d.state == "walk":
-            goal = SLOTS[d.slot] if not d.leaving else (
+            goal = d.place if not d.leaving else (
                 -OFF if d.x < stage.WIDTH/2 else stage.WIDTH + OFF)
             turn = math.copysign(0.8, goal - d.x)
         if d.eyes_on is not None:
@@ -1054,17 +1125,15 @@ class Party:
         self._paint_confetti(dt)
         # Whoever walks passes behind the others.
         for d in sorted(self.dancers, key=lambda d: (d.state != "walk", bool(d.gag))):
-            if d is not self.dj or d.state == "walk":
-                self._paint_dancer(d, now)
-            else:
-                self._paint_dancer(d, now, hands=False)
+            self._paint_dancer(d, now, hands=d is not self.dj or d.leaving)
         self._paint_words(now)
-        here = self.dj is not None and self.dj.state != "walk" and self.leaving_at is None
-        self.booth = max(0.0, min(1.0, self.booth + (dt if here or (
-            self.dj and self.booth > 0 and self.leaving_at is None) else -dt) * 2.5))
+        here = self.dj is not None and not self.dj.leaving
+        if here:
+            self.booth_at = self.dj.x
+        self.booth = max(0.0, min(1.0, self.booth + (dt if here else -dt) * 2.5))
         if self.booth > 0:
             self._paint_booth(now)
-        if self.dj is not None and self.dj.state != "walk":
+        if here:
             self._paint_hands(self.dj, self._pose(self.dj, now), self.dj.x, now)
         if self.ball:
             x, y = self._ball_at()
@@ -1109,7 +1178,7 @@ class Party:
             self.wall.pop()
         rows = [0] * 8
         for k in range(4, stage.WIDTH, 8):
-            level = self.wall[abs(k - SLOTS[BOOTH]) // 8] * fade
+            level = self.wall[int(abs(k - self.booth_at)) // 8] * fade
             for r in range(min(8, int(level * 7.5))):
                 rows[r] |= 1 << stage.TOTAL - stage.MARGIN - 1 - k
         for r, bits in enumerate(rows):
@@ -1365,7 +1434,7 @@ class Party:
     def _paint_booth(self, now):
         """Two decks and a mixer. The front panel is the live spectrum."""
         st, bar = self.stage, self.stage.bar
-        x, y = SLOTS[BOOTH], 48 + round(20 * (1 - moves.smooth(self.booth)))
+        x, y = self.booth_at, 48 + round(20 * (1 - moves.smooth(self.booth)))
         bar(x - 47, y - 1, 95, 18, False)
         for side in (-1, 1):
             cx = x + side*27

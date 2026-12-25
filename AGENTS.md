@@ -709,9 +709,10 @@ transform cost several-fold (this mistake was made twice).
 - The user asked for this balance: a full floor of six, few walks, one gag
   at a time about every half a minute, most of the attention on moving to
   the music. Silence means anticipation.
-- Nobody walks over anybody. Each door fills its deepest free place first
-  and waits for a clear doorway. Only the places by the doors change hands.
-  A new DJ comes in after the old one and the neighbor by the door left.
+- Nobody walks over anybody. `Party.row` keeps the order from left to right,
+  only its ends may leave, and newcomers join at an end while `_arrange`
+  makes room. The booth follows the DJ. One change about every 30 s is what
+  the user asked for. Shouting "wow" and "nice!" was rejected.
 - Heads are rigid. The user rejected tilted and sheared heads, so `Stage.put`
   cannot bend a sprite. Express with eyes, mouth, hands, gadgets, sliding
   (`shift`) and the telescope (`neck`).

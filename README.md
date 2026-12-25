@@ -248,8 +248,8 @@ appears on their faces and they start to dance, small nods first.
   up the glasses, a Vulcan salute, the Robot, a piston neck, air drums. The
   energy of the track decides which. Music without a beat makes them float.
 - They glance at each other, answer glances and wave at newcomers. One of
-  them runs the decks. Now and then somebody by the door leaves and
-  another one comes in.
+  them runs the decks. Every half a minute or so somebody takes a break for
+  10 to 30 seconds. The others spread out and make room again later.
 - They talk like geeks. One says `ping`, a neighbor answers `pong` on the
   next kick.
 - Every half a minute or so something happens: a d20 flies over both screens
