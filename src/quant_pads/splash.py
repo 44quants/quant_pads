@@ -91,7 +91,7 @@ def _digits(c, f, left, right):
                 c.fill_rect(x + 2, y, 1, 6)
 
 
-def _agent(c, x, y, f, online):
+def _agent(c, x, y, f, online, answer):
     """One agent's tile: asleep, then online and working, then done."""
     fill = c.fill_rect
     c.frame_rect(x, y, 35, 30)
@@ -103,7 +103,7 @@ def _agent(c, x, y, f, online):
         ex = x + 17 + side*5
         if not awake:
             fill(ex - 2, y + 13, 5, 1)
-        elif f >= SLAM:
+        elif f >= answer:
             for i in range(-3, 4):
                 fill(ex + i, y + 11 + abs(i)*2//3, 1, 2)
         else:
@@ -112,7 +112,7 @@ def _agent(c, x, y, f, online):
     done = min(1, max(0, (f - online) / (SLAM - online)))
     fill(x + 3, y + 24, 29, 1)
     fill(x + 3, y + 23, round(29*done), 4)
-    if 0 <= f - online < 0.8:
+    if 0 <= f - online < 0.8 or 0 <= f - answer < 0.8:
         _invert(c, x, y, 35, 30)
 
 
@@ -161,7 +161,7 @@ _TILES = (
     (2,    ((184, 1, 71, 62), (255, 1, 0, 62), (255, 63, 0, 0))),
     (4.5,  ((184, 1, 35, 62), (220, 1, 35, 62), (220, 63, 35, 0))),
     (7,    ((184, 1, 35, 62), (220, 1, 35, 30), (220, 32, 35, 31))),
-    (10,   ((220, 1, 35, 30), (184, 32, 71, 31), (184, 1, 35, 30))),
+    (10,   ((184, 1, 35, 30), (220, 1, 35, 30), (184, 32, 71, 31))),
 )
 
 
@@ -177,12 +177,13 @@ def _tiles(f):
 
 def _control(c, f):
     # The robot wakes four agents on its left, tiles the desktop on its
-    # right, then hits ENTER and everything answers at once.
+    # right, then hits ENTER and everything answers.
     fill = c.fill_rect
     online = (2.5, 4, 5.5, 7)
     for i, beat in enumerate(online):
-        _agent(c, 1 + i%2*36, 1 + i//2*32, f, beat)
-    focus = 0 if f < 4.5 else 1 if f < 7 else 2 if f < 10 else 1
+        # The pulse reaches the inner column first.
+        _agent(c, 1 + i%2*36, 1 + i//2*32, f, beat, SLAM + (1.6, 0.8)[i%2])
+    focus = 0 if f < 4.5 else 1 if f < 7 else 2
     tiles = _tiles(f)
     for i in sorted(range(3), key=lambda i: i == focus):
         _window(c, tiles[i], f, 4*i, i == focus)
@@ -194,18 +195,6 @@ def _control(c, f):
             if live:
                 fill(x, y, 17, 1)
                 fill(x + int(f*7 + 5*i) % 14, y - 1, 4, 3)
-
-    # ENTER tears a few scanlines. The robot is drawn later because a torn
-    # smile looks angry.
-    wave = f - SLAM
-    if 0 <= wave < 1.2:
-        for row in range(64):
-            shift = (0, 5, 0, -7, 3, 0, -4, 0)[(row//5 + int(f*2.4)) % 8]
-            i = row * lcd.ROW_BYTES
-            bits = int.from_bytes(c.buf[i:i + lcd.ROW_BYTES], "big")
-            bits = bits >> shift if shift >= 0 else bits << -shift
-            c.buf[i:i + lcd.ROW_BYTES] = (
-                bits & (1 << lcd.WIDTH) - 1).to_bytes(lcd.ROW_BYTES, "big")
 
     if f < SLAM:
         robot.draw(c, "active", 1 + f/10, "binary", f/BEATS, 0, offset=82)
@@ -223,11 +212,11 @@ def _control(c, f):
         for x in (128 - edge, 126 + edge):
             fill(x, 0, 2, 64)
 
-    # ENTER sends an inverted wave outwards.
-    if 0 <= wave < 2.6:
-        near = 36 + round(wave * 46)
-        for x in (128 - near - 16, 128 + near):
-            _invert(c, x, 0, 16, 64)
+    # ENTER sends a pulse outwards, the same line that opened the screen.
+    near = 40 + round((f - SLAM) * 46)
+    if near >= 40:
+        for x in (128 - near, 126 + near):
+            fill(x, 0, 2, 64)
 
 
 def _audio(c, f):

@@ -65,9 +65,9 @@ Text, delivery to the panels and the visual style. Read before changing
   a real Git operation. Keep hearts off both screens and pads, including
   negative space in game icons.
 - The Control splash tells one story in 1.5 s: rain opens from the middle,
-  the robot wakes four agents and tiles three windows, then ENTER answers
-  everywhere and the sunglasses land. The glitch must skip the robot,
-  because torn smiling eyes read as an angry face.
+  the robot wakes four agents and tiles three windows, then ENTER sends a
+  pulse, the agents smile and the sunglasses land. No glitch effects: torn
+  scanlines were tried and the user read them as a display bug.
 - The idle robot sits between controls 5 and 6 on the right LCD, over
   pad column 2. The jog, transport (including REC), groups and the whole
   SCENE–MUTE strip are to its left. Display buttons are above the eyes.
