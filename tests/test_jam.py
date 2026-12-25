@@ -1150,6 +1150,19 @@ def pump_render(eng):
             eng._ready.append((buf, vel, pad, group, pan, gain, when))
 
 
+class StreamDeathTest(unittest.TestCase):
+    def test_the_log_says_why_pw_cat_died(self):
+        eng = engine.Engine()
+        with mock.patch.object(engine, "_PW_CAT",
+                               ["sh", "-c", "echo 'stream error: no target' >&2; exit 3"]):
+            eng._open_stream()
+        self.addCleanup(eng._close_stream)
+        eng._proc.wait(5)
+        self.assertEqual(eng._last_words(), "exit 3: stream error: no target")
+        eng._close_stream()
+        self.assertEqual(eng._last_words(), "not running")
+
+
 class EngineLogicTest(unittest.TestCase):
     @mock.patch.object(engine.time, "monotonic", return_value=100.0)
     def test_jam_uses_first_available_frame_games_keep_lookahead(self, clock):

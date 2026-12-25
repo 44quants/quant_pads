@@ -296,3 +296,6 @@ transform cost several-fold (this mistake was made twice).
   edits stay per physical pad.
 - Check active PipeWire errors with `pw-top -b -n 3`. The first sample
   can show C with rate and quantum zero even during healthy playback.
+- pw-cat has died now and then for an unknown reason, 7 times in a week in
+  December 2026. The stream is back in 0.2 s. The log line carries the exit
+  status and pw-cat's last words, so read them before guessing.

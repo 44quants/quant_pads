@@ -16,6 +16,7 @@ import fcntl
 import os
 import struct
 import subprocess
+import tempfile
 import termios
 import threading
 import time
@@ -82,6 +83,7 @@ class Engine:
             self._rec_last = [0.0]
         self._render_wake = threading.Event()
         self._frame = 0               # absolute frames mixed so far
+        self._errors = None
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self._rthread: threading.Thread | None = None
@@ -97,9 +99,11 @@ class Engine:
     def _open_stream(self) -> bool:
         """pw-cat process only — the mix thread is start()'s job."""
         try:
+            # A file, not a pipe: nobody reads it unless pw-cat dies.
+            self._errors = tempfile.TemporaryFile()
             self._proc = subprocess.Popen(
                 _PW_CAT, stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                stdout=subprocess.DEVNULL, stderr=self._errors)
             assert self._proc.stdin is not None
             self._proc.stdin.write(_wav_header())
             self._proc.stdin.flush()
@@ -152,6 +156,9 @@ class Engine:
 
     def _close_stream(self) -> None:
         proc, self._proc = self._proc, None
+        if self._errors is not None:
+            self._errors.close()            # pw-cat holds its own copy
+            self._errors = None
         if proc is None:
             return
         try:
@@ -275,13 +282,25 @@ class Engine:
         second mix thread here would double-write the stream."""
         if self._stop.is_set():
             return False
-        print("jam engine: pw-cat died — restarting", flush=True)
+        print(f"jam engine: pw-cat died ({self._last_words()}) — restarting",
+              flush=True)
         self._close_stream()
         # PipeWire may take a while to come back. Keep trying, or Jam
         # would stay silent until the next mode change.
         if self._stop.wait(0.2):
             return False
         return self._open_stream()
+
+    def _last_words(self) -> str:
+        """Exit status (negative: the signal) and the end of its stderr."""
+        if self._proc is None:
+            return "not running"
+        try:
+            self._errors.seek(max(0, self._errors.seek(0, 2) - 200))
+            said = " ".join(self._errors.read().decode(errors="replace").split())
+        except (OSError, ValueError, AttributeError):
+            said = ""
+        return f"exit {self._proc.returncode}" + (f": {said}" if said else "")
 
     def _write_block(self) -> None:
         mix = self._mix_block()
