@@ -79,4 +79,5 @@ Text, delivery to the panels and the visual style. Read before changing
 - Agents differ only by headgear, ears, helmet corners and lines, all in
   personas.py. Eyes, gestures and gaze stay shared so behavior is equal.
   Ten rows above the helmet and 42 px either side of center is the limit.
-  Captions hold 17 cells. The splash, power and Games robots stay generic.
+  Captions hold 17 cells, session names two rows of them. The names tell two
+  Claudes apart, so they come first after a workspace switch. The splash, power and Games robots stay generic.

@@ -264,8 +264,9 @@ WORK_LINES = (
 
 
 def caption(c, names, mode, gesture, t, font, small,
-            agent="", current=-1, elapsed=None):
-    """Use spare rows for a caption only on single-agent workspaces."""
+            agent="", current=-1, elapsed=None, says=()):
+    """Use spare rows for a caption only on single-agent workspaces. `says`
+    are up to two rows shown instead of the usual lines."""
     x = 99
     width = lcd.WIDTH - x - 3
     if len(names) > 1:
@@ -296,6 +297,12 @@ def caption(c, names, mode, gesture, t, font, small,
         c.fill_rect(left, mid, tx - 4 - left, 1)
         c.fill_rect(tx + tw + 4, mid, right - tx - tw - 4, 1)
         c.text(tx, 6, timer, small)
+    if says:
+        # One row sits where the usual lines do, two fill the space around it.
+        rows = (54,) if len(says) == 1 else (48, 58)
+        for mid, row in zip(rows, says):
+            c.text(x, mid - small.height//2, row, small)
+        return
     persona = personas.PERSONAS.get(agent)
     if mode == "active":
         lines = persona.work if persona else WORK_LINES

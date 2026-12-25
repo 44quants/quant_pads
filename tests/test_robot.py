@@ -140,6 +140,7 @@ class RobotTest(unittest.TestCase):
         a.font_s = SimpleNamespace(width=8, height=8)
         a.font = SimpleNamespace(width=8, height=16)
         a.ws_agents = {4: {"codex"}}
+        a._identities, a._titles = {}, {}
         a._relief_until = {4: 14}
         a.ws_work = {4: activity.Span(2, 13)}
         a.draw_robot = Mock(return_value="")

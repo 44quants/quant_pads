@@ -117,6 +117,9 @@ focus. While you dictate, `REC` and the time are shown there.
   for Devin. Cursor, Aider, Amp, Goose, Ollama, ChatGPT, Perplexity,
   Copilot and Grok have theirs too. Any other agent gets the original
   robot. The rotating captions are just for fun.
+  When you switch to a workspace, the caption first says what each agent
+  is working on: the name of its session, or the project folder while it
+  has none. This covers Claude Code, Codex, OpenCode and Devin.
   A single agent gets a status, name and caption, with a timer next to
   WORKING. The final time stays up for a moment on READY. Pauses of up to
   five seconds count as the same stretch of work. Claude Code, Codex,

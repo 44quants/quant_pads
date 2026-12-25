@@ -60,7 +60,7 @@ import time
 import tomllib
 import traceback
 
-from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, splash, stats, ui, usage
+from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, sessions, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -336,6 +336,7 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _led_mode = "control"
     _jam = None
+    _intro = (None, 0.0, 0.0)        # what it introduces, start, last frame
     _notice = ("", 0.0)              # short message on the right LCD, end time
     _dictation = False
     _poweroff_at = 0.0               # when the power-off question came up
@@ -359,6 +360,8 @@ class App:
         self.ws_state: dict[int, str] = {}
         self._codex = activity.CodexTurns()
         self._claude = activity.ClaudeTurns()
+        self._titles: dict[int, str] = {}         # agent pid -> session name
+        self._titles_at = 0.0
         self._activity = {}
         self._identities = {}
         self._browser_media = False
@@ -1382,6 +1385,28 @@ class App:
                               term_pids=terminals)
         self._poll_agents(cpu, time.time(), time.monotonic())
         self.sys_sample = self.sys.sample()
+        now = clock.now()
+        if now - self._titles_at > 2.0:
+            self._titles_at = now
+            jobs.submit("titles", "session names", self._read_titles)
+
+    def _read_titles(self) -> None:
+        agents = set().union(*self._identities.values())
+        self._titles = {pid: sessions.title(pid, name, OPENCODE_DB, DEVIN_DIR)
+                        for pid, name in agents
+                        if name in self.cfg["agent_comms"]}
+
+    def _introduce(self, ws: int, t: float):
+        """The session names of a workspace, right after switching to it."""
+        items = [(name, self._titles[pid])
+                 for pid, name in sorted(self._identities.get(ws, ()))
+                 if self._titles.get(pid)]
+        key, start, seen = self._intro
+        # A new name starts over, and so does coming back from another mode.
+        if key != (ws, items) or t - seen > 1.0:
+            key, start = (ws, items), t
+        self._intro = key, start, t
+        return sessions.intro(items, t - start)
 
     def _poll_agents(self, cpu, now, mono):
         cfg, meter = self.cfg, self.meter
@@ -1918,11 +1943,15 @@ class App:
             # A shared workspace gives each agent's robot a few seconds.
             current = int(t // AGENT_TURN_SECS) % len(agents)
             agent = agents[current]
+            says = ()
+            if intro := self._introduce(ws, t):
+                agent, says = intro
+                agents, current = [agent], 0
             gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain), agent)
             names = [self._agent_name(a) for a in agents]
             span = self.ws_work.get(ws) if mode != "idle" else None
             robot.caption(c, names, mode, gesture, t, self.font, f, agent, current,
-                          span.elapsed(t) if span else None)
+                          span.elapsed(t) if span else None, says)
         else:
             labels, seen = [], set()
             for cl in sorted(

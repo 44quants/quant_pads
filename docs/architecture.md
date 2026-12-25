@@ -19,6 +19,7 @@ Everything is in `src/quant_pads/`.
 | **Control** | |
 | `usage.py` | CPU, I/O and terminal traffic per window's process tree |
 | `activity.py` | agent signals, debouncing and the work timer |
+| `sessions.py` | names of the agents' sessions |
 | `stats.py` | CPU, RAM, GPU, network and disk |
 | `dashboard.py` | the system stats screen |
 | **Screens** | |

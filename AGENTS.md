@@ -18,7 +18,7 @@ bug. Much of the code looks odd for a reason that only the notes explain.
 
 | Changing | Read |
 |---|---|
-| `app.py` `hypr.py` `activity.py` `usage.py` `jobs.py` `clock.py` `knobs.py` `maschine.py` | [control.md](docs/notes/control.md) |
+| `app.py` `hypr.py` `activity.py` `sessions.py` `usage.py` `jobs.py` `clock.py` `knobs.py` `maschine.py` | [control.md](docs/notes/control.md) |
 | `audio.py` `eq.py` `mpris.py` `spectrum.py` | [audio.md](docs/notes/audio.md) |
 | `jam.py` `engine.py` `synth.py` `kits.py` | [jam.md](docs/notes/jam.md) |
 | `games/` | [games.md](docs/notes/games.md) |
