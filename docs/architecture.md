@@ -21,6 +21,8 @@ Everything is in `src/quant_pads/`.
 | `activity.py` | agent signals, debouncing and the work timer |
 | `sessions.py` | names of the agents' sessions |
 | `stats.py` | CPU, RAM, GPU, network and disk |
+| `apps.py` | a workspace on a display button: capture, launch with its layout, edits to `buttons.toml` |
+| `assign.py` | the naming dialog after a two-second hold |
 | `dashboard.py` | the system stats screen |
 | **Screens** | |
 | `lcd.py` | 1-bit canvas, console font loading, block letters |
@@ -61,7 +63,7 @@ sources are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | HID reader | calls `on_pad`, `on_pad_pressure`, `on_button`, `on_encoder` | block. Reports arrive about 750 times a second |
 | main loop, `App._frame()` | polls Hyprland, updates LEDs, draws the LCDs | start a process |
 | mode worker | `enter()` and `exit()` of the modes, which can take a second | replay skipped modes |
-| job lanes | volume, media, seeking, dictation status, EQ gains. One thread per lane, in order | |
+| job lanes | volume, media, seeking, dictation status, EQ gains, capturing and opening apps. One thread per lane, in order | |
 | Hyprland events | wakes the main loop when the focus changes | |
 | suspend watch | puts the unit to sleep with the machine | |
 | spectrum capture | Audio mode only | |

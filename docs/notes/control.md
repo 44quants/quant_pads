@@ -85,6 +85,26 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - The clock panel is the one place that shows `time.time()`. `clock.now()`
   ignores NTP corrections, so it would display a wrong time after boot.
 
+## Apps on a display button (tried on Hyprland 0.57, 2026-12)
+
+- A dwindle layout is a tree of straight cuts, so the window places alone are
+  enough to rebuild it: focus a window, `preselect` a side, open the next one,
+  then `window.resize` with an address and an exact size. Resize right after
+  each split, later it moves the wrong one. Eight random layouts with up to
+  five windows came back within 1 px, also floating and on a scaled monitor.
+- Exec rules can't place these apps. They go through `uwsm-app` or a running
+  browser, so the window belongs to another process. Wait for a new address.
+- A window floated by hand opens tiled the next time. Don't wait for a
+  floating one.
+- Chromium leaves the port out of an app window's class. All local tools are
+  `chrome-127.0.0.1__-default`, and only the title tells them apart.
+- Agents start through an interactive shell. PATH and aliases come from
+  `.bashrc`, and the compositor doesn't have them.
+- To test windows without touching the desktop, run Hyprland inside a headless
+  sway (`WLR_BACKENDS=headless`) with its own `XDG_RUNTIME_DIR`. Hyprland needs
+  a newer `xdg_wm_base` than sway 1.x offers, so a small proxy has to raise the
+  announced version from 5 to 6.
+
 ## Dictation (voxtype)
 
 - Backend caps takes at `max_duration_secs = 60` — recording can end

@@ -60,7 +60,7 @@ import time
 import tomllib
 import traceback
 
-from . import activity, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, sessions, splash, stats, ui, usage
+from . import activity, apps, assign, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, sessions, splash, stats, ui, usage
 
 try:
     from . import jam
@@ -206,21 +206,18 @@ AGENT_NAMES = {
     "perplexity": "Perplexity", "copilot": "Copilot", "grok": "Grok",
 }
 
-# chromium-based browsers class '--app=URL' windows as <browser>-<host>
-_WEBAPP_PREFIXES = ("chrome-", "chromium-", "brave-", "vivaldi-",
-                    "microsoft-edge-", "helium-")
 
 
 def _is_browser_klass(klass: str, browser_classes) -> bool:
     """Real browser windows and '--app' web windows (chrome-<host>)."""
-    return klass in browser_classes or klass.startswith(_WEBAPP_PREFIXES)
+    return klass in browser_classes or klass.startswith(apps.WEB_PREFIXES)
 
 
 def _webapp_agent(klass: str, hosts) -> str | None:
     """Agent behind a browser --app window: the class encodes the site's
     host, so a chat titled 'Codex Pricing and Access' can't fake Codex —
     the window IS gemini.google."""
-    for pre in _WEBAPP_PREFIXES:
+    for pre in apps.WEB_PREFIXES:
         if klass.startswith(pre):
             host = klass[len(pre):]
             return next((a for h, a in hosts.items() if h in host), None)
@@ -284,16 +281,7 @@ def _button_table(specs: dict) -> dict:
     """Keep usable buttons. One bad port must not take the pads down."""
     table = {}
     for name, spec in specs.items():
-        problem = None
-        if not isinstance(spec, dict):
-            problem = "not a table"
-        elif "port" in spec and not (type(spec["port"]) is int
-                                     and 0 < spec["port"] < 65536):
-            problem = "port must be 1-65535"
-        elif type(spec.get("wait_s", 20)) not in (int, float):
-            problem = "wait_s must be a number"
-        elif any(not isinstance(spec.get(k, ""), str) for k in ("run", "open", "serve")):
-            problem = "commands must be text"
+        problem = apps.problem(spec)
         if problem:
             print(f"buttons.toml: {name}: {problem}", file=sys.stderr, flush=True)
         else:
@@ -341,6 +329,8 @@ class App:
     _notice = ("", 0.0)              # short message on the right LCD, end time
     _dictation = False
     _poweroff_at = 0.0               # when the power-off question came up
+    _btn_held = None                 # (display button, press start)
+    _assign = None                   # open naming dialog of a button
     _slept_at = (0.0, 0.0)           # awake and suspended seconds at sleep
 
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
@@ -804,6 +794,7 @@ class App:
         self._splash_until = clock.now() + splash.DURATION
         self._screen_hash = [None, None]
         self._notice, self._poweroff_at = ("", 0.0), 0.0
+        self._btn_held = self._assign = None
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
@@ -881,6 +872,21 @@ class App:
             return
         if self._mode == "audio":
             self._audio.on_button(name, down)
+            return
+        if self._assign is not None and (
+                name in ("main", "erase", "enter") or name.startswith("display")):
+            if name == "main":      # a push twists the wheel, keep the letter
+                self._jog_mute_until = clock.now() + (1.0 if down else 0.15)
+            if down:
+                self._assign_button(name)
+            return
+        if name.startswith("display"):
+            # Launch on release, a hold assigns the button instead.
+            held, now = self._btn_held, clock.now()
+            self._btn_held = (name, now) if down else None
+            if not down and held and held[0] == name \
+                    and now - held[1] < assign.SHOW_SECS:
+                self._display_button(name)
             return
         if name == "main":
             # jog click: close on release, but only if the wheel stayed
@@ -967,9 +973,6 @@ class App:
                 hypr.toggle_fullscreen()
             except Exception as e:
                 print(f"fullscreen failed: {e}", file=sys.stderr, flush=True)
-            return
-        if name.startswith("display"):
-            self._display_button(name)
             return
         if not name.startswith("group_"):
             print(f"button {name}", file=sys.stderr, flush=True)
@@ -1080,9 +1083,16 @@ class App:
         spec = self._buttons().get(name)
         if not isinstance(spec, dict):
             print(f"button {name}: unbound", file=sys.stderr, flush=True)
-            self._say(f"Button {name[-1]} not set")
+            self._say("Hold 2s to assign")
             return
         self._btn_flash[name] = clock.now() + 0.4
+        if "apps" in spec:
+            if name in self._btn_starting:
+                self._say("Still opening")
+                return
+            self._btn_starting.add(name)
+            jobs.submit("apps", name, lambda: self._open_apps(name, spec["apps"]))
+            return
         run, open_cmd = spec.get("run"), spec.get("open")
         port, serve = spec.get("port"), spec.get("serve")
         wait = float(spec.get("wait_s", 20))
@@ -1110,6 +1120,80 @@ class App:
                 hypr.exec_cmd(open_cmd)
         except Exception as e:
             print(f"button {name} failed: {e}", file=sys.stderr, flush=True)
+
+    def _open_apps(self, name: str, specs: list) -> None:
+        try:
+            apps.Launcher(specs, self._port_up, self.stop).run()
+        except Exception as e:
+            print(f"button {name} failed: {e}", file=sys.stderr, flush=True)
+            self._say("Can't open it all")
+        finally:
+            self._btn_starting.discard(name)
+
+    def _watch_hold(self, now: float) -> None:
+        """A display button held for two seconds takes over this workspace."""
+        if self._assign is not None and self._assign.expired(now):
+            self._assign = None
+            self._say("Nothing saved")
+        held = self._btn_held
+        if held and now - held[1] >= assign.HOLD_SECS:
+            self._btn_held = None
+            jobs.submit("apps", "capture", lambda: self._capture(held[0]))
+
+    def _capture(self, name: str) -> None:
+        specs = self._buttons()
+        try:
+            found, skipped = apps.Finder(specs, self.cfg).look(hypr.poll())
+        except (OSError, ValueError) as e:
+            print(f"capture failed: {e}", file=sys.stderr, flush=True)
+            self._say("Can't read windows")
+            return
+        old = specs.get(name, {})
+        if found:
+            # A second go at the same button most likely keeps its name.
+            label = old.get("label") if "apps" in old else None
+            dialog = assign.Assign(name[-1], [(f.name, f.detail) for f in found], skipped,
+                                   str(label or apps.suggest(found)).upper())
+        elif skipped:
+            self._say("Can't save these")
+            return
+        elif "apps" in old:
+            dialog = assign.Assign(name[-1], [], before="before" in old)
+        else:
+            self._say("No apps to save")
+            return
+        dialog.specs = [f.spec for f in found]
+        if self._mode == "control" and not self._screens_off:
+            self._jog_dir = 0
+            self._assign = dialog
+            self._wake.set()
+
+    def _assign_button(self, name: str) -> None:
+        """A button while the dialog is open. Saving is a job, it writes a file."""
+        dialog = self._assign
+        answer = dialog.button_down(name)
+        if answer is None:
+            return
+        self._assign = None
+        self._jog_mute_until = clock.now() + 0.15
+        if answer == "cancel":
+            self._say("Nothing saved")
+            return
+        key, label = f"display{dialog.button}", dialog.name.strip()
+
+        def save():
+            try:
+                apps.save(BUTTONS_PATH, lambda text: apps.remove(text, key)
+                          if dialog.removing else
+                          apps.assign(text, key, label, dialog.specs))
+            except Exception as e:
+                print(f"buttons.toml: {key}: {e}", file=sys.stderr, flush=True)
+                self._say("Can't save, see log")
+                return
+            what = "cleared" if dialog.removing else "saved"
+            print(f"buttons.toml: {key} {what}", file=sys.stderr, flush=True)
+            self._say(f"Button {dialog.button} {what}")
+        jobs.submit("apps", "save", save)
 
     def _serve_then_open(self, name, port, open_cmd, wait) -> None:
         try:
@@ -1149,6 +1233,7 @@ class App:
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
                     self._pad_held.clear()
+                    self._btn_held = self._assign = None
                     if self._jam is not None:
                         self._jam.reset_input()
                     if self._dictation:
@@ -1198,6 +1283,11 @@ class App:
             return
         if idx == 0:
             now = clock.now()
+            if self._assign is not None:
+                if now >= self._jog_mute_until:
+                    self._assign.turn(delta)
+                    self._wake.set()
+                return
             if self._jog_down:
                 self._jog_dirty = True      # twist during press -> not a click
                 return
@@ -1919,7 +2009,12 @@ class App:
         for i in range(1, 9):
             name = f"display{i}"
             spec = self._button_specs.get(name) or {}
-            if now < self._btn_flash.get(name, 0.0):
+            if self._assign is not None:
+                mine = name[-1] == self._assign.button and int(now * 3) % 2
+                self.dev.set_button_led(
+                    name, 100 if mine else 35 if self._assign.lit(name) else 0)
+            elif now < self._btn_flash.get(name, 0.0) \
+                    or self._btn_held and self._btn_held[0] == name:
                 self.dev.set_button_led(name, 60)
             elif name in self._btn_starting:
                 self.dev.set_button_led(
@@ -2064,7 +2159,7 @@ class App:
             (y0 + 1, "Tap  WS", "PLAY  Music"),
             (y0 + 10, "2x   Term", "16    Dictate"),
             (y0 + 19, "Hold Web", "16x2  Enter"),
-            (y0 + 28, "", "STEP  Modes"),
+            (y0 + 28, "STEP Mode", "1-8 2s Assign"),
         ):
             c.text(38, y, a, f)
             c.text(134, y, b, f)
@@ -2151,10 +2246,18 @@ class App:
             self._games.draw_left(left, t)
             self._games.draw_right(right, t)
             self._draw_notice(right, t)
+        elif self._assign is not None:
+            dialog = self._assign       # the reader thread can close it
+            dialog.draw_left(left, self.font_s, t)
+            dialog.draw_right(right, self.font_s, self.font, t)
         else:
             self.draw_stats(left)
-            self.draw_right(right, t)
-            self._draw_notice(right, t)
+            held = self._btn_held
+            if held and t - held[1] >= assign.SHOW_SECS:
+                assign.draw_hold(right, self.font_s, self.font, held[0][-1], t - held[1])
+            else:
+                self.draw_right(right, t)
+                self._draw_notice(right, t)
         # hidraw acknowledges writes, not the pixels on the panel. Repeat
         # a settled frame once in case the last strip of a burst was lost.
         # Stagger the two safety repaints and never add traffic to animation.
@@ -2288,6 +2391,7 @@ class App:
         """An unplug loses release edges. Never replay a hold after reconnect."""
         self._pad_held.clear()
         self._last_pad_tap.clear()
+        self._btn_held = self._assign = None
         if self._jam is not None:
             self._jam.reset_input()
         self._jog_down = self._jog_dirty = False
@@ -2402,6 +2506,7 @@ class App:
         elif self._mode == "games":
             self._games.tick(now)
         self._pad_long_press()
+        self._watch_hold(now)
         if self._dictation and now - self._dict_check_at >= 0.8:
             jobs.submit("dictation", "dictation status",
                         lambda: self._watch_dictation(clock.now()))

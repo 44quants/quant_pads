@@ -234,7 +234,7 @@ class SplashPrecedenceTest(unittest.TestCase):
             _draw_notice=lambda r, t: None,
             _lcd_repaint_pending=[False, False],
             _screen_hash={0: None, 1: None}, _disp_at={0: 0.0, 1: 0.0},
-            _audio=None, _jam=None)
+            _audio=None, _jam=None, _assign=None, _btn_held=None)
         return st, calls
 
     def test_splash_beats_peek(self):

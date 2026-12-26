@@ -12,6 +12,9 @@
 #   serve  = "cmd"   server command, run only when `port` is down
 #   port   = N       TCP port marking the server as up
 #   wait_s = N       max seconds to wait for the port (default 20)
+#   apps   = [...]   several apps with their layout. Hold the button for two
+#                    seconds and the controller writes it, see
+#                    docs/configuration.md
 #
 # Press semantics:
 #   run set                      -> run it

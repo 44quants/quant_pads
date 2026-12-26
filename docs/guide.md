@@ -86,7 +86,7 @@ wheel does one thing per click.
 | Control | Action |
 |---|---|
 | group A-H | focus a monitor, ordered top left to bottom right. The LED takes the highest-priority color on that monitor |
-| display buttons 1-8 | your own commands, see [configuration](configuration.md#buttonstoml-display-buttons) |
+| display buttons 1-8 | your own commands or whole workspaces. Hold one for 2 s to [assign it](#a-workspace-on-a-button) |
 | PLAY | play or pause the active player. Green while a player exists, brighter while it plays |
 | REC | click to start dictating, click again to stop |
 | ENTER (nav cluster) | toggle fullscreen on the focused window |
@@ -97,6 +97,37 @@ wheel does one thing per click.
 | knob 2 | seek a YouTube video by 5 s per step. Only when its window is focused |
 | knob 6 | move the focused window to another monitor. The right LCD shows which |
 | knob 7 | move the focused window to another workspace slot. The right LCD shows which |
+
+### A workspace on a button
+
+Open the apps you want on one workspace, then hold a display button for two
+seconds. Let go earlier to cancel. The left LCD lists what was found, and the
+right one shows a keyboard:
+
+| Control | Action |
+|---|---|
+| jog wheel | turn to a letter, push to pick it. The first letter replaces the suggested name |
+| display buttons 5-8 | space, delete, cancel, save. The labels are right below them |
+| ERASE, ENTER | delete, save |
+
+A name has up to six characters and appears on the SHIFT screen. After a
+minute without input, or when you switch modes, nothing is saved.
+
+A press then opens everything on the workspace shown on the active monitor. If
+it is empty, the windows also get their old places and sizes. If something is
+already there, Hyprland arranges them as usual. If you leave the workspace while
+they open, the rest opens without a layout.
+
+| Window | What comes back |
+|---|---|
+| terminal | the same folder. An agent starts there as a new session, any other program that ran inside does not |
+| app | a new window, without the documents or tabs |
+| web app | the same site. If one of your buttons already knows its port, also its server and login |
+
+![Assigning a button: the hold, the keyboard, removing the apps](../examples/assign.png)
+
+Holding the button on an empty workspace offers to remove the apps. The command
+that was there before comes back.
 
 ### Screens
 

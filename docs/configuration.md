@@ -45,10 +45,43 @@ open = 'omarchy-launch-webapp "http://127.0.0.1:8401/?token=$(cat ~/.config/quan
 | `port` | TCP port that shows the server is up |
 | `wait_s` | how long to wait for the port after `serve` (default 20) |
 | `label` | caption on the SHIFT screen, up to 7 characters. Otherwise taken from the command |
+| `apps` | a list of apps to open together, see below |
 
 A press runs `run` if it is set. Otherwise it opens `open` when the port is
 up, or starts `serve` and opens once the port answers. The LED flashes on a
 press, blinks while a server starts and stays dim while its port is up.
+
+### Several apps on one button
+
+[Holding a button](guide.md#a-workspace-on-a-button) for two seconds writes
+this for you. You can also write or change it by hand:
+
+```toml
+[display2]
+label = "WORK"
+apps = [
+  { run = "omarchy-launch-terminal", dir = "/home/me/project", agent = "claude", place = [0, 0, 50, 100] },
+  { run = "uwsm-app -- google-chrome.desktop", place = [50, 0, 50, 100] },
+]
+
+[display2.before]          # what the button did until then
+run = "omarchy-launch-files"
+```
+
+An app has `run`, or `serve`, `port` and `open` like a button, and also:
+
+| Field | Meaning |
+|---|---|
+| `dir` | folder to start in |
+| `agent` | command to run in a terminal. Its shell stays open afterwards |
+| `place` | x, y, width and height in percent of the monitor. Used on an empty workspace, when every app has one |
+| `float` | `true` for a floating window |
+
+The controller changes only the section of the button you hold. The rest of the
+file, with its comments, stays as it is, and the last version is kept in
+`buttons.toml.bak`. When you remove the apps, `before` becomes the button again.
+A button written as `display2 = { ... }` can't be edited this way, so nothing is
+saved and the log says why.
 
 `audio_buttons.toml` has the same format, with only `run`, `open` and `label`.
 

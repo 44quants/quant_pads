@@ -118,6 +118,8 @@ class Monitor:
     focused: bool
     x: int = 0
     y: int = 0
+    w: int = 0            # size in the same scaled pixels as the windows
+    h: int = 0
     group: str = "?"        # group letter A..H in spatial order (set by poll)
 
 
@@ -130,6 +132,9 @@ class Client:
     title: str
     x: int = 0
     y: int = 0
+    w: int = 0
+    h: int = 0
+    floating: bool = False
 
 
 @dataclass
@@ -185,6 +190,9 @@ def poll() -> State:
     # group letters follow the physical layout, top-left to bottom-right
     monitors.sort(key=lambda m: (m.get("y", 0), m.get("x", 0)))
     for pos, m in enumerate(monitors):
+        size = [round(m.get(k, 0) / (m.get("scale") or 1)) for k in ("width", "height")]
+        if m.get("transform", 0) % 2:       # turned by 90 degrees
+            size.reverse()
         st.monitors.append(
             Monitor(
                 name=m["name"],
@@ -193,6 +201,8 @@ def poll() -> State:
                 focused=m.get("focused", False),
                 x=m.get("x", 0),
                 y=m.get("y", 0),
+                w=size[0],
+                h=size[1],
                 group=chr(ord("A") + pos),
             )
         )
@@ -216,6 +226,9 @@ def poll() -> State:
                 title=c.get("title") or "",
                 x=(c.get("at") or [0, 0])[0],
                 y=(c.get("at") or [0, 0])[1],
+                w=(c.get("size") or [0, 0])[0],
+                h=(c.get("size") or [0, 0])[1],
+                floating=bool(c.get("floating")),
             )
             st.clients.append(cli)
             # ws_id <= 0 is a special/scratchpad workspace: the jog can
@@ -290,6 +303,26 @@ def move_window_monitor(monitor_name: str) -> None:
         'hl.dispatch(hl.dsp.window.move({ monitor = '
         f'{json.dumps(monitor_name)} }}))'
     )
+
+
+def split_next(address: str, side: str) -> None:
+    """The next window opens on this side (l, r, u, d) of the given one."""
+    focus_window(address)
+    _repl(f'hl.dispatch(hl.dsp.layout("preselect {side}"))')
+
+
+def resize_window(address: str, w: int, h: int) -> None:
+    """Exact size. A tiled window moves the split next to it."""
+    _repl('hl.dispatch(hl.dsp.window.resize({ window = '
+          f'{json.dumps("address:" + address)}, x = {int(w)}, y = {int(h)} }}))')
+
+
+def float_window(address: str, x: int, y: int, w: int, h: int) -> None:
+    """Float a window at a place on the whole desktop."""
+    window = "window = " + json.dumps("address:" + address)
+    _repl(f'hl.dispatch(hl.dsp.window.float({{ {window}, action = "enable" }}))')
+    resize_window(address, w, h)
+    _repl(f"hl.dispatch(hl.dsp.window.move({{ {window}, x = {int(x)}, y = {int(y)} }}))")
 
 
 def exec_cmd(cmd: str) -> None:
