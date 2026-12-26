@@ -36,8 +36,8 @@ then deepseek stop).
 Left LCD shows system stats; right LCD shows an animated robot on
 agent workspaces, the workspace's app titles, or a clock on an empty one.
 
-CONTROL cycles Control -> Audio (audio.py) -> Jam (jam.py) -> Games
-(games/), SHIFT+CONTROL goes back.  See docs/guide.md.
+CONTROL opens this mode from anywhere.  STEP cycles Audio (audio.py) ->
+Jam (jam.py) -> Games (games/), SHIFT+STEP goes back.  See docs/guide.md.
 """
 
 from __future__ import annotations
@@ -123,7 +123,8 @@ DEFAULTS = {
 CONFIG_PATH = os.path.expanduser("~/.config/quant_pads/config.toml")
 BUTTONS_PATH = os.path.expanduser("~/.config/quant_pads/buttons.toml")
 MODES_PATH = os.path.expanduser("~/.config/quant_pads/modes.toml")
-MODE_ORDER = ("control", "audio", "jam", "games")  # CONTROL cycle
+MODE_ORDER = ("control", "audio", "jam", "games")  # STEP walks all but the first
+MODE_LED = 30             # CONTROL and STEP, the two mode keys
 STATE_PATH = os.path.join(
     os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
     "quant_pads", "brightness")
@@ -409,7 +410,7 @@ class App:
         dev.urgent_pads = self._urgent_pads
         self._games = games.GamesMode(dev, self.font_s, self.font)
         self._modes = self._enabled_modes()
-        self._splashes = splash.prepare()
+        self._splashes = splash.prepare(tuple(self._step_modes()))
         self._arrival = power.frames()
         self._farewell = power.frames(bye=True)
         self._boot_at = None
@@ -702,7 +703,7 @@ class App:
                   file=sys.stderr, flush=True)
 
     def _enabled_modes(self) -> list[str]:
-        """CONTROL-button cycle, filtered by modes.toml — plug & play:
+        """All modes, filtered by modes.toml — plug & play:
         a mode set false is as if it doesn't exist. Missing file/keys
         mean enabled; jam drops out by itself when numpy is missing.
         At least one mode always survives."""
@@ -724,6 +725,9 @@ class App:
             if conf.get(name, True):
                 out.append(name)
         return out or ["control"]
+
+    def _step_modes(self) -> list[str]:
+        return [m for m in self._modes if m != "control"]
 
     def _mode_objs(self, name: str):
         """(mode object or None) — control has no lifecycle object."""
@@ -764,19 +768,36 @@ class App:
                 print(f"mode enter {active}: {e}", file=sys.stderr, flush=True)
 
     def _switch_mode(self, direction: int = 1) -> None:
-        """CONTROL button: cycle the enabled modes. SHIFT+CONTROL
+        """STEP button: cycle every enabled mode but Control. SHIFT+STEP
         cycles backward — with three modes the long way round is
         two presses, and backing out of a wrong mode should be one."""
-        old = self._mode
-        self._audio.end_party()         # nobody follows into the next mode
-        try:
-            i = self._modes.index(old)
-        except ValueError:
-            # unknown position (mode disabled while active): forward
-            # restarts at the first mode, backward at the last —
-            # symmetric ends of the same cycle
+        modes = self._step_modes()
+        if self._mode in modes:
+            i = modes.index(self._mode)
+        else:
+            # Coming from Control: forward enters at the first mode,
+            # backward at the last — symmetric ends of the same cycle
             i = -1 if direction > 0 else 0
-        self._mode = self._modes[(i + direction) % len(self._modes)]
+        target = modes[(i + direction) % len(modes)] if modes else self._mode
+        if target == self._mode:
+            self._say("No other modes")
+            return
+        self._enter_mode(target)
+
+    def _open_control(self) -> None:
+        """CONTROL button: straight home from any mode."""
+        if self._mode == "control":
+            # While the splash runs, it already says where you are.
+            if clock.now() >= self._splash_until:
+                self._say("You're in Control")
+        elif "control" not in self._modes:
+            self._say("Control is off")
+        else:
+            self._enter_mode("control")
+
+    def _enter_mode(self, mode: str) -> None:
+        self._audio.end_party()         # nobody follows into the next mode
+        self._mode = mode
         if self._mode == "jam" and self._jam is not None:
             # A finger lifted in another mode never reported here.
             self._jam.reset_input()
@@ -834,6 +855,10 @@ class App:
         if down and name != "main":
             self._poweroff_at = 0.0
         if name == "control":
+            if down:
+                self._open_control()
+            return
+        if name == "step":
             if down:
                 self._switch_mode(-1 if self.dev.shift_held() else 1)
             return
@@ -1864,14 +1889,15 @@ class App:
     def update_buttons(self) -> None:
         """Display-button LEDs: flash on press, dim while a bound
         server's port is up, blink while a serve is starting."""
-        # CONTROL is the mode key — keep it lit white in every mode
+        # The mode keys stay lit white in every mode
         if self._mode != self._led_mode:
             # Each mode only paints its own buttons. Without this, PAD MODE
             # stayed lit in every other mode after leaving Jam in FixVel.
             self._led_mode = self._mode
             for name in (*maschine.BUTTON_LED_INDEX, *maschine.MISC_LED_INDEX):
                 self.dev.set_button_led(name, 0)
-        self.dev.set_button_led("control", 30)
+        self.dev.set_button_led("control", MODE_LED)
+        self.dev.set_button_led("step", MODE_LED)
         if self._mode == "audio":
             self._audio.update_buttons()
             return
@@ -2038,7 +2064,7 @@ class App:
             (y0 + 1, "Tap  WS", "PLAY  Music"),
             (y0 + 10, "2x   Term", "16    Dictate"),
             (y0 + 19, "Hold Web", "16x2  Enter"),
-            (y0 + 28, "", "CONTROL Modes"),
+            (y0 + 28, "", "STEP  Modes"),
         ):
             c.text(38, y, a, f)
             c.text(134, y, b, f)
@@ -2095,7 +2121,7 @@ class App:
         left = lcd.Canvas()
         right = lcd.Canvas()
         if t < self._splash_until:
-            # splash beats peek: SHIFT+CONTROL switches modes backward,
+            # splash beats peek: SHIFT+STEP switches modes backward,
             # and the mode name is exactly the feedback that gesture
             # needs — hiding it behind the peek screen until shift
             # comes up would leave the switch unconfirmed
@@ -2120,9 +2146,11 @@ class App:
         elif self._mode == "jam" and self._jam is not None:
             self._jam.draw_left(left, t)
             self._jam.draw_right(right, t)
+            self._draw_notice(right, t)
         elif self._mode == "games":
             self._games.draw_left(left, t)
             self._games.draw_right(right, t)
+            self._draw_notice(right, t)
         else:
             self.draw_stats(left)
             self.draw_right(right, t)

@@ -206,7 +206,7 @@ class SoakTest(unittest.TestCase):
         return False
 
     def play(self, secs):
-        """Random hands. CONTROL often, the brightness lock only for a while."""
+        """Random hands. The mode keys often, the brightness lock only for a while."""
         rng, unit = self.rng, self.unit
         names = [n for n in maschine.BUTTON_NAMES if n]
         end = time.monotonic() + secs
@@ -220,7 +220,7 @@ class SoakTest(unittest.TestCase):
             elif roll < 0.68:
                 unit.press("shift", rng.choice(names))
             elif roll < 0.73:
-                unit.press("control")
+                unit.press(rng.choice(("control", "step", "step")))
             elif roll < 0.95:
                 knob = rng.randrange(8)      # never the ninth, it locks the unit
                 for _ in range(rng.randint(1, 12)):
@@ -236,7 +236,7 @@ class SoakTest(unittest.TestCase):
         def there():
             if self.app._mode == mode:
                 return True
-            self.unit.press("control")
+            self.unit.press("control" if mode == "control" else "step")
             time.sleep(0.05)
             return False
         self.assertTrue(self.until(there), mode)

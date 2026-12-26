@@ -13,9 +13,11 @@ How every control behaves in the four modes. For installation see the
 
 ## Modes
 
-**CONTROL** cycles Control → Audio → Jam → Games. **SHIFT + CONTROL** goes
-back. Each switch plays a 1.5-second transition, but you can already play
-or switch again. Modes you don't want can be
+**CONTROL** opens Control mode from anywhere. **STEP** cycles Audio → Jam →
+Games, and **SHIFT + STEP** goes back. From Control, STEP starts at Audio and
+SHIFT + STEP at Games. Each switch plays a 1.5-second transition, but you can
+already play or switch again. For Audio, Jam and Games the left LCD lists the
+cycle and marks where you are. Modes you don't want can be
 [removed from the cycle](configuration.md#modestoml-unplugging-modes).
 
 These work the same in every mode:

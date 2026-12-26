@@ -814,8 +814,8 @@ class JamMode:
             lines = [
                 "A-H pick a kit. Hit a pad." if self._pinned < 0
                 else f"Pad {maschine.PAD_LABELS[pad]} stays selected",
-                "Shape sound with knobs 1-6",
-                "Button above resets its knob",
+                "Knobs 1-6 shape, keys reset",
+                "Jog wheel sets the volume",
                 reset,
             ]
         else:
@@ -827,7 +827,7 @@ class JamMode:
                 "Press 7 for master drive" if self._gain_mode else "Then turn knob 7 to adjust",
                 "8 lets you edit other pads" if self._pinned >= 0
                 else "Press 8 to keep pad selected",
-                "Jog volume  CONTROL mode",
+                "STEP mode  CONTROL desktop",
             ]
             if self._edit_text and now - self._edit_flash < 2 and now >= self._erase_until:
                 lines[-1] = self._edit_text

@@ -190,7 +190,7 @@ class PanelTest(unittest.TestCase):
                                             "Reset", "Attack", "Reset", "Snappy"])
             self.assertEqual(c.labels[8:], [
                 "Pad 13 stays selected" if active else "A-H pick a kit. Hit a pad.",
-                "Shape sound with knobs 1-6", "Button above resets its knob",
+                "Knobs 1-6 shape, keys reset", "Jog wheel sets the volume",
                 "ERASE twice resets kit A"])
             self.assertFalse(any("~" in label for label in c.labels))
             c = CheckedCanvas()

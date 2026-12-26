@@ -1,8 +1,8 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Mode-cycle direction tests — CONTROL cycles forward, SHIFT+CONTROL
-backward. App is far too heavy to construct (device, hyprland, MPRIS),
+"""Mode key tests — STEP cycles forward, SHIFT+STEP backward, CONTROL
+goes home. App is far too heavy to construct (device, hyprland, MPRIS),
 so _switch_mode runs unbound against a stub namespace — the method's
 whole world is a handful of attributes."""
 
@@ -25,6 +25,14 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
     st._mode_changed = threading.Event()
     st._jam = mock.Mock()
     st._audio = mock.Mock()
+    st._wake, st._look = threading.Event(), mock.Mock()
+    st._screens_off, st._splash_until = False, 0.0
+    st.dev = mock.Mock()
+    st.dev.shift_held.return_value = False
+    st.said = []
+    st._say = st.said.append
+    for name in ("_step_modes", "_enter_mode", "_open_control", "_switch_mode"):
+        setattr(st, name, types.MethodType(getattr(app_mod.App, name), st))
     return st
 
 
@@ -85,19 +93,13 @@ class ModeCycleDirectionTest(unittest.TestCase):
         st = make_stub()
         self.assertEqual(switch(st), "audio")
         self.assertEqual(switch(st), "jam")
-        self.assertEqual(switch(st), "control")   # wraps around
+        self.assertEqual(switch(st), "audio")     # wraps around Control
 
     def test_backward_cycle_order(self):
         st = make_stub()
         self.assertEqual(switch(st, -1), "jam")   # backward wraps first
         self.assertEqual(switch(st, -1), "audio")
-        self.assertEqual(switch(st, -1), "control")
-
-    def test_backward_from_middle(self):
-        st = make_stub(mode="audio")
-        self.assertEqual(switch(st, -1), "control")
-        st = make_stub(mode="audio")
-        self.assertEqual(switch(st), "jam")
+        self.assertEqual(switch(st, -1), "jam")
 
     def test_forward_backward_cancel(self):
         st = make_stub(mode="audio")
@@ -109,25 +111,63 @@ class ModeCycleDirectionTest(unittest.TestCase):
         # a mode disabled while active: forward restarts at the first,
         # backward at the last — symmetric ends of the same cycle
         st = make_stub(mode="ghost")
-        self.assertEqual(switch(st), "control")
+        self.assertEqual(switch(st), "audio")
         st = make_stub(mode="ghost")
         self.assertEqual(switch(st, -1), "jam")
 
     def test_shift_chord_routes_direction(self):
-        # the button wiring: shift held at CONTROL press = backward.
+        # the button wiring: shift held at STEP press = backward.
         # Exercises the real _on_button branch, not just the arithmetic
-        dev = types.SimpleNamespace(shift_held=lambda: True)
-        st = make_stub(mode="audio")
-        st.dev = dev
-        st._look = mock.Mock()
-        st._screens_off = False
-        st._wake = threading.Event()
-        st._switch_mode = lambda direction=1:             app_mod.App._switch_mode(st, direction)
-        app_mod.App._on_button(st, "control", True)
-        self.assertEqual(st._mode, "control")
-        dev.shift_held = lambda: False
-        app_mod.App._on_button(st, "control", True)
+        st = make_stub(modes=app_mod.MODE_ORDER)
+        st.dev.shift_held.return_value = True
+        app_mod.App._on_button(st, "step", True)
+        app_mod.App._on_button(st, "step", False)
+        self.assertEqual(st._mode, "games")
+        st.dev.shift_held.return_value = False
+        app_mod.App._on_button(st, "step", True)
         self.assertEqual(st._mode, "audio")
+
+    def test_control_goes_home_from_every_mode(self):
+        for mode in ("audio", "jam", "games"):
+            for shift in (False, True):
+                st = make_stub(mode, app_mod.MODE_ORDER)
+                st.dev.shift_held.return_value = shift
+                app_mod.App._on_button(st, "control", True)
+                self.assertEqual((st._mode, st.said), ("control", []))
+                self.assertTrue(st._mode_changed.is_set())
+
+    def test_dead_presses_say_why(self):
+        for mode, modes, button, text in (
+                ("control", app_mod.MODE_ORDER, "control", "You're in Control"),
+                ("jam", ("audio", "jam"), "control", "Control is off"),
+                ("audio", ("control", "audio"), "step", "No other modes"),
+                ("control", ("control",), "step", "No other modes")):
+            st = make_stub(mode, modes)
+            app_mod.App._on_button(st, button, True)
+            self.assertEqual((st._mode, st.said), (mode, [text]))
+            self.assertLessEqual(len(text)*9 - 1, 152)       # fits the badge
+            self.assertFalse(st._mode_changed.is_set())
+            st._audio.end_party.assert_not_called()
+
+    def test_a_bounce_on_control_stays_quiet_during_the_splash(self):
+        st = make_stub("jam")
+        for _ in range(2):
+            app_mod.App._on_button(st, "control", True)
+        self.assertEqual((st._mode, st.said), ("control", []))
+
+    def test_both_mode_keys_are_equally_bright_in_every_mode(self):
+        for mode in app_mod.MODE_ORDER:
+            a = app_mod.App.__new__(app_mod.App)
+            a._mode, a._has_player, a._player_playing = mode, False, False
+            a._play_flash_at, a._btn_flash, a._btn_starting = 0, {}, set()
+            a._button_specs, a._dictation = {}, False
+            a._erase_flash_at = a._ports_at = 0
+            a._audio, a._jam, a._games = mock.Mock(), mock.Mock(), mock.Mock()
+            leds = {}
+            a.dev = mock.Mock()
+            a.dev.set_button_led.side_effect = leds.__setitem__
+            a.update_buttons()
+            self.assertEqual((leds["control"], leds["step"]), (30, 30), mode)
 
 
 class SplashAnimationTest(unittest.TestCase):
@@ -142,6 +182,15 @@ class SplashAnimationTest(unittest.TestCase):
                     self.assertIsInstance(image, bytes)
                     self.assertEqual(len(image), lcd.ROW_BYTES * lcd.HEIGHT)
                     self.assertTrue(any(image))
+
+    def test_the_cycle_marks_the_mode_and_skips_disabled_ones(self):
+        def strip(frames, mode):
+            return frames[mode][0][0][45*lcd.ROW_BYTES:]
+        frames = splash.prepare()
+        self.assertEqual(len({strip(frames, m) for m in ("audio", "jam", "games")}), 3)
+        fewer = splash.prepare(("audio", "games"))
+        self.assertNotEqual(strip(frames, "audio"), strip(fewer, "audio"))
+        self.assertEqual(frames["control"], fewer["control"])
 
     def test_rapid_switches_restart_precomputed_frames_without_drawing(self):
         st = make_stub(modes=tuple(splash.SCENES))
@@ -162,7 +211,7 @@ if __name__ == "__main__":
 
 
 class SplashPrecedenceTest(unittest.TestCase):
-    """Splash beats peek: SHIFT+CONTROL switches backward while shift
+    """Splash beats peek: SHIFT+STEP switches backward while shift
     is HELD — the mode-name splash is exactly the feedback that gesture
     needs; hiding it behind the peek screen leaves the switch
     unconfirmed. Regression: the peek branch originally won because it

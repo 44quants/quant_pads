@@ -833,8 +833,8 @@ class AudioMode:
         knobs = [band[3] for band in eq.BANDS[:7]] + ["DIM/LK"]
         ui.rails(c, self.font_s, buttons, knobs[half*4:half*4+4])
         rows = ([("JOG", "Vol / push mute"), ("1-7", "EQ, ERASE x2 flat"),
-                 ("SWING", "Agent party")]
+                 ("SWING", "Agent party"), ("STEP", "Next, SHIFT: back")]
                 if half == 0 else
                 [("BROWSE", "Prev / next track"), ("SEEK", "-5s / +5s"), ("PLAY", "Play / pause"),
-                 ("CONTROL", "Next mode")])
-        ui.keys(c, self.font_s, rows, y=12, height=39 if half == 0 else 36, split=73)
+                 ("CONTROL", "Hypr Control")])
+        ui.keys(c, self.font_s, rows, y=12, height=36, split=73)

@@ -541,7 +541,7 @@ class SwingButtonTest(unittest.TestCase):
         a._audio.on_button("swing", True)
         self.assertIsNotNone(a._audio.party)
         with mock.patch("builtins.print"):
-            a._switch_mode()
+            a._enter_mode("control")
         self.assertIsNone(a._audio.party)
         self.assertIsNone(a._audio.spectrum.listener)
 

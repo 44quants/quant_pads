@@ -273,13 +273,13 @@ LOGO_FONT = {
 
 
 def logo_text(c: lcd.Canvas, s: str, x: int, y: int,
-              sx: int = 6, sy: int = 4) -> None:
+              sx: int = 6, sy: int = 4, on: bool = True) -> None:
     """Fixed-pitch block letters for the power and mode titles."""
     for i, ch in enumerate(s):
         for row, bits in enumerate(LOGO_FONT.get(ch, ())):
             for col, bit in enumerate(bits):
                 if bit == "1":
-                    c.fill_rect(x + (6*i + col)*sx, y + row*sy, sx, sy)
+                    c.fill_rect(x + (6*i + col)*sx, y + row*sy, sx, sy, on)
 
 
 def display_text(text: str) -> str:

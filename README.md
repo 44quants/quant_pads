@@ -13,7 +13,7 @@ modern studio, so it has special support for **AI agents**: a pad lights up
 red while the agent on that workspace is really working, and a robot on the
 LCD shows who it is and for how long.
 
-**CONTROL** switches between four modes:
+**CONTROL** opens Control, **STEP** cycles through the other three modes:
 
 | Mode | What it does |
 |---|---|

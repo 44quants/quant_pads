@@ -68,6 +68,8 @@ Text, delivery to the panels and the visual style. Read before changing
   the robot wakes four agents and tiles three windows, then ENTER sends a
   pulse, the agents smile and the sunglasses land. No glitch effects: torn
   scanlines were tried and the user read them as a display bug.
+- The Audio, Jam and Games titles leave the bottom 19 rows to the STEP cycle.
+  Only the bit on its links moves, the names have to be readable at once.
 - The Jam splash is a tiny gig: spotlight and stick twirl, groove and roll
   for a robot crowd, then both cymbals and the sunglasses on beat 12. Hits
   live in `_STICKS`, and drums, notes and sticks all follow them.

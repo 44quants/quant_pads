@@ -409,11 +409,12 @@ class GamesMode:
         ui.header(c, self.font_s, "GAMES", "CONTROLS" if half == 0 else "SETUP")
         knob = "Level" if hasattr(self._game_cls(), "LEVELS") else "4x4 win target"
         rows = ([("PADS", "Play"), ("PLAY", "Start, 2x ends"), ("ENTER", "Same as PLAY"),
-                 ("CONTROL", "Next mode")] if half == 0 else
+                 ("STEP", "Next, SHIFT: back"), ("CONTROL", "Hypr Control")]
+                if half == 0 else
                 [("A B E F", "Pick a game"), ("JOG", "Players / start"),
                  ("KNOB 1", knob), ("KNOB 8", "Dim / lock")])
         if not half and self._state == "running":
-            rows.insert(2, ("JOG", "System volume"))
+            rows[2] = ("JOG", "System volume")    # a sixth row would overlap
         if half and hasattr(self._game_cls(), "controls"):
             rows = [("KNOB 1", "Ship direction"), ("KNOB 5", "Aim sonar"),
                     ("KEY 5", "Undo / ping"), ("KEY 8", "Ready / confirm"),

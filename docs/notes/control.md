@@ -100,7 +100,7 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 
 ## Input and transport regression checks
 
-- One HID report can contain both SHIFT and CONTROL, or a jog release
+- One HID report can contain both SHIFT and STEP, or a jog release
   and the last turn. Publish SHIFT before callbacks and process the turn
   before releasing the jog. Require a matching Control press. An empty
   cached client list can mean a failed poll. Only a fresh explicit []

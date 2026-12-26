@@ -56,7 +56,7 @@ press, blinks while a server starts and stays dim while its port is up.
 
 ```toml
 [modes]
-jam = false        # CONTROL now skips the drum machine
+jam = false        # STEP now skips the drum machine
 ```
 
 The keys are `control`, `audio`, `jam` and `games`. Missing ones are enabled.

@@ -25,24 +25,38 @@ def _line(c, x, y, u, v, size=2):
         c.fill_rect(x + round((u-x)*i/n), y + round((v-y)*i/n), size, size)
 
 
-def _title(c, mode, f):
+def _title(c, mode, f, cycle):
     if mode == "control":
         _control_title(c, f)
         return
     # Fixed baseline keeps the entire name readable on a fast switch.
     hypr = mode == "audio"
     if hypr:
-        lcd.logo_text(c, "HYPR", 82, 2, 4, 2)
+        lcd.logo_text(c, "HYPR", 82, 1, 4, 2)
         for x in (6, 184):
-            c.fill_rect(x, 8, 66, 2)
+            c.fill_rect(x, 7, 66, 2)
     sx = {"audio": 7, "jam": 11, "games": 7}[mode]
     width = (6*len(mode) - 1)*sx
-    lcd.logo_text(c, mode.upper(), (256-width)//2, 22 if hypr else 6,
-                  sx, 4 if hypr else 6)
-    for i in range(BEATS):
-        x = 9 + i*16
-        c.fill_rect(x, 58, 14, 1)
-        c.fill_rect(x, 56, round(14 * min(1, max(0, f + 1 - i))), 5)
+    lcd.logo_text(c, mode.upper(), (256-width)//2, 19 if hypr else 3,
+                  sx, 3 if hypr else 5)
+    _cycle(c, mode, f, cycle)
+
+
+def _cycle(c, mode, f, cycle):
+    """What STEP walks through, with a bit running along the links."""
+    widths = [12*len(name) + 8 for name in cycle]
+    link = 30
+    x = (256 - sum(widths) - link*(len(cycle) - 1)) // 2
+    for i, (name, w) in enumerate(zip(cycle, widths)):
+        if i:
+            c.fill_rect(x - link + 5, 54, link - 10, 1)
+            c.fill_rect(x - link + 5 + int(f*5) % (link - 13), 53, 4, 3)
+        here = name == mode
+        if here:
+            c.fill_rect(x + 1, 45, w - 2, 19)
+            c.fill_rect(x, 46, w, 17)
+        lcd.logo_text(c, name.upper(), x + 5, 48, 2, 2, not here)
+        x += w + link
 
 
 def _control_title(c, f):
@@ -402,7 +416,7 @@ SCENES = {"control": _control, "audio": _audio, "jam": _jam, "games": _games}
 
 
 @cache
-def prepare():
+def prepare(cycle=("audio", "jam", "games")):
     """576 KiB of immutable frame data. No rasterization during playback."""
     frames = {}
     for mode, scene in SCENES.items():
@@ -410,7 +424,7 @@ def prepare():
         for f in range(COUNT):
             left, right = lcd.Canvas(), lcd.Canvas()
             beat = f * 10 / FPS
-            _title(left, mode, beat)
+            _title(left, mode, beat, cycle)
             scene(right, beat)
             pairs.append((bytes(left.buf), bytes(right.buf)))
         frames[mode] = tuple(pairs)

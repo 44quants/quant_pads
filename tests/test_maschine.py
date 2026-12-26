@@ -368,13 +368,13 @@ class ControlReportTest(unittest.TestCase):
         self.click()
         shutdown.assert_called_once_with()
 
-    def test_shift_control_uses_current_report(self):
+    def test_shift_step_uses_current_report(self):
         with patch.object(self.a, "_switch_mode") as switch:
             self.dev.dispatch(button_report(maschine.BUTTON_BITS["shift"],
-                                            maschine.BUTTON_BITS["control"]))
+                                            maschine.BUTTON_BITS["step"]))
             switch.assert_called_once_with(-1)
             self.dev.dispatch(button_report(maschine.BUTTON_BITS["shift"]))
-            self.dev.dispatch(button_report(maschine.BUTTON_BITS["control"]))
+            self.dev.dispatch(button_report(maschine.BUTTON_BITS["step"]))
             switch.assert_called_with(1)
 
     @patch.object(app.hypr, "_hyprctl", return_value="[]")
