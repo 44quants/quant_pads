@@ -369,6 +369,8 @@ class ControlTest(unittest.TestCase):
             self.assertEqual(self.poll(), {11})
             self.assertEqual(self.a.ws_agents[11], {"claude", "opencode"})
             self.assertAlmostEqual(self.a.ws_work[11].elapsed(app.clock.now()), 3000, delta=5)
+            # The idle Claude next to it gets no share of that time.
+            self.assertEqual(self.a.ws_spans, {11: {"opencode": self.a.ws_work[11]}})
             del self.m.agents[20], self.m.agents[30]
             self.assertFalse(self.poll())
 

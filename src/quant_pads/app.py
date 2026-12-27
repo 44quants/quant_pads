@@ -365,6 +365,7 @@ class App:
         self._relief_until: dict[int, float] = {}
         self._spans = {}                          # agent -> stretch of work
         self.ws_work: dict[int, activity.Span] = {}
+        self.ws_spans: dict[int, dict[str, activity.Span]] = {}  # by agent name
         self._look_dir = (0, 0)
         self._look_until = 0.0
         self._screen_hash = [None, None]
@@ -1576,17 +1577,17 @@ class App:
             by_root.setdefault(root, []).append((pid, name, busy, since))
 
         agents, active, identities = {}, {}, {}
-        spans, work = {}, {}
+        spans, work, by_name = {}, {}, {}
         for ws, roots in self.state.ws_pids.items():
             present = set()
             working = False
-            mine = []
+            mine = {}
 
             def clock_in(key, busy, since=None):
                 span = activity.track(self._spans.get(key), busy, shown, since)
                 if span:
                     spans[key] = span
-                    mine.append(span)
+                    mine.setdefault(key[-1], []).append(span)
 
             for root in roots:
                 for pid, name, busy, since in by_root.get(root, ()):
@@ -1606,7 +1607,8 @@ class App:
                 continue
             identities[ws] = present
             if mine:
-                work[ws] = activity.longest(mine)
+                by_name[ws] = {n: activity.longest(s) for n, s in mine.items()}
+                work[ws] = activity.longest(by_name[ws].values())
             agents[ws] = {name for _, name in present}
             if working:
                 active[ws] = "active"
@@ -1623,7 +1625,7 @@ class App:
         self._activity = histories
         self._identities = identities
         self.ws_agents, self.ws_state = agents, active
-        self._spans, self.ws_work = spans, work
+        self._spans, self.ws_work, self.ws_spans = spans, work, by_name
         self._relief_until = {ws: end for ws, end in self._relief_until.items()
                               if ws in agents and end > shown}
 
@@ -2089,22 +2091,17 @@ class App:
         ws = mon.active_ws
         agents = sorted(self.ws_agents.get(ws, set()))
         f = self.font_s
-        if agents:
+        if len(agents) > 1:
+            self._draw_shared(c, ws, agents, t)
+        elif agents:
             mode = self.ws_state.get(ws, "idle")
             remain = self._relief_until.get(ws, 0.0) - t
             if mode == "idle" and remain > 0:
                 mode = "relief"
-            # A shared workspace gives each agent's robot a few seconds.
-            current = int(t // AGENT_TURN_SECS) % len(agents)
-            agent = agents[current]
-            says = ()
-            if intro := self._introduce(ws, t):
-                agent, says = intro
-                agents, current = [agent], 0
+            agent, says = self._introduce(ws, t) or (agents[0], ())
             gesture = self.draw_robot(c, mode, t, RELIEF_SECS - max(0, remain), agent)
-            names = [self._agent_name(a) for a in agents]
             span = self.ws_work.get(ws) if mode != "idle" else None
-            robot.caption(c, names, mode, gesture, t, self.font, f, agent, current,
+            robot.caption(c, self._agent_name(agent), mode, gesture, t, self.font, f, agent,
                           span.elapsed(t) if span else None, says)
         else:
             labels, seen = [], set()
@@ -2136,6 +2133,30 @@ class App:
                 c.frame_rect(3, cy-3, 10, 7)
                 c.fill_rect(3, cy-2, 10, 1)
                 ui.label(c, 18, cy-font.height//2, 236, lab, font)
+
+    def _draw_shared(self, c: lcd.Canvas, ws: int, agents: list[str], t: float) -> None:
+        """Several agents: a row for each, and the robot of one that works."""
+        spans = self.ws_spans.get(ws, {})
+        modes = {}
+        for a in agents:
+            span = spans.get(a)
+            modes[a] = ("idle" if span is None else "active" if span.end is None
+                        else "relief" if t - span.end < RELIEF_SECS else "idle")
+        # One that just finished celebrates first. Idle ones wait for the rest.
+        cast = next(group for mode in ("relief", "active", "idle")
+                    if (group := [a for a in agents if modes[a] == mode]))
+        agent = cast[int(t // AGENT_TURN_SECS) % len(cast)]
+        done = t - spans[agent].end if modes[agent] == "relief" else 0.0
+        self.draw_robot(c, modes[agent], t, done, agent)
+        rows = []
+        for a in agents:
+            titles = dict.fromkeys(self._titles.get(pid, "") for pid, name
+                                   in sorted(self._identities.get(ws, ())) if name == a)
+            status = {"active": lambda: activity.stopwatch(spans[a].elapsed(t)),
+                      "relief": lambda: "READY", "idle": lambda: "IDLE"}[modes[a]]()
+            rows.append(robot.Row(self._agent_name(a), status, modes[a] != "idle",
+                                  a == agent, ", ".join(filter(None, titles))))
+        robot.roster(c, rows, t, self.font_s)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]

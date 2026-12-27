@@ -123,8 +123,8 @@ class IntroTest(unittest.TestCase):
     def test_two_rows_stay_clear_of_the_agent_name(self):
         big, small = lcd.Font([b"\xff"*16]*256, 8, 16), lcd.Font([b"\xff"*8]*256, 8, 8)
         plain, said = lcd.Canvas(), lcd.Canvas()
-        robot.caption(plain, ["Claude"], "active", "", 0, big, small, "claude", 0, 60, [" "])
-        robot.caption(said, ["Claude"], "active", "", 0, big, small, "claude", 0, 60, ["A"*17]*2)
+        robot.caption(plain, "Claude", "active", "", 0, big, small, "claude", 60, [" "])
+        robot.caption(said, "Claude", "active", "", 0, big, small, "claude", 60, ["A"*17]*2)
         top = 40 * lcd.ROW_BYTES
         self.assertEqual(plain.buf[:top], said.buf[:top])
         for y in (45, 55):

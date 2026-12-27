@@ -150,16 +150,18 @@ focus. While you dictate, `REC` and the time are shown there.
   for Devin. Cursor, Aider, Amp, Goose, Ollama, ChatGPT, Perplexity,
   Copilot and Grok have theirs too. Any other agent gets the original
   robot. The rotating captions are just for fun.
-  When you switch to a workspace, the caption first says what each agent
-  is working on: the name of its session, or the project folder while it
+  When you switch to a workspace with one kind of agent, the caption first
+  says what each of them is working on: the name of its session, or the project folder while it
   has none. This covers Claude Code, Codex, OpenCode and Devin.
   A single agent gets a status, name and caption, with a timer next to
   WORKING. The final time stays up for a moment on READY. Pauses of up to
   five seconds count as the same stretch of work. Claude Code, Codex,
   OpenCode and Devin are timed from your prompt. Any other agent that was
-  already busy when quant-pads started is timed from there. Multiple
-  agents share the space as a list, and the robot becomes each one in turn
-  with its name highlighted. Other workspaces show window titles. An empty
+  already busy when quant-pads started is timed from there. Several
+  agents get a row each. A solid bar with a timer means that agent works,
+  IDLE means it is free. Up to three also show what they work on. The robot
+  is one of those that work, and a small tail on the row says which. An agent
+  that finishes says READY and celebrates, also while others go on. Other workspaces show window titles. An empty
   one shows a terminal with the workspace number, time, date and ISO week.
   The line under the time fills up once a minute.
 

@@ -129,7 +129,7 @@ class PanelTest(unittest.TestCase):
         for mode in ("active", "relief"):
             for secs in (0, 3599, 35999, 86399, 86400*99):
                 c = CheckedCanvas()
-                robot.caption(c, ["Codex"], mode, "", 0, BIG, SMALL, "codex", 0, secs)
+                robot.caption(c, "Codex", mode, "", 0, BIG, SMALL, "codex", secs)
                 self.assertIn(activity.stopwatch(secs), c.labels)
 
     def test_audio_metadata_and_controls(self):

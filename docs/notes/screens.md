@@ -80,6 +80,10 @@ Text, delivery to the panels and the visual style. Read before changing
   SCENE–MUTE strip are to its left. Display buttons are above the eyes.
   Track PLAY before its early return in the button handler.
 
+- A shared workspace is one steady screen. It used to open with a timer, then
+  switch to bare names, and the user couldn't tell what was going on. Every
+  row carries its own state: the workspace's state made an idle Claude type
+  next to a working OpenCode.
 - Agents differ only by headgear, ears, helmet corners and lines, all in
   personas.py. Eyes, gestures and gaze stay shared so behavior is equal.
   Ten rows above the helmet and 42 px either side of center is the limit.

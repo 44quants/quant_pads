@@ -5,8 +5,10 @@
 
 from functools import partial
 import math
+import textwrap
+from typing import NamedTuple
 
-from . import activity, console, lcd, personas
+from . import activity, console, lcd, personas, ui
 
 
 STAR = ("...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#...")
@@ -246,6 +248,8 @@ def _face(c, x, y, mode, t, gesture, phase, gaze, gaze_y):
             fill(x - 43 + 3*i, 11 - i*3, 2, 4)
 
 
+LINE_SECS = 4       # each part of a long session name on a shared workspace
+
 # 17 cells at the MK2's 8px font. Keep the quips distinct from real commands.
 WORK_LINES = (
     "Think in hex",
@@ -263,36 +267,62 @@ WORK_LINES = (
 )
 
 
-def caption(c, names, mode, gesture, t, font, small,
-            agent="", current=-1, elapsed=None, says=()):
-    """Use spare rows for a caption only on single-agent workspaces. `says`
-    are up to two rows shown instead of the usual lines."""
+class Row(NamedTuple):
+    """One agent of a shared workspace."""
+
+    name: str
+    status: str             # its timer while it works, else a word
+    lit: bool = False       # a solid bar: it works or has just finished
+    shown: bool = False     # the robot on show is this agent
+    title: str = ""
+
+
+def roster(c, rows, t, small):
+    """Who works, for how long and on what, next to who is free."""
+    x, width, step = 99, lcd.WIDTH - 102, small.width + 1
+    inner = width - 8
+    count = min(len(rows), 64 // step)
+    if count < len(rows):
+        # Never hide the ones that work.
+        rows = sorted(rows, key=lambda row: not row.lit)
+        rows = rows[:count-1] + [Row(f"+{len(rows)-count+1} more", "")]
+    # The glyphs leave their top row blank. Pad the ink, not the cell, or the
+    # bar looks cut off below the text.
+    ink = small.height - 1
+    titled = count <= 3
+    # Under a bar follow a gap of pad + 1 and the session name.
+    pad = min(3, (64//count - 2*ink - 2)//3 if titled else (64//count - ink)//2)
+    bar = ink + 2*pad
+    for i, row in enumerate(rows):
+        mid = (2*i+1)*32//count
+        lines = textwrap.wrap(lcd.display_text(row.title), inner//step) if titled else []
+        top = mid - (bar + (pad + 1 + ink if lines else 0))//2
+        if row.lit:
+            c.fill_rect(x+1, top, width-2, bar)
+            c.fill_rect(x, top+1, width, bar-2)
+        if row.shown:
+            # A speech bubble's tail ties the robot to its row.
+            for dx in range(3):
+                c.fill_rect(x-1-dx, top + bar//2 - 2 + dx, 1, 5 - 2*dx)
+        y = top + pad - 1
+        room = inner - (len(row.status)*step + step//2 if row.status else 0)
+        ui.label(c, x+4, y, room, row.name, small, on=not row.lit)
+        ui.label(c, x+4, y, inner, row.status, small, "right", on=not row.lit)
+        if lines:
+            c.text(x+4, top + bar + pad, lines[int(t // LINE_SECS) % len(lines)], small)
+
+
+def caption(c, name, mode, gesture, t, font, small, agent="", elapsed=None, says=()):
+    """Status, name and a line for one agent. `says` are up to two rows shown
+    instead of the usual lines."""
     x = 99
     width = lcd.WIDTH - x - 3
-    if len(names) > 1:
-        rows = min(len(names), 64 // (small.height + 1))
-        if rows < len(names):
-            names = names[:rows-1] + [f"+{len(names)-rows+1} more"]
-        for i, name in enumerate(names):
-            name = name[:(width-3)//(small.width+1)]
-            y = (2*i+1)*32//rows - small.height//2
-            # Invert the name that belongs to the robot on show.
-            if i == current:
-                # The glyphs leave their top row blank. Pad the ink, not the
-                # cell, or the box looks cut off below the text.
-                ink = small.height - 1
-                pad = min(3, (64//rows - ink)//2)
-                top, w, h = y + 1 - pad, (small.width+1)*len(name) + 4, ink + 2*pad
-                c.fill_rect(x+1, top, w-2, h)
-                c.fill_rect(x, top+1, w, h-2)
-            c.text(x + 3, y, name, small, on=i != current)
-        return
     state = {"active": "WORKING", "relief": "READY", "idle": "IDLE"}[mode]
     w = (small.width + 1) * len(state) + 7
     c.fill_rect(x, 4, w, small.height + 4)
     c.text(x + 4, 6, state, small, on=False)
     left, right, mid = x + w + 4, x + width, 6 + small.height//2
-    c.text(x, 31 - font.height//2, names[0][:width//(font.width+1)], font)
+    c.text(x, 31 - font.height//2, name[:width//(font.width+1)], font)
     if elapsed is None:
         c.fill_rect(left, mid, right - left, 1)
     else:
