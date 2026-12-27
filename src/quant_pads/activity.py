@@ -39,6 +39,17 @@ def born(pid):
     return time.time() - age
 
 
+def one_shot(pid):
+    """`opencode run` answers one prompt and exits, so it works while it lives."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            args = fh.read().split(b"\0")
+    except OSError:
+        return False
+    # Only as the first argument: `opencode --prompt run` is interactive.
+    return os.path.basename(args[0]) == b"opencode" and args[1:2] == [b"run"]
+
+
 def outlived(since, births):
     """Work that began before every process that could be doing it. It was
     left behind by one that got killed."""

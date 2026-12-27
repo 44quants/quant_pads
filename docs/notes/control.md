@@ -54,6 +54,10 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   the new assistant reply created 14 ms after suspension. Check the
   latest message by seq in that session. An older reply updated after
   suspension doesn't count. A subsequent idle still ends the turn.
+- A benchmark ran `opencode run` in bwrap with a tmpfs on /home. Its database
+  has the usual path but is another file, so the pad stayed blue for an hour.
+  It printed nothing to the terminal and used 1% CPU, so no other signal
+  showed the work. SQLite resolves /proc/<pid>/root back to our own file.
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
 

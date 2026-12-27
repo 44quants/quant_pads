@@ -120,7 +120,9 @@ returns to blue when all are idle. The robot uses the same decision.
   other than busy and idle, it is judged like any other local agent.
 - A busy **Codex** or **Claude Code** whose terminal stays silent for 10
   seconds waits for an answer and counts as idle until its spinner is back.
-- **OpenCode** uses busy and idle timestamps for sessions matching
+- **OpenCode** started as `opencode run` answers one prompt and exits, so
+  it works for as long as the process lives. Otherwise it uses busy and
+  idle timestamps for sessions matching
   the process working directory. It marks a session suspended at the start
   of every turn, so the turn counts as open until its idle message. After
   a later mark only a new assistant reply confirms work. While its only

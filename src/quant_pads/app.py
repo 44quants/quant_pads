@@ -1642,6 +1642,9 @@ class App:
             busy = hist.observe(mono, level == 2 or spinner, polls=1, hold=DB_HOLD_SECS)
             return busy, since if busy else None
         if name == "opencode":
+            # In a sandbox its database is a private one, out of reach here.
+            if activity.one_shot(pid):
+                return True, activity.born(pid)
             live = self._opencode_live({pid})
             if live is not None:
                 return live

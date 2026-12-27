@@ -358,6 +358,32 @@ class ControlTest(unittest.TestCase):
             self.assertEqual(self.poll(3), {11})
         self.assertEqual(self.a.ws_agents[11], {"opencode", "claude"})
 
+    def test_opencode_run_works_until_it_exits(self):
+        # Sandboxed next to an idle Claude: no database, no terminal output.
+        self.m.agents = {10: (1, "claude"), 20: (1, "opencode"), 30: (1, "opencode")}
+        self.a._claude.poll.return_value = {10: (False, None)}
+        self.a._opencode_live = Mock(return_value=None)
+        began = time.time() - 3000
+        with patch.object(activity, "one_shot", side_effect=lambda pid: pid == 20), \
+                patch.object(activity, "born", return_value=began):
+            self.assertEqual(self.poll(), {11})
+            self.assertEqual(self.a.ws_agents[11], {"claude", "opencode"})
+            self.assertAlmostEqual(self.a.ws_work[11].elapsed(app.clock.now()), 3000, delta=5)
+            del self.m.agents[20], self.m.agents[30]
+            self.assertFalse(self.poll())
+
+    def test_only_opencode_run_is_one_shot(self):
+        for args, expected in (
+                ("/usr/lib/opencode/opencode run --auto Fix it", True),
+                ("opencode run", True), ("opencode", False), ("opencode serve --stdio", False),
+                ("opencode /home/me/run", False), ("opencode --prompt run", False),
+                ("bash run", False), ("", False)):
+            raw = args.replace(" ", "\0").encode() + b"\0"
+            with patch("builtins.open", mock_open(read_data=raw)):
+                self.assertIs(activity.one_shot(10), expected, args)
+        with patch("builtins.open", side_effect=ProcessLookupError):
+            self.assertFalse(activity.one_shot(10))
+
     def test_web_presence_and_media(self):
         self.m.agents.clear()
         self.a.state.clients = [hypr.Client("a", 1, 11, "chrome-claude.ai", "")]
