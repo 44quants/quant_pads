@@ -169,6 +169,29 @@ class RobotTest(unittest.TestCase):
             turns.add(agent)
         self.assertEqual(turns, {"claude", "codex"})
 
+    def test_name_box_is_centered_on_the_text(self):
+        # Ink in rows 1-7 of 8, like the console font on the unit.
+        glyph = b"\0" + b"\x7e"*7
+        small = lcd.Font([glyph]*256, 8, 8)
+        for count in range(2, 9):
+            names = ["Claude"]*count
+            shown = min(count, 7)
+            for current in range(count if count <= 7 else 6):
+                plain, boxed = lcd.Canvas(), lcd.Canvas()
+                robot.caption(plain, names, "idle", "", 0, small, small)
+                robot.caption(boxed, names, "idle", "", 0, small, small, "", current)
+                y = (2*current+1)*32//shown - 4
+                # The column between two letters is lit only by the box.
+                lit = [row for row in range(64)
+                       if boxed.buf[32*row + (110 >> 3)] & 0x80 >> (110 & 7)]
+                above, below = y + 1 - lit[0], lit[-1] - (y + 7)
+                self.assertEqual(above, below, (count, current))
+                self.assertGreaterEqual(below, 1)
+                # Every other name stays exactly as it was.
+                for row in set(range(64)) - set(lit):
+                    self.assertEqual(boxed.buf[32*row:32*row+32],
+                                     plain.buf[32*row:32*row+32])
+
     def test_working_captions_rotate_and_fit(self):
         small = SimpleNamespace(width=8, height=8)
         lines = set()

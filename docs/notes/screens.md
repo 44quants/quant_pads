@@ -24,6 +24,8 @@ Text, delivery to the panels and the visual style. Read before changing
   per-glyph lookup. Never index glyphs by bare ord() — legacy direct
   indexing exists only for table-less fonts.
 
+- The 8px font leaves its top row blank and draws down to its last one. Pad
+  an inverted box around the ink, not the cell, or it looks cut off below.
 - Measure dynamic strings after `lcd.display_text()` expansion. Seven
   8px letters with 1px spacing occupy 62px of a 64px control column.
   `tests/test_screens.py` checks occupied text cells, including spaces.

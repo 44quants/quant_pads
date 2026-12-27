@@ -278,7 +278,13 @@ def caption(c, names, mode, gesture, t, font, small,
             y = (2*i+1)*32//rows - small.height//2
             # Invert the name that belongs to the robot on show.
             if i == current:
-                c.fill_rect(x, y-1, (small.width+1)*len(name) + 5, small.height+1)
+                # The glyphs leave their top row blank. Pad the ink, not the
+                # cell, or the box looks cut off below the text.
+                ink = small.height - 1
+                pad = min(3, (64//rows - ink)//2)
+                top, w, h = y + 1 - pad, (small.width+1)*len(name) + 4, ink + 2*pad
+                c.fill_rect(x+1, top, w-2, h)
+                c.fill_rect(x, top+1, w, h-2)
             c.text(x + 3, y, name, small, on=i != current)
         return
     state = {"active": "WORKING", "relief": "READY", "idle": "IDLE"}[mode]
