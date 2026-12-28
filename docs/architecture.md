@@ -105,7 +105,8 @@ titles merely mentioning an agent don't count) or a process in its tree
 matches `agent_comms`/`agent_classes`. A `--app` browser window
 (`chrome-<host>` class) identifies itself by host via
 `browser_agent_hosts` — the most reliable signal of all, immune to
-window titles.
+window titles. A process right under a browser, like the helper of the
+Claude extension, is not a session and doesn't count.
 
 The pad turns red when **any** agent on the workspace is working. It
 returns to blue when all are idle. The robot uses the same decision.

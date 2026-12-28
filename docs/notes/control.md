@@ -58,6 +58,11 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   has the usual path but is another file, so the pad stayed blue for an hour.
   It printed nothing to the terminal and used 1% CPU, so no other signal
   showed the work. SQLite resolves /proc/<pid>/root back to our own file.
+- The Claude extension makes Chrome start `claude --chrome-native-host`. One
+  Chrome process owns every browser window and web app, so workspaces 11, 12
+  and 13 all said Claude within a second of its start (2026-12-28). It has no
+  session file, so load alone could turn them red. A terminal opened from a
+  browser is a window of its own and keeps its agents.
 - Difference CPU counters per PID before grouping. Summing lifetime
   counters first lets an exiting tool erase a sibling's current CPU.
 

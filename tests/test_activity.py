@@ -386,6 +386,23 @@ class ControlTest(unittest.TestCase):
         with patch("builtins.open", side_effect=ProcessLookupError):
             self.assertFalse(activity.one_shot(10))
 
+    def test_a_browser_helper_is_not_a_session(self):
+        # Chrome starts `claude --chrome-native-host`, and one Chrome process
+        # owns the windows on every workspace.
+        self.a.state = hypr.State(ws_pids={11: {1, 2}, 12: {1}, 13: {1}}, clients=[
+            hypr.Client("a", 1, 11, "chrome-127.0.0.1__-default", "QuantSieve"),
+            hypr.Client("b", 2, 11, "foot", "foot"),
+            hypr.Client("c", 1, 12, "google-chrome", "Google Keep - Google Chrome"),
+            hypr.Client("d", 1, 13, "chrome-claude.ai__-default", "")])
+        self.m.agent_cpu[10] = 90
+        self.assertFalse(self.poll(5))
+        self.assertEqual(self.a.ws_agents, {13: {"claude"}})    # the site itself
+        self.assertEqual(self.a._identities, {13: {(1, "claude")}})
+        # A real one in the terminal next to it still counts.
+        self.m.agents[20] = (2, "claude")
+        self.poll()
+        self.assertEqual(self.a._identities[11], {(20, "claude")})
+
     def test_web_presence_and_media(self):
         self.m.agents.clear()
         self.a.state.clients = [hypr.Client("a", 1, 11, "chrome-claude.ai", "")]

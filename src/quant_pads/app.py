@@ -1531,7 +1531,12 @@ class App:
         names = cfg["agent_comms"] | set(cfg["browser_agent_hosts"].values())
         # Keep process identity until *after* deciding who is busy. A busy
         # editor, another terminal or a web tab cannot speak for a CLI.
-        local = {(root, pid, name) for pid, (root, name) in meter.agents.items()}
+        # What runs right under a browser is a helper of its extension. One
+        # browser owns windows everywhere, so it would show up on all of them.
+        browsers = {c.pid for c in self.state.clients
+                    if _is_browser_klass(c.klass, cfg["browser_classes"])}
+        local = {(root, pid, name) for pid, (root, name) in meter.agents.items()
+                 if root not in browsers}
         web = {}
         for c in self.state.clients:
             if c.workspace_id <= 0:
