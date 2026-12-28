@@ -47,7 +47,8 @@ journalctl --user -u quant-pads -f
   chain sees the exit code of `tail`. 22 failures were pushed that way.
 - **Never `pkill -f <pattern>`.** It matches your own shell. Take exact PIDs
   from `pgrep`.
-- Commit and push each completed change.
+- Commit and push each completed change. Always tell the user that it was
+  committed and pushed, with the commit hash, or that the push failed.
 - Editing the user's `~/.config/quant_pads/` and `~/.config/mpv/mpv.conf` is
   fine when the task needs it.
 
