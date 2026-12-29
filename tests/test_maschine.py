@@ -223,7 +223,7 @@ class DisplayTest(unittest.TestCase):
 
 
 class SlowUnitTest(unittest.TestCase):
-    """Firmware 0.22 takes eight times as long for a picture."""
+    """Firmware 34 takes eight times as long for a picture."""
 
     def setUp(self):
         self.dev = make_dev()

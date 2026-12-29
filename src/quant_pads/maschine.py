@@ -38,7 +38,7 @@ INPUT_GAP = 0.050
 SLOW_PACKET = 0.0005     # seconds between packets that make a unit slow
 
 # One look for all units. Their own settings differ: contrast 25 and backlight
-# 35 on one with firmware 0.20, a much brighter 55 and 65 on one with 0.22.
+# 35 on one with firmware 32, a much brighter 55 and 65 on one with 34.
 CONTRAST, BACKLIGHT = 25, 35
 
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
@@ -120,7 +120,7 @@ def find_hidraw(serial: str = "") -> str | None:
 
 class MaschineMK2:
     serial = ""
-    # Firmware 0.22 takes a packet per millisecond at best, 0.20 eight. Both
+    # Firmware 34 takes a packet per millisecond at best, 32 eight. Both
     # screens in full need 126 ms there, so it only gets what changed.
     slow = False
     last_in: float | None = None  # monotonic, only while streaming

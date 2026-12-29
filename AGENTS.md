@@ -50,6 +50,8 @@ journalctl --user -u quant-pads -f
   from `pgrep`.
 - Commit and push each completed change. Always tell the user that it was
   committed and pushed, with the commit hash, or that the push failed.
+- Never write firmware to a unit or switch it to update mode without the user's OK
+  for that step. Read [docs/firmware.md](docs/firmware.md) first.
 - Editing the user's `~/.config/quant_pads/` and `~/.config/mpv/mpv.conf` is
   fine when the task needs it.
 

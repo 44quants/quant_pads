@@ -7,8 +7,9 @@ Turn a **Native Instruments Maschine MK2** into a controller for
 ![Control, Audio, Jam and Games on the two MK2 screens](examples/modes.gif)
 
 The MK2 is excellent hardware, with 16 pressure-sensitive pads, a jog wheel,
-8 endless knobs and two LCDs, but it depends on a proprietary driver stack.
-quant_pads gives it a second life. A desk full of agent terminals is the
+8 endless knobs and two LCDs, but it depends on a proprietary driver stack, and
+Native Instruments ended its support in 2024. quant_pads gives it a second life
+and keeps working units out of the waste. A desk full of agent terminals is the
 modern studio, so it has special support for **AI agents**: a pad lights up
 red while the agent on that workspace is really working, and a robot on the
 LCD shows who it is and for how long.
@@ -114,6 +115,7 @@ Each one serves a single feature. Without it, only that feature stops.
 | [Configuration](docs/configuration.md) | config files, your own buttons, tuning |
 | [Architecture](docs/architecture.md) | modules, threads, agent detection, how to extend it |
 | [AGENTS.md](AGENTS.md) | rules for changing the code, for AI agents and people |
+| [Firmware](docs/firmware.md) | the versions, why some units are slow, and how to rescue them |
 | [Notes](docs/notes) | measured findings and traps, per subsystem |
 
 ## Credits and license
