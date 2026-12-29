@@ -271,12 +271,15 @@ class TogetherTest(unittest.TestCase):
         self.a._save_brightness()
         self.assertTrue(self.unit("A")._screens_off)
 
-    def test_screen_light_is_remembered_per_unit(self):
+    def test_look_of_the_screens_is_remembered_per_unit(self):
         self.a._save_brightness()
-        self.assertFalse(list(Path(self.tmp).glob("backlight*")))   # the default can change
-        self.a.dev.backlight = 28
+        for what in ("contrast", "backlight"):      # or a new default never arrives
+            self.assertFalse(Path(self.tmp, f"{what}-A").exists())
+        self.a.dev.contrast, self.a.dev.backlight = 50, 28
         self.a._save_brightness()
         self.assertEqual(self.unit("A").dev.backlight, 28)
+        self.assertEqual(self.unit("A").dev.contrast, 50)
+        self.assertEqual(self.unit("C").dev.contrast, 25)
         self.assertEqual(self.unit("C").dev.backlight, 35)
         for bad in ("0", "900", "x"):
             Path(self.tmp, "backlight-A").write_text(bad)

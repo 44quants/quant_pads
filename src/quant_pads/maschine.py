@@ -42,7 +42,7 @@ SLOW_PACKET = 0.0005     # seconds between packets that make a unit slow
 # 35 on one with firmware 32, a much brighter 55 and 65 on one with 34.
 CONTRAST, BACKLIGHT = 25, 35
 # The same number doesn't look the same on every unit, so each can have its own.
-BACKLIGHTS = range(10, 66)
+CONTRASTS, BACKLIGHTS = range(15, 66), range(10, 66)
 
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
 PAD_PRESS_THRESHOLD = 500   # 12-bit pressure; grazes/bounce stay below this
@@ -131,6 +131,7 @@ class MaschineMK2:
     _next_write = 0.0
     _reader_stop: threading.Event | None = None
     brightness = 1.0              # dims LEDs and LCDs (encoder 8)
+    contrast = CONTRAST           # of the LCDs
     backlight = BACKLIGHT         # of the LCDs at full brightness
     _lit: tuple[int, int] | None = None   # contrast and backlight sent last
     # Asked between LCD strips. True after repainting pads that can't wait.
@@ -441,7 +442,7 @@ class MaschineMK2:
             return
         # Rounded up: the first step from zero has to show something.
         b = math.ceil(self.backlight * self.brightness) if on else 0
-        c = CONTRAST if b else 0        # dimming it would wash the picture out
+        c = self.contrast if b else 0        # dimming it would wash the picture out
         if self._lit == (c, b):
             return
         self._lit = c, b                # a refused one isn't tried on every frame

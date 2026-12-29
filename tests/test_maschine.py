@@ -426,6 +426,9 @@ class BacklightTest(unittest.TestCase):
             dev.brightness, dev.backlight = 1.0, 50
             dev.set_display_backlight(True)
             self.assertEqual(sent(), [(25, 50)] * 2)
+            dev.contrast = 40
+            dev.set_display_backlight(True)
+            self.assertEqual(sent(), [(40, 50)] * 2)
             dev.set_display_backlight(False)
             self.assertEqual(sent(), [(0, 0)] * 2)
 

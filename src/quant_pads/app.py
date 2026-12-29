@@ -138,6 +138,12 @@ KNOB_INFO = [
     "VOL", "YT-5s", "", "", "", "WIN>MON", "WIN>WS", "DIM/LK",
 ]
 
+# With SHIFT, per unit: what it sets, its name, the range and the default.
+SCREEN_KNOBS = {
+    7: ("contrast", "Contrast", maschine.CONTRASTS, maschine.CONTRAST),
+    8: ("backlight", "Screen light", maschine.BACKLIGHTS, maschine.BACKLIGHT),
+}
+
 FRAME = 0.036             # audio, jam, games and splashes. Two full LCDs and
                           # the pads stay under 480 reports a second, the
                           # rate a 20 s soak ran without input gaps
@@ -460,9 +466,10 @@ class App:
                 dev.brightness = level
             break
         self._screens_off = self._locked = dev.brightness <= 0.0
-        level = self._recall("backlight")
-        if level.isdecimal() and int(level) in maschine.BACKLIGHTS:
-            dev.backlight = int(level)
+        for what, _, levels, _ in SCREEN_KNOBS.values():
+            level = self._recall(what)
+            if level.isdecimal() and int(level) in levels:
+                setattr(dev, what, int(level))
 
         dev.on_pad = self._on_pad
         dev.on_pad_pressure = self._on_pad_pressure
@@ -1324,12 +1331,12 @@ class App:
         if self._locked and idx != 8:
             self._say_locked()
             return                      # only the dimmer works
+        if idx in SCREEN_KNOBS and not self._locked and self.dev.shift_held():
+            self._match_screens(idx, delta)
+            return
         if self._mode == "control":
             self._look(LOOK_ENCODERS[idx])
         if idx == 8:
-            if self.dev.shift_held() and not self._locked:
-                self._match_screens(delta)
-                return
             # LEDs and LCDs together, in every mode. _frame() sends it.
             steps = self._knobs.value(8, delta, knobs.DIM, clock.now())
             b = max(0.0, min(1.0, round(self.dev.brightness + steps*0.02, 3)))
@@ -2489,17 +2496,18 @@ class App:
             self.dev.set_pad_rgb(i, *rgb)
         self.dev.flush_leds()
 
-    def _match_screens(self, delta: int) -> None:
-        """SHIFT and knob 8: the LCDs of this unit at full brightness. Two
-        units with the same setting can look different, only eyes can tell."""
-        steps = self._knobs.value(8, delta, knobs.DIM, clock.now(), "match")
-        levels = maschine.BACKLIGHTS
-        level = max(levels[0], min(levels[-1], self.dev.backlight + steps))
-        if level != self.dev.backlight:
-            self.dev.backlight = level
+    def _match_screens(self, idx: int, delta: int) -> None:
+        """SHIFT and knob 7 or 8: the look of this unit's LCDs. Two units
+        with the same settings can look different, only eyes can tell."""
+        what, name, levels, _ = SCREEN_KNOBS[idx]
+        steps = self._knobs.value(idx, delta, knobs.DIM, clock.now(), "match")
+        old = getattr(self.dev, what)
+        level = max(levels[0], min(levels[-1], old + steps))
+        if level != old:
+            setattr(self.dev, what, level)
             self._b_pending = True
         self._matched_until = clock.now() + 1.8
-        self._say(f"Screen light {level}")
+        self._say(f"{name} {level}")
 
     def _light_screens(self) -> None:
         if self.use_screens:
@@ -2752,8 +2760,10 @@ class App:
         self._b_pending = False
         self._bwrite_at = clock.now()
         self._remember("brightness", f"{self.dev.brightness:.3f}")
-        if self.dev.backlight != maschine.BACKLIGHT or self._recall("backlight"):
-            self._remember("backlight", str(self.dev.backlight))
+        for what, _, _, default in SCREEN_KNOBS.values():
+            level = getattr(self.dev, what)
+            if level != default or self._recall(what):
+                self._remember(what, str(level))
 
     def shutdown(self) -> None:
         self.stop.set()

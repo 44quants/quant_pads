@@ -59,7 +59,7 @@ class ControlKnobTest(unittest.TestCase):
         a._group_held = {}
         a._look, a._wake, a.dev = mock.Mock(), threading.Event(), mock.Mock()
         a.dev.shift_held.return_value = False
-        a.dev.backlight = 35
+        a.dev.contrast, a.dev.backlight = 25, 35
         self.now = 100.0
         self.enterContext(mock.patch.object(
             app_mod.clock, "now", lambda: self.now))
@@ -101,6 +101,16 @@ class ControlKnobTest(unittest.TestCase):
         self.assertFalse(self.a._locked)
         self.turn(1, TURN)
         self.assertEqual(self.a._vol_steps, 102)
+
+    def test_shift_and_knob_7_set_the_contrast(self):
+        self.a.dev.shift_held.return_value = True
+        self.turn(7, 80)
+        self.assertEqual((self.a.dev.contrast, self.a.dev.backlight), (35, 35))
+        self.assertEqual(self.a._notice[0], "Contrast 35")
+        self.assertFalse(self.a._turned)                # no window moves
+        for ticks, end in ((-2000, 15), (2000, 65)):
+            self.turn(7, ticks)
+            self.assertEqual(self.a.dev.contrast, end)
 
     def test_shift_and_knob_8_match_the_screens(self):
         self.a.dev.brightness = 1.0

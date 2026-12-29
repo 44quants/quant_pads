@@ -53,8 +53,8 @@ Text, delivery to the panels and the visual style. Read before changing
   report with an unknown id hung the unit until it was unplugged. Don't probe it.
 - The same two units came with contrast 25 and backlight 35, and 55 and 65. The
   app sets the first pair on every unit. Both then report the same numbers, but
-  the user still saw a difference. Hence SHIFT + knob 8, which sets the backlight
-  of one unit.
+  the user still saw a difference, also after trying other backlights. Hence
+  SHIFT + knob 7 and 8, contrast and backlight of one unit.
 - Knob 8 dims the backlight with the LEDs and leaves the contrast alone. One
   setting takes 0.4 ms per LCD, sent from the frame and only when it changed.
   `_screens_off` means dark, at 0%. `_locked` lasts from 0% until 100%, so a unit
