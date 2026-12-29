@@ -347,7 +347,7 @@ class DialogTest(unittest.TestCase):
         left = CheckedCanvas()
         d.draw_left(left, SMALL, 0)
         self.assertTrue(any(x.startswith("../") and x.endswith("/end") for x in left.labels))
-        assign.draw_hold(CheckedCanvas(), SMALL, BIG, "8", 1.0)
+        assign.draw_hold(CheckedCanvas(), SMALL, BIG, "ASSIGN BUTTON 8", 1.0)
 
 
 class HoldTest(unittest.TestCase):
@@ -374,6 +374,7 @@ class HoldTest(unittest.TestCase):
         a.cfg, a.state = CFG, self.state
         a._buttons_mtime, a._button_specs = 0.0, {}
         a._btn_flash, a._btn_starting = {}, set()
+        a._group_held = {}
         a._jog_down = a._jog_dirty = False
         a._jog_dir = a._last_jog_at = a._jog_mute_until = 0
         a.stop = threading.Event()

@@ -12,9 +12,9 @@ KEYS = ("ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789-.+")
 _ALL = "".join(KEYS)
 
 
-def draw_hold(c, font, big, button, held):
+def draw_hold(c, font, big, title, held):
     c.clear()
-    ui.label(c, 0, 10, 256, f"ASSIGN BUTTON {button}", big, "center")
+    ui.label(c, 0, 10, 256, title, big, "center")
     ui.meter(c, 28, 34, 200, 8, (held - SHOW_SECS) / (HOLD_SECS - SHOW_SECS))
     ui.label(c, 0, 50, 256, "Keep holding", font, "center")
 

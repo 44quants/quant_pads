@@ -15,7 +15,7 @@ class DictationTest(unittest.TestCase):
         a._mode = "control"
         a._screens_off = a._dictation = a._dict_enter_pending = False
         a._dict_check_at = a._dict_stopped_at = 0
-        a._pad_held, a._last_pad_tap = {}, {}
+        a._pad_held, a._last_pad_tap, a._group_held = {}, {}, {}
         a.focused_monitor = Mock()
         a.stop = threading.Event()
         self.clock = self.enterContext(patch.object(app.clock, "now", return_value=100))

@@ -36,6 +36,8 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   the other one would become a full poll.
 - Leaving Audio on one unit cut the EQ and the spectrum for the other, and
   leaving Control stopped its dictation. Count users, and note who started.
+- Pinning was on SHIFT + group first. SHIFT shows the cheat sheet, so nobody
+  saw the confirmation. Don't put anything that answers on the LCD behind SHIFT.
 - `sys.setswitchinterval` is global. Restoring it per unit slowed the threads
   down while the other one still played.
 

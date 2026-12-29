@@ -56,6 +56,7 @@ class ControlKnobTest(unittest.TestCase):
         a._mode, a._screens_off, a.use_screens = "control", False, False
         a._knobs, a._turned, a._vol_steps = knobs.Knobs(), deque(), 0
         a._pad_held, a._jam, a._dictation = {}, None, False
+        a._group_held = {}
         a._look, a._wake, a.dev = mock.Mock(), threading.Event(), mock.Mock()
         self.now = 100.0
         self.enterContext(mock.patch.object(

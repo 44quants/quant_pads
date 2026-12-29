@@ -19,7 +19,7 @@ from quant_pads import app as app_mod, lcd, splash
 def make_stub(mode="control", modes=("control", "audio", "jam")):
     st = types.SimpleNamespace(
         _mode=mode, _modes=list(modes),
-        _pad_held={}, _jog_dir=0, _jog_down=False, _jog_dirty=False,
+        _pad_held={}, _group_held={}, _jog_dir=0, _jog_down=False, _jog_dirty=False,
         _dictation=False, _dictation_unit=None,
     )
     st._mode_changed = threading.Event()
@@ -234,7 +234,8 @@ class SplashPrecedenceTest(unittest.TestCase):
             _draw_notice=lambda r, t: None,
             _lcd_repaint_pending=[False, False],
             _screen_hash={0: None, 1: None}, _disp_at={0: 0.0, 1: 0.0},
-            _audio=None, _jam=None, _assign=None, _btn_held=None)
+            _audio=None, _jam=None, _assign=None, _btn_held=None,
+            _group_held={})
         return st, calls
 
     def test_splash_beats_peek(self):

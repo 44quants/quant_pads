@@ -409,6 +409,9 @@ class App:
         self._b_pending = False       # brightness change not yet persisted
         self._last_pad_tap: dict[int, float] = {}   # pad idx -> last tap time
         self._pad_held: dict[int, float] = {}       # pad idx -> press start
+        # Group button -> press start. Whoever pops it acts, so a release at
+        # the two-second mark can't both pin and switch.
+        self._group_held: dict[str, float] = {}
         self._follow_at = 0.0         # pending post-close focus jump
         self._follow = []             # windows after the closed one, in order
         self._screens_off = False     # brightness knob at zero
@@ -512,7 +515,6 @@ class App:
         self._pin = "" if self._pin == mon.name else mon.name
         print(f"unit {self.dev.serial}: " + (f"stays on {mon.name}" if self._pin
               else "follows the focus"), file=sys.stderr, flush=True)
-        # SHIFT still covers the screen with its cheat sheet.
         self._say(f"Stays on monitor {mon.group}" if self._pin else "Follows the focus", 3)
         jobs.submit("state", "pin", lambda: self._remember("monitor", self._pin), self)
 
@@ -852,6 +854,7 @@ class App:
         # drop in-flight gestures so a half-finished hold/jog can't
         # misfire after the switch (dictation is control-mode only)
         self._pad_held.clear()
+        self._group_held.clear()
         self._jog_dir = 0
         self._turned = deque()
         self._jog_down = self._jog_dirty = False
@@ -973,6 +976,14 @@ class App:
                     except Exception as e:
                         print(f"close failed: {e}", file=sys.stderr, flush=True)
             return
+        if name.startswith("group_"):
+            # Switch on release, a hold pins the monitor instead.
+            if down:
+                if self._group_monitor(name):
+                    self._group_held[name] = clock.now()
+            elif self._group_held.pop(name, None) is not None:
+                self._focus_group(name)
+            return
         if name == "rec":
             # click-to-talk: a press starts dictating, the next stops
             # it; the rec LED blinks while recording. No tap combos.
@@ -1027,22 +1038,23 @@ class App:
             except Exception as e:
                 print(f"fullscreen failed: {e}", file=sys.stderr, flush=True)
             return
-        if not name.startswith("group_"):
-            print(f"button {name}", file=sys.stderr, flush=True)
+        print(f"button {name}", file=sys.stderr, flush=True)
+
+    def _group_monitor(self, name: str) -> hypr.Monitor | None:
+        gi, mons = ord(name[-1].lower()) - ord("a"), self.state.monitors
+        return mons[gi] if 0 <= gi < len(mons) else None
+
+    def _focus_group(self, name: str) -> None:
+        mon = self._group_monitor(name)
+        if mon is None:
             return
-        gi = ord(name[-1].lower()) - ord("a")
-        mons = self.state.monitors
-        if 0 <= gi < len(mons):
-            if self.dev.shift_held():
-                self._toggle_pin(mons[gi])
-                return
-            try:
-                print(f"group {name[-1].upper()}: focus {mons[gi].name}",
-                      file=sys.stderr, flush=True)
-                hypr.focus_monitor(mons[gi].name)
-                self._jog_step_at = 0.0
-            except Exception as e:
-                print(f"group action failed: {e}", file=sys.stderr, flush=True)
+        try:
+            print(f"group {name[-1].upper()}: focus {mon.name}",
+                  file=sys.stderr, flush=True)
+            hypr.focus_monitor(mon.name)
+            self._jog_step_at = 0.0
+        except Exception as e:
+            print(f"group action failed: {e}", file=sys.stderr, flush=True)
 
     def _ask_poweroff(self, now: float) -> None:
         """Closing the last window with one click too many must not switch
@@ -1188,7 +1200,13 @@ class App:
             self._btn_starting.discard(name)
 
     def _watch_hold(self, now: float) -> None:
-        """A display button held for two seconds takes over this workspace."""
+        """Held for two seconds, a display button takes over this workspace
+        and a group button pins its monitor."""
+        for name, t0 in list(self._group_held.items()):
+            if now - t0 >= assign.HOLD_SECS and self._group_held.pop(name, None) is not None:
+                mon = self._group_monitor(name)
+                if mon:
+                    self._toggle_pin(mon)
         if self._assign is not None and self._assign.expired(now):
             self._assign = None
             self._say("Nothing saved")
@@ -1290,6 +1308,7 @@ class App:
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
                     self._pad_held.clear()
+                    self._group_held.clear()
                     self._btn_held = self._assign = None
                     if self._jam is not None:
                         self._jam.reset_input()
@@ -2313,8 +2332,15 @@ class App:
         else:
             self.draw_stats(left)
             held = self._btn_held
+            group = next(reversed(list(self._group_held.items())), None)
+            mon = group and self._group_monitor(group[0])
             if held and t - held[1] >= assign.SHOW_SECS:
-                assign.draw_hold(right, self.font_s, self.font, held[0][-1], t - held[1])
+                assign.draw_hold(right, self.font_s, self.font,
+                                 f"ASSIGN BUTTON {held[0][-1]}", t - held[1])
+            elif mon and t - group[1] >= assign.SHOW_SECS:
+                assign.draw_hold(right, self.font_s, self.font, "FOLLOW THE FOCUS"
+                                 if self._pin == mon.name else f"STAY ON MONITOR {mon.group}",
+                                 t - group[1])
             else:
                 self.draw_right(right, t)
                 self._draw_notice(right, t)
@@ -2452,6 +2478,7 @@ class App:
     def _device_lost(self) -> None:
         """An unplug loses release edges. Never replay a hold after reconnect."""
         self._pad_held.clear()
+        self._group_held.clear()
         self._last_pad_tap.clear()
         self._btn_held = self._assign = None
         if self._jam is not None:

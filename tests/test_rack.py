@@ -118,9 +118,13 @@ class TogetherTest(unittest.TestCase):
         a = app.App(dev, app.load_config(), desk=self.desk)
         return a
 
-    def shift(self, a, name):
-        with mock.patch.object(a.dev, "shift_held", return_value=True):
+    def hold(self, a, name, secs=2.0):
+        now = 5000.0
+        with mock.patch.object(app.clock, "now", side_effect=lambda: now):
             a._on_button(name, True)
+            now += secs
+            a._watch_hold(now)
+            a._on_button(name, False)
 
     def test_each_has_its_mode_and_both_see_the_agents(self):
         self.a._enter_mode("audio")
@@ -146,8 +150,49 @@ class TogetherTest(unittest.TestCase):
             self.a._poll_desktop(2000.0)
             self.assertEqual(poll.call_count, 3)
 
+    def test_a_tap_switches_on_release(self):
+        focus = self.hypr["focus_monitor"]
+        self.a._on_button("group_B", True)
+        focus.assert_not_called()
+        self.a._on_button("group_B", False)
+        focus.assert_called_once_with("R")
+        self.hold(self.a, "group_A", 1.9)                   # let go too early to pin
+        focus.assert_called_with("L")
+        self.assertEqual(self.a._pin, "")
+        focus.reset_mock()
+        self.a._on_button("group_C", True)                  # no such monitor
+        self.a._on_button("group_C", False)
+        self.a._on_button("group_B", False)                 # pressed in another mode
+        self.a._on_button("group_B", True)
+        self.a._enter_mode("audio")
+        self.a._enter_mode("control")
+        self.a._on_button("group_B", False)
+        self.a._on_button("group_B", True)
+        self.a._device_lost()
+        self.a._watch_hold(app.clock.now() + 9)
+        focus.assert_not_called()
+        self.assertEqual(self.a._pin, "")
+
+    def test_the_hold_says_what_it_does(self):
+        a, now, titles = self.a, 5000.0, []
+        a._splash_until, a._pin = 0.0, "L"
+        with mock.patch.object(app.clock, "now", side_effect=lambda: now), \
+                mock.patch.object(app.assign, "draw_hold",
+                                  side_effect=lambda c, f, b, title, t: titles.append(title)):
+            for name in ("group_A", "group_B"):
+                a._on_button(name, True)
+                for step in (0.1, 0.9):
+                    now += step
+                    a._disp_at = [0.0, 0.0]
+                    a.update_screens()
+                a._group_held.clear()
+            a._on_button("group_B", True)
+            a._watch_hold(now + 2.0)
+        self.assertEqual(titles, ["FOLLOW THE FOCUS", "STAY ON MONITOR B"])
+        self.assertEqual(a._notice[0], "Stays on monitor B")
+
     def test_a_pinned_unit_stays_on_its_monitor(self):
-        self.shift(self.b, "group_B")
+        self.hold(self.b, "group_B")
         self.hypr["focus_monitor"].assert_not_called()
         self.assertEqual((self.a.focused_monitor().name, self.b.focused_monitor().name), ("L", "R"))
         self.b._on_pad(3, True, 1)
@@ -166,7 +211,7 @@ class TogetherTest(unittest.TestCase):
         self.assertEqual(self.b.focused_monitor().name, "L")
         self.a.state.monitors = monitors
         self.assertEqual(self.b.focused_monitor().name, "R")
-        self.shift(self.b, "group_B")
+        self.hold(self.b, "group_B")
         self.assertEqual(self.b.focused_monitor().name, "L")
         self.assertEqual(self.unit("B")._pin, "")
 

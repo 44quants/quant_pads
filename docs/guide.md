@@ -42,9 +42,10 @@ mode, screens, brightness and lock, so one can run Audio while the other
 controls the desktop. Unplugged, it comes back in the mode it was in.
 
 By default every controller in Control mode shows the focused monitor.
-**SHIFT + group A-H** makes one stay on that monitor: its pads, workspace LEDs
-and right LCD no longer follow the focus. The same keys again release it. It is
-remembered per controller, also after a restart.
+Hold a **group button A-H** for 2 s to make one stay on that monitor: its pads,
+workspace LEDs and right LCD no longer follow the focus. Hold the same button
+again to release it. The right LCD counts down and confirms. It is remembered
+per controller, also after a restart.
 
 | Shared by all | Separate |
 |---|---|
@@ -104,8 +105,8 @@ wheel does one thing per click.
 
 | Control | Action |
 |---|---|
-| group A-H | focus a monitor, ordered top left to bottom right. The LED takes the highest-priority color on that monitor |
-| SHIFT + group A-H | [stay on that monitor](#two-or-more-controllers), or follow the focus again |
+| group A-H, tap | focus a monitor when you let go, ordered top left to bottom right. The LED takes the highest-priority color on that monitor |
+| group A-H, hold 2 s | [stay on that monitor](#two-or-more-controllers), or follow the focus again |
 | display buttons 1-8 | your own commands or whole workspaces. Hold one for 2 s to [assign it](#a-workspace-on-a-button) |
 | PLAY | play or pause the active player. Green while a player exists, brighter while it plays |
 | REC | click to start dictating, click again to stop |

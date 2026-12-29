@@ -297,6 +297,7 @@ class DisplayRecoveryTest(unittest.TestCase):
 
     def setUp(self):
         a = self.a = app.App.__new__(app.App)
+        a._group_held = {}
         a.dev = make_dev()
         a._mode = "control"
         a.use_screens = True

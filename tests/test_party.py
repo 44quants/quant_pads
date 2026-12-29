@@ -536,6 +536,7 @@ class SwingButtonTest(unittest.TestCase):
     def test_a_mode_switch_ends_the_party_at_once(self):
         a = app.App.__new__(app.App)
         a._mode, a._modes, a._pad_held = "audio", ["audio", "control"], {}
+        a._group_held = {}
         a._mode_changed, a._dictation = threading.Event(), False
         a._audio, _ = self.mode()
         a._audio.on_button("swing", True)
