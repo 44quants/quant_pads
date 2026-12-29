@@ -222,7 +222,7 @@ class SplashPrecedenceTest(unittest.TestCase):
         calls = []
         dev = types.SimpleNamespace(
             shift_held=lambda: shift,
-            send_display=lambda disp, buf: True)
+            send_display=lambda disp, buf, full=False: True)
         st = types.SimpleNamespace(
             use_screens=True, _screens_off=False,
             _splash_until=(_time.time() + 1.5) if splash_active else 0.0,

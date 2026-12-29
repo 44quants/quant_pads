@@ -3,6 +3,8 @@
 
 """Protocol unit tests — no hardware needed."""
 
+from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -26,6 +28,7 @@ def make_dev():
     dev._pad_hot = [False] * 16
     dev._enc_values = [0] * 9
     dev._enc_init = False
+    dev._sent, dev._healed = [None]*16, 0
     dev.on_pad = lambda *a: None
     dev.on_pad_pressure = lambda *a: None
     dev.on_button = lambda *a: None
@@ -217,6 +220,76 @@ class DisplayTest(unittest.TestCase):
             self.assertEqual(len(w), 265)
             self.assertEqual(w[0], 0xE1)
             self.assertEqual(w[3], i * 8)
+
+
+class SlowUnitTest(unittest.TestCase):
+    """Firmware 0.22 takes eight times as long for a picture."""
+
+    def setUp(self):
+        self.dev = make_dev()
+        self.dev.slow = True
+        self.ram = [bytearray(2048), bytearray(2048)]
+        self.got, self.ok = [], True
+        self.dev._write = self.write
+
+    def write(self, data):
+        if not self.ok:
+            return False
+        self.got.append((data[0] & 1, data[3]//8))
+        if data[0] >= 0xE0 and self.got[-1] != getattr(self, "lost", None):
+            at = data[3]*32
+            self.ram[data[0] & 1][at:at+256] = data[9:]
+        return True
+
+    def send(self, display, buf, **kw):
+        self.got = []
+        sent = self.dev.send_display(display, buf, **kw)
+        return sent, len(self.got)
+
+    def test_only_changes_and_one_repair_travel(self):
+        a, b = bytearray(2048), bytearray(2048)
+        self.assertEqual(self.send(0, a), (True, 8))        # nothing known yet
+        self.assertEqual(self.send(0, a), (True, 1))
+        self.assertEqual(self.send(1, b), (True, 8))        # the screens are separate
+        a[3*256] = 1
+        self.assertLessEqual(self.send(0, a)[1], 2)
+        self.assertEqual(bytes(self.ram[0]), bytes(a))
+        self.assertEqual(self.send(0, a, full=True), (True, 8))
+
+    def test_a_silently_lost_strip_comes_back_during_animation(self):
+        a = bytearray(2048)
+        self.send(0, a)
+        a[5*256:6*256] = b"x"*256
+        self.lost = 0, 5
+        self.send(0, a)
+        self.lost = None
+        for i in range(8):                                  # another strip keeps moving
+            a[0] = i + 1
+            self.send(0, a)
+        self.assertEqual(bytes(self.ram[0]), bytes(a))
+
+    def test_a_refused_strip_is_sent_again(self):
+        a = bytearray(b"y"*2048)
+        self.ok = False
+        self.assertFalse(self.send(0, a)[0])
+        self.ok = True
+        self.assertEqual(self.send(0, a), (True, 8))
+
+    def test_a_quick_unit_gets_whole_pictures(self):
+        self.dev.slow = False
+        for _ in range(3):
+            self.assertEqual(self.send(0, bytes(2048)), (True, 8))
+
+    def test_the_interval_comes_from_the_firmware(self):
+        with tempfile.TemporaryDirectory() as base:
+            end = Path(base, "hidraw7/ep_02")
+            end.mkdir(parents=True)
+            Path(base, "hidraw7/device").mkdir()
+            for text, slow in (("1ms", True), ("125us", False), ("?", False)):
+                (end/"interval").write_text(text + "\n")
+                self.assertEqual(maschine.output_interval("/dev/hidraw7", base)
+                                 >= maschine.SLOW_PACKET, slow)
+            self.assertEqual(maschine.output_interval("/dev/hidraw8", base), 0)
 
 
 class DisplayRecoveryTest(unittest.TestCase):

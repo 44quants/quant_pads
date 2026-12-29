@@ -2334,7 +2334,9 @@ class App:
                     continue
                 repainted = True
             self._disp_at[disp] = now
-            sent = self.dev.send_display(disp, canv.buf)
+            # Everything after a gap or a failure, and for the safety repaint.
+            whole = not changed or self._screen_hash[disp] is None
+            sent = self.dev.send_display(disp, canv.buf, whole)
             # Even the previous hash is unsafe after a partial upload.
             self._screen_hash[disp] = h if sent else None
             self._lcd_repaint_pending[disp] = changed and sent

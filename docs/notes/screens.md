@@ -43,6 +43,17 @@ Text, delivery to the panels and the visual style. Read before changing
   writes lack a panel acknowledgement, so repaint a settled screen
   once after 600 ms. Stagger the two repaints and keep the 33 ms cap.
 
+- Units differ. Firmware 0.20 (bcdDevice) asks for output every 125 us, 0.22
+  every 1 ms, with the same reports. A strip is five packets, so both screens
+  take about 10 ms on one and 80 ms on the other, 13 fps. Such a unit only gets
+  changed strips, plus one unchanged strip per picture that repairs a lost one.
+  Simulated at that speed, Audio went from 13 to 28 fps and SWING to 18.
+- HIDIOCSOUTPUT takes the same slow endpoint as write(). SET_REPORT on the
+  control endpoint isn't a way out either: 0.22 stalled it, and a 265-byte
+  report with an unknown id hung the unit until it was unplugged. Don't probe it.
+- The same two units came with contrast 25 and backlight 35, and 55 and 65. The
+  app sets the first pair on every unit.
+
 - The journal recorded a 16 s input gap about 6 s after Jam → Games
   while the reader was still running. The cause remains unconfirmed.
   Pace writes across panel and LED boundaries. With 1 ms spacing,

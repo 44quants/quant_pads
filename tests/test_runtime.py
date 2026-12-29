@@ -14,8 +14,7 @@ from quant_pads import app, audio, clock, engine, hypr, jobs, lcd, maschine, mpr
 
 
 def device():
-    with mock.patch.object(maschine.os, "open", return_value=99), \
-            mock.patch.object(maschine.MaschineMK2, "_display_cfg", return_value=(25, 35)):
+    with mock.patch.object(maschine.os, "open", return_value=99):
         dev = maschine.MaschineMK2("dummy")
     dev.sent = []
     dev._write = lambda data: dev.sent.append(data) or True

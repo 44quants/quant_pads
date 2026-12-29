@@ -112,8 +112,7 @@ class TogetherTest(unittest.TestCase):
             hypr.Monitor("L", 1, 11, True, group="A"), hypr.Monitor("R", 0, 2, False, group="B")])
 
     def unit(self, serial):
-        with mock.patch.object(maschine.os, "open", return_value=-1), \
-                mock.patch.object(maschine.MaschineMK2, "_display_cfg", return_value=(1, 1)):
+        with mock.patch.object(maschine.os, "open", return_value=-1):
             dev = maschine.MaschineMK2("/fake", serial)
         dev._write = lambda data: True
         a = app.App(dev, app.load_config(), desk=self.desk)

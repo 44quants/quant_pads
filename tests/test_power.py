@@ -115,8 +115,7 @@ class PowerTest(unittest.TestCase):
         # Exercise real HID packing with only the OS boundary mocked.
         a = self.a
         reports = []
-        with patch.object(maschine.os, "open", return_value=123), \
-                patch.object(maschine.MaschineMK2, "_display_cfg", return_value=(25, 35)):
+        with patch.object(maschine.os, "open", return_value=123):
             a.dev = maschine.MaschineMK2("dummy")
         def capture(data):
             reports.append(data)

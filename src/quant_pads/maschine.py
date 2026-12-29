@@ -21,6 +21,7 @@ descriptor — see THIRD_PARTY_NOTICES.md:
 from __future__ import annotations
 
 import fcntl
+import glob
 import os
 import select
 import threading
@@ -34,6 +35,11 @@ MK2_PID = 0x1140
 # controller time to service its continuous ~750 Hz pressure stream.
 REPORT_INTERVAL = 0.001
 INPUT_GAP = 0.050
+SLOW_PACKET = 0.0005     # seconds between packets that make a unit slow
+
+# One look for all units. Their own settings differ: contrast 25 and backlight
+# 35 on one with firmware 0.20, a much brighter 55 and 65 on one with 0.22.
+CONTRAST, BACKLIGHT = 25, 35
 
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
 PAD_PRESS_THRESHOLD = 500   # 12-bit pressure; grazes/bounce stay below this
@@ -94,6 +100,18 @@ def find_units(base: str = "/sys/class/hidraw") -> dict[str, str]:
     return units
 
 
+def output_interval(path: str, base: str = "/sys/class/hidraw") -> float:
+    """Seconds between two 64-byte packets to the unit, from its firmware."""
+    try:
+        ends = glob.glob(f"{base}/{os.path.basename(path)}/device/../ep_0*/interval")
+        with open(ends[0]) as fh:
+            text = fh.read().strip()
+        number = float(text.rstrip("mus"))
+        return number / (1e6 if text.endswith("us") else 1e3)
+    except (OSError, IndexError, ValueError):
+        return 0.0
+
+
 def find_hidraw(serial: str = "") -> str | None:
     """The node of one controller, or of the first one found."""
     units = find_units()        # the caller reports a permission error
@@ -102,6 +120,9 @@ def find_hidraw(serial: str = "") -> str | None:
 
 class MaschineMK2:
     serial = ""
+    # Firmware 0.22 takes a packet per millisecond, 0.20 eight. Both screens
+    # in full then need 80 ms, so such a unit only gets the strips that changed.
+    slow = False
     last_in: float | None = None  # monotonic, only while streaming
     input_gaps = 0
     _next_write = 0.0
@@ -131,7 +152,9 @@ class MaschineMK2:
         self._pad_hot = [False] * 16       # nonzero-pressure tracking
         self._enc_values = [0] * 9
         self._enc_init = False
-        self._disp_cfg = self._display_cfg()
+        self.slow = output_interval(path) >= SLOW_PACKET
+        self._sent: list = [None] * 16   # LCD strips the unit should be showing
+        self._healed = 0                 # the next one to repeat unchanged
 
         # callbacks (set by the app)
         self.on_pad: Callable[[int, bool, float], None] = lambda i, d, p: None
@@ -183,6 +206,8 @@ class MaschineMK2:
         self._pad_pressed = [False] * 16
         self._pad_hot = [False] * 16
         self._enc_init = False
+        self.slow = output_interval(path) >= SLOW_PACKET
+        self._sent = [None] * 16
         self.mark_leds_dirty()
         self.dead = False  # publish only after resetting the input baselines
         return True
@@ -373,42 +398,41 @@ class MaschineMK2:
 
     # -- displays ------------------------------------------------------------
 
-    def send_display(self, display: int, buf: bytes | bytearray) -> bool:
-        """True only if hidraw accepted all eight complete LCD reports."""
+    def _stale_strips(self, display: int, buf: bytes) -> list[int]:
+        """What a slow unit has to get: the changed strips and one more.
+
+        A strip can get lost without a trace. A full picture repairs that by
+        itself, here every strip gets its turn."""
+        shown = self._sent[display*8:display*8 + 8]
+        self._healed = (self._healed + 1) % 8
+        return [i for i in range(8)
+                if i == self._healed or shown[i] != buf[i*256:(i + 1)*256]]
+
+    def send_display(self, display: int, buf: bytes | bytearray,
+                     full: bool = False) -> bool:
+        """True only if hidraw accepted every LCD report that was needed."""
         if len(buf) != 2048:
             raise ValueError("framebuffer must be 2048 bytes (256x64 1bpp)")
         rid = 0xE0 | display
         with self._wlock:
-            for chunk in range(8):
+            for chunk in (self._stale_strips(display, buf) if self.slow and not full
+                          else range(8)):
                 if self.urgent_pads() and not self._flush_pads():
                     return False
                 hdr = bytes((rid, 0x00, 0x00, chunk * 8, 0x00, 0x20, 0x00, 0x08, 0x00))
                 # HID reports are indivisible. A short write needs a fresh
                 # frame on a later tick, never a headerless remainder.
-                if not self._write(hdr + bytes(buf[chunk * 256:(chunk + 1) * 256])):
+                strip = bytes(buf[chunk * 256:(chunk + 1) * 256])
+                self._sent[display*8 + chunk] = None
+                if not self._write(hdr + strip):
                     return False
+                self._sent[display*8 + chunk] = strip
         return True
 
-    def _display_cfg(self) -> tuple[int, int]:
-        """The unit's own contrast/brightness (feature report 0xF8).
-
-        A (0, 0) read means the backlight is currently off — that is not a
-        restore value, so fall back to the observed default."""
-        try:
-            buf = bytearray(16)
-            buf[0] = 0xF8
-            fcntl.ioctl(self.fd, 0xC0004807 | (16 << 16), buf, True)
-            if buf[8] or buf[9]:
-                return buf[8], buf[9]
-        except OSError:
-            pass
-        return 0x19, 0x23
-
     def set_display_backlight(self, on: bool) -> None:
-        """True = the unit's own contrast/brightness; False = backlight off."""
         if self.dead:
             return
-        c, b = self._disp_cfg if on else (0, 0)
+        c, b = (CONTRAST, BACKLIGHT) if on else (0, 0)
         for rid in (0xF8, 0xF9):
             try:
                 fcntl.ioctl(

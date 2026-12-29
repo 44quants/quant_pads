@@ -27,7 +27,7 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - Use `clock.now()` for app timers and `time.time()` only against file
   dates and database rows. NTP steps used to freeze gestures.
 
-## Several controllers (built on fake units, 2026-12)
+## Several controllers (2026-12)
 
 - Every MK2 has a serial number in HID_UNIQ. hidraw numbers change with every
   plug, so never remember a unit by its node.
