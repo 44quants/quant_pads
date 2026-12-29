@@ -43,8 +43,8 @@ Text, delivery to the panels and the visual style. Read before changing
   writes lack a panel acknowledgement, so repaint a settled screen
   once after 600 ms. Stagger the two repaints and keep the 33 ms cap.
 
-- Units differ. [Firmware](../firmware.md) 32 asks for output every 125 us, 34
-  every 1 ms, with the same reports. A strip is five packets. Measured, it takes
+- Units differ. [Firmware](../firmware.md) 26 and 32 ask for output every 125 us, 34
+  every 1 ms, until that update is removed, with the same reports. A strip is five packets. Measured, it takes
   0.8 ms on one and 7.9 ms on the other, so both screens need 126 ms, 8 fps. Such a unit only gets
   changed strips, plus one unchanged strip per picture that repairs a lost one.
   Simulated at that speed, Audio went from 8 to 19 fps, but SWING only to 10.
