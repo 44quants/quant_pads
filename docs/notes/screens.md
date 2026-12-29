@@ -44,10 +44,10 @@ Text, delivery to the panels and the visual style. Read before changing
   once after 600 ms. Stagger the two repaints and keep the 33 ms cap.
 
 - Units differ. Firmware 0.20 (bcdDevice) asks for output every 125 us, 0.22
-  every 1 ms, with the same reports. A strip is five packets, so both screens
-  take about 10 ms on one and 80 ms on the other, 13 fps. Such a unit only gets
+  every 1 ms, with the same reports. A strip is five packets. Measured, it takes
+  0.8 ms on one and 7.9 ms on the other, so both screens need 126 ms, 8 fps. Such a unit only gets
   changed strips, plus one unchanged strip per picture that repairs a lost one.
-  Simulated at that speed, Audio went from 13 to 28 fps and SWING to 18.
+  Simulated at that speed, Audio went from 8 to 19 fps, but SWING only to 10.
 - HIDIOCSOUTPUT takes the same slow endpoint as write(). SET_REPORT on the
   control endpoint isn't a way out either: 0.22 stalled it, and a 265-byte
   report with an unknown id hung the unit until it was unplugged. Don't probe it.

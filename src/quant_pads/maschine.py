@@ -120,8 +120,8 @@ def find_hidraw(serial: str = "") -> str | None:
 
 class MaschineMK2:
     serial = ""
-    # Firmware 0.22 takes a packet per millisecond, 0.20 eight. Both screens
-    # in full then need 80 ms, so such a unit only gets the strips that changed.
+    # Firmware 0.22 takes a packet per millisecond at best, 0.20 eight. Both
+    # screens in full need 126 ms there, so it only gets what changed.
     slow = False
     last_in: float | None = None  # monotonic, only while streaming
     input_gaps = 0
