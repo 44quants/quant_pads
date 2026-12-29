@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Control LCD. Keep CPU and RAM fixed across all device counts."""
 
 from . import ui

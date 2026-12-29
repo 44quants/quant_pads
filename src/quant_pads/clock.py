@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Seconds since the epoch that never jump.
 
 NTP can move the system clock by hours shortly after boot. Every gesture,

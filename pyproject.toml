@@ -3,7 +3,6 @@ name = "quant-pads"
 version = "0.1.0"
 description = "Maschine MK2 as a Hyprland/Omarchy controller, media center, drum machine and party console"
 readme = "README.md"
-license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=2.4.6",

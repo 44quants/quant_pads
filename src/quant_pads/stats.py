@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """System stats for the left LCD: CPU, RAM, GPU/VRAM, NET, DSK.
 

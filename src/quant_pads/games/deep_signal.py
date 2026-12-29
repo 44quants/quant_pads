@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """SHIPS — two captains, two private fleets, one shared ocean."""
 
 import math

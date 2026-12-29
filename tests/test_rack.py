@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-
 """Several controllers: what they share, and what stays their own."""
 
 from pathlib import Path

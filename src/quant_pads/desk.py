@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-
 """What all connected controllers have in common.
 
 Every controller runs its own App with its own mode, screens and knobs. The

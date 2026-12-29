@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """The display loop, background lanes and the desktop connection."""
 
 import json

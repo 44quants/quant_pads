@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """The dance steps, for robots.
 
 Heads are rigid boxes. They never tilt or bend. They travel straight down

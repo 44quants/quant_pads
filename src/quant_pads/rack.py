@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-
 """Every connected controller, each with an App on a thread of its own.
 
 A controller is known by its serial number. It keeps its App while it is

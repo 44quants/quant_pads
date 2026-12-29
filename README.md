@@ -120,7 +120,7 @@ Each one serves a single feature. Without it, only that feature stops.
 
 ## Credits and license
 
-quant_pads is licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)).
+No license has been chosen for quant_pads yet.
 The bundled recordings keep their own licenses, CC0 1.0 and CC BY-SA 3.0.
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the details.
 

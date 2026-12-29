@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-
 """The wheel visits every window once, in screen order, also after moves."""
 
 import json

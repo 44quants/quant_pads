@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Memory (concentration) — the classic pairs game on 16 RGB pads.
 

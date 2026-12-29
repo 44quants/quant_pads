@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """4x4 Tic-Tac-Toe — continuous territory skirmish, the strategy game.
 

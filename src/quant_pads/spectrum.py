@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Realtime audio spectrum for the Hypr Audio pad visualizer.
 

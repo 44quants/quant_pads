@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Shared layout primitives for both monochrome displays."""
 
 from . import lcd

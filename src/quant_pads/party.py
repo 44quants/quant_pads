@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """SWING: the agents throw a party on both LCDs.
 
 They walk in, put a hand to an ear and show the raw onsets on their visors

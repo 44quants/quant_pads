@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Blocking helpers, off the HID reader and the loop that paints the pads.
 
 Each lane is one thread, so its jobs stay in order. A job that is already

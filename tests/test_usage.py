@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """CpuMeter io tracking tests — /proc readers are monkeypatched, no
 real process table needed."""

@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Naming a display button after a hold: what was found on the left LCD, a
 keyboard for the jog wheel on the right one. Knows nothing about windows."""
 

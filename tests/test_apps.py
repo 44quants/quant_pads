@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Workspaces on a display button: capture, buttons.toml, layout, dialog."""
 import os
 from pathlib import Path

@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Hypr Jam logic tests — velocity capture, voice overlap, knob edits,
 kit integrity. Engine tests run without audio hardware: the engine is

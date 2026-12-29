@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-
 """One feel for the eight knobs in every mode.
 
 The knobs have no clicks and report 1024 ticks per turn, so a step has to be

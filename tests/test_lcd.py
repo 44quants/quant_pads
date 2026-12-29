@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Text rendering degrades gracefully from full Unicode to a few
 hundred console-font glyphs — never straight to '?'. The chain:

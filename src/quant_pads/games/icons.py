@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Native 50 x 50 monochrome artwork for the MK2 rules cards."""
 
 MEMORY = (

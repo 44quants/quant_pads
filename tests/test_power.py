@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Power animations on the MK2 display, pad and feature reports."""
 import math
 import threading

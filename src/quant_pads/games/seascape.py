@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """One 512 x 64 ocean, sliced at the physical LCD seam."""
 import math
 

@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Signals for individual agent processes, independent of workspace layout."""
 
 from dataclasses import dataclass

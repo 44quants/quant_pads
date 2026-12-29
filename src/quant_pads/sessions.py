@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """What each agent is working on: the name of its session.
 
 Two Claudes look the same on the screen until you know that. Agents name

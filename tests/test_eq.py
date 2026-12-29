@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Simulate a long-lived EQ and a USB sink with changing Pulse indices."""
 
 import json

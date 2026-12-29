@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Pad holds and REC share one recorder. Never invoke the desktop in tests."""
 
 import subprocess

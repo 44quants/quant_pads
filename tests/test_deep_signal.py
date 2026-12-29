@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Drive the naval game through the shell, without hardware or sleeping."""
 import unittest
 from unittest.mock import patch

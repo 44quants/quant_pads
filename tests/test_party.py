@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """SWING: beat tracking, choreography and the party's life cycle."""
 
 import gc

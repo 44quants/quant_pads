@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """The whole application on a fake USB device, under random input.
 
 A socket pair stands in for hidraw, so the reader, the main loop, the mode

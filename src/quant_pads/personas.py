@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 """Headgear, ears and lines that tell the agent robots apart.
 
 The helmet, eyes and gestures stay shared, so every agent keeps the same

@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """256x64 1bpp canvas for the MK2 displays + PSF console font rendering.
 

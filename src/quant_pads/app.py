@@ -1,5 +1,4 @@
 # Copyright (C) 2025 Krzysztof Suchcicki
-# SPDX-License-Identifier: GPL-3.0-or-later
 
 """quant_pads — Maschine MK2 as a Hyprland/Omarchy workspace controller.
 

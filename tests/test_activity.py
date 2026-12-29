@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
 from datetime import datetime
 import json
 from pathlib import Path
