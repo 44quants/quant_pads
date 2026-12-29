@@ -188,6 +188,7 @@ COLORS = {
 }
 
 DICTATION_PAD = 15        # bottom-right pad: push-to-talk / Enter
+CARRY_SECS = 5.0          # knob 6 keeps its window this long, see _move_window_mon
 DICTATION_HOLD = 0.35     # hold this long before recording starts
 DICTATION_LIVE = (180, 0, 0)
 DICTATION_FLASH = (0, 140, 0)  # brief green on double-tap Enter
@@ -327,6 +328,7 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _away = False                    # in another mode since the last desktop poll
     _pin = ""                        # the monitor it stays on, else it follows the focus
+    _carried = ("", 0.0)             # window that knob 6 took off the pinned monitor, until
     _refused_until = 0.0             # telling that a pin turned a group button down
     _led_mode = "control"
     _jam = None
@@ -526,9 +528,10 @@ class App:
         self._say(f"Pinned to {mon.group}" if self._pin else "Unpinned", 3)
         jobs.submit("state", "pin", lambda: self._remember("monitor", self._pin), self)
 
-    def _pinned(self) -> hypr.Monitor | None:
+    def _pinned(self, st: hypr.State | None = None) -> hypr.Monitor | None:
         """The monitor it is pinned to, unless that one is unplugged."""
-        return next((m for m in self.state.monitors if m.name == self._pin), None)
+        return next((m for m in (st or self.state).monitors if m.name == self._pin),
+                    None) if self._pin else None
 
     def focused_monitor(self) -> hypr.Monitor | None:
         """The monitor this controller shows: its own one, else the focused."""
@@ -978,6 +981,9 @@ class App:
                                 self._ask_poweroff(clock.now())
                             return
                         self._poweroff_at = 0.0
+                        if self._pinned():
+                            self._close_pinned()
+                            return
                         # anchor BEFORE close: by the time close_active
                         # returns, activewindow may already be cleared
                         self._follow = self._after_active()
@@ -1424,11 +1430,12 @@ class App:
 
     def _move_window_ws(self, direction: int) -> None:
         st = hypr.poll()
-        win = next((c for c in st.clients if c.address == st.active_win),
-                   None)
+        win = self._target(st)
         if win is None:
-            self._say("No window focused")
+            self._no_window(st)
             return
+        if win.address != st.active_win:
+            hypr.focus_window(win.address)      # it only moves the focused one
         slot = (win.workspace_id - 1) % 10 + 1
         new_slot = (slot - 1 + direction) % 10 + 1
         print(f"move win -> slot {new_slot}", file=sys.stderr, flush=True)
@@ -1442,15 +1449,23 @@ class App:
         if len(st.monitors) < 2:
             self._say("Only one monitor")
             return
-        win = next((c for c in st.clients if c.address == st.active_win),
-                   None)
+        win = self._target(st)
+        pinned, now = self._pinned(st), clock.now()
+        if pinned and now < self._carried[1] and st.active_win == self._carried[0]:
+            # Already on another monitor. Turning on moves the same window on,
+            # not the next one off the pinned monitor.
+            win = next((c for c in st.clients if c.address == st.active_win), win)
         cur = next(
             (m for m in st.monitors
              if win is not None and m.active_ws == win.workspace_id),
             None) or next((m for m in st.monitors if m.focused), None)
         if win is None or cur is None:
-            self._say("No window focused")
+            self._no_window(st)
             return
+        if win.address != st.active_win:
+            hypr.focus_window(win.address)
+        if pinned:
+            self._carried = win.address, now + CARRY_SECS
         target = st.monitors[
             (st.monitors.index(cur) + direction) % len(st.monitors)]
         print(f"move win -> mon {target.group} ({target.name})",
@@ -1480,16 +1495,62 @@ class App:
             place = order[block] if own else host.get(st.ws_monitor.get(ws), 99)
             return place, not own, ws, c.spot or (c.x, c.y), c.address
 
-        return sorted(st.clients, key=key)
+        pinned = self._pinned(st)
+        return sorted((c for c in st.clients if not pinned or self._on(c, pinned, st)),
+                      key=key)
+
+    @staticmethod
+    def _on(c: hypr.Client, mon: hypr.Monitor, st: hypr.State) -> bool:
+        """Whether the window's workspace is on this monitor. The scratchpad
+        belongs to none."""
+        return c.workspace_id > 0 and st.ws_monitor.get(c.workspace_id) == mon.name
+
+    def _target(self, st: hypr.State) -> hypr.Client | None:
+        """The window that the jog press and knobs 6 and 7 work on: the focused
+        one. A pinned unit doesn't reach for one on another monitor, it takes
+        what had the focus last on the workspace its own monitor shows."""
+        win = next((c for c in st.clients if c.address == st.active_win), None)
+        mon = self._pinned(st)
+        if mon is None or win and (self._on(win, mon, st)
+                                   or win.workspace_id <= 0 and mon.focused):
+            return win
+        return min((c for c in st.clients if c.workspace_id == mon.active_ws),
+                   key=lambda c: c.recent, default=None)
+
+    def _no_window(self, st: hypr.State) -> None:
+        mon = self._pinned(st)
+        self._say(f"No window on {mon.group}" if mon else "No window focused")
+
+    def _close_pinned(self) -> None:
+        """The jog press of a pinned unit."""
+        st = hypr.poll()
+        win = self._target(st)
+        if win is None:
+            self._no_window(st)
+            return
+        if win.address != st.active_win and st.ws_windows.get(win.workspace_id, 2) > 1:
+            # The focus is on another monitor, so nothing shows which of these
+            # windows would go. A close can't be undone: mark it first.
+            hypr.focus_window(win.address)
+            self._jog_from(win.address)
+            self._say("Push to close it", 3)
+            return
+        self._follow = self._after(st, win.address)
+        self._follow_at = clock.now() + 0.4
+        print("jog click: close window on the pinned monitor", file=sys.stderr, flush=True)
+        hypr.close_window(win.address)
 
     def _after_active(self) -> list[str]:
-        """Addresses after the focused window, all the way round. Taken before
-        a close: its neighbor then slides into the very same place."""
         st = hypr.poll()
+        return self._after(st, st.active_win)
+
+    def _after(self, st: hypr.State, address: str) -> list[str]:
+        """Addresses after this window, all the way round. Taken before a
+        close: its neighbor then slides into the very same place."""
         wins = [c.address for c in self._ordered_wins(st)]
-        if st.active_win not in wins:
+        if address not in wins:
             return []
-        at = wins.index(st.active_win)
+        at = wins.index(address)
         return wins[at + 1:] + wins[:at]
 
     def _jog_from(self, address: str) -> None:
@@ -1511,18 +1572,24 @@ class App:
         # refocusing the window under the cursor when a ws flips. That steal
         # can come late: a slow turn would otherwise re-anchor on the
         # cursor's window every detent and ping-pong. It expires after 30s.
+        # Knob 6 can have taken it off the monitor of a pinned unit.
+        wins = self._ordered_wins(st)
         ws_of = {c.address: c.workspace_id for c in st.clients}
-        jog_ws = ws_of.get(self._jog_win)
+        jog_ws = next((c.workspace_id for c in wins if c.address == self._jog_win), None)
         anchored = (
             jog_ws is not None
             and now - self._jog_step_at < 30.0
             and (st.active_win == self._jog_win
                  or now - self._jog_step_at < 0.8
                  or ws_of.get(st.active_win) == jog_ws))
-        anchor = self._jog_win if anchored else st.active_win
-        wins = self._ordered_wins(st)
-        if not wins or not step:
+        if not step:
             return
+        if not wins:
+            if self._pinned(st):
+                self._no_window(st)
+            return
+        target = self._target(st)
+        anchor = self._jog_win if anchored else target.address if target else ""
         cur = next(
             (i for i, c in enumerate(wins) if c.address == anchor), None
         )

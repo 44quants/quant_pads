@@ -49,6 +49,18 @@ other group buttons are dark and only say how to unpin. If the monitor is
 unplugged, they work until it is back. The pin is remembered per controller,
 also after a restart.
 
+A pinned controller works on its own monitor, wherever the focus is:
+
+| Control | Pinned |
+|---|---|
+| jog wheel, turn | cycles through the windows of that monitor only, without the scratchpad |
+| jog wheel, press | closes a window of that monitor only. If the focus is on another monitor and several windows are visible, the first press focuses one and says **Push to close it**, the second closes it |
+| knob 7 | moves a window between the slots of that monitor |
+| knob 6 | sends a window of that monitor to another one. Within 5 s, further turns move the same window on, or back |
+
+They use the focused window. If the focus is on another monitor, they take the
+one that had it last on the workspace you see, and the focus goes there.
+
 | Shared by all | Separate |
 |---|---|
 | system volume, media, the EQ curve | mode, brightness, lock |

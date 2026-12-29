@@ -136,6 +136,7 @@ class Client:
     h: int = 0
     floating: bool = False
     spot: tuple[int, int] | None = None     # x, y without fullscreen, if known
+    recent: int = 99            # 0 had the focus last, 1 before that, ...
 
 
 @dataclass
@@ -236,6 +237,7 @@ def poll() -> State:
                 w=(c.get("size") or [0, 0])[0],
                 h=(c.get("size") or [0, 0])[1],
                 floating=bool(c.get("floating")),
+                recent=c.get("focusHistoryID", 99),
             )
             # A fullscreen window reports the corner of the monitor. Its place
             # among its neighbors is the one it had before.
@@ -283,6 +285,12 @@ def focus_window(address: str) -> None:
 def close_active() -> None:
     """Close the focused window, like SUPER+W (killactive)."""
     _repl("hl.dispatch(hl.dsp.window.close())")
+
+
+def close_window(address: str) -> None:
+    """Close this window, wherever the focus is."""
+    _repl("hl.dispatch(hl.dsp.window.close({ window = "
+          f"{json.dumps('address:' + address)} }}))")
 
 
 def confirm_no_clients() -> bool:

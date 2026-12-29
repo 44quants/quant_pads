@@ -38,6 +38,21 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
   leaving Control stopped its dictation. Count users, and note who started.
 - Pinning was on SHIFT + group first. SHIFT shows the cheat sheet, so nobody
   saw the confirmation. Don't put anything that answers on the LCD behind SHIFT.
+- A pinned unit works on its monitor only, as the user decided: group buttons
+  of the others are dark and refuse, the wheel, its press and knob 7 stay on the
+  monitor, and knob 6 is the one way to send a window off it. Unplugging the
+  monitor suspends all of this, or nothing could unpin the unit.
+- The focus is often on another monitor then. The target is the window with the
+  lowest focusHistoryID on the workspace that the pinned monitor shows. Close it
+  by address: `close_active()` would hit the other monitor. With several
+  windows there nothing on the screen marks the target, so the first press only
+  focuses it.
+- Knob 6 takes the focus along to the other monitor. Without `_carried`, a turn
+  of two notches sent two windows instead of one window two monitors on.
+  The wheel then goes on from the windows left on the pinned monitor.
+- What belongs to a monitor is what its workspaces hold right now, not the
+  number block. The scratchpad belongs to none, so a pinned wheel skips it.
+- ENTER and knob 2 still act on the focused window, wherever it is.
 - `sys.setswitchinterval` is global. Restoring it per unit slowed the threads
   down while the other one still played.
 

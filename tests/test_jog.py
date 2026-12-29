@@ -9,10 +9,10 @@ from unittest import mock
 from quant_pads import app as app_mod, hypr
 
 
-class JogTest(unittest.TestCase):
+class Desk(unittest.TestCase):
     def setUp(self):
         a = self.a = app_mod.App.__new__(app_mod.App)
-        a._jog_win, a._jog_step_at, a._follow = None, 0.0, []
+        a._jog_win, a._jog_step_at, a._follow, a._follow_at = None, 0.0, [], 0.0
         a._wake, a._boot_at = mock.Mock(), None
         a._screens_off, a._mode, a._last_pad_tap, a._pad_held = False, "control", {}, {}
         self.now = 1000.0
@@ -51,6 +51,8 @@ class JogTest(unittest.TestCase):
             seen += self.st.active_win
         return seen
 
+
+class JogTest(Desk):
     def test_a_window_moved_to_an_empty_slot_is_in_its_place(self):
         for name, ws in zip("abcd", (11, 12, 14, 1)):
             self.window(name, ws)
@@ -133,6 +135,158 @@ class JogTest(unittest.TestCase):
             self.a._jog_after_close()
             self.assertEqual(self.st.active_win, names[1])
             self.assertEqual(self.jog(1), "c")
+
+
+class PinnedTest(Desk):
+    """A pinned unit leaves the windows of the other monitor alone."""
+
+    def setUp(self):
+        super().setUp()
+        self.a._pin, self.a.state = "R", self.st        # R shows workspace 1
+        self.said, self.closed = [], []
+        self.enterContext(mock.patch.object(self.a, "_say", lambda text, *_: self.said.append(text)))
+        self.enterContext(mock.patch.object(hypr, "close_window", self.close))
+        self.active_close = self.enterContext(mock.patch.object(hypr, "close_active"))
+        self.enterContext(mock.patch.object(hypr, "confirm_no_clients", return_value=False))
+
+    def window(self, name, ws, x=0):
+        super().window(name, ws, x)
+        self.sync()
+
+    def sync(self):
+        st = self.st
+        st.ws_monitor = {c.workspace_id: "L" if c.workspace_id > 10 else "R"
+                         for c in st.clients if c.workspace_id > 0}
+        st.ws_windows = {ws: sum(c.workspace_id == ws for c in st.clients) for ws in st.ws_monitor}
+
+    def focus(self, address):
+        super().focus(address)
+        for c in self.st.clients:
+            c.recent = 0 if c.address == address else c.recent + 1
+        ws = self.active().workspace_id
+        for m in self.st.monitors:
+            m.focused = ws > 0 and (ws - 1)//10 == m.block
+            if m.focused:
+                m.active_ws = ws
+
+    def to_slot(self, slot):
+        super().to_slot(slot)
+        self.sync()
+        self.focus(self.st.active_win)
+
+    def to_monitor(self, name):
+        super().to_monitor(name)
+        self.sync()
+        self.focus(self.st.active_win)
+
+    def close(self, address):
+        self.closed.append(address)
+        self.st.clients = [c for c in self.st.clients if c.address != address]
+        if self.st.active_win == address:
+            self.st.active_win = ""
+        self.sync()
+
+    def push(self):
+        self.now += 1
+        self.a._jog_down, self.a._jog_dirty = True, False
+        self.a._on_button("main", False)
+        self.now += 1
+        if self.a._follow_at:
+            self.a._follow_at = 0.0
+            self.a._jog_after_close()
+
+    def desk(self):
+        for name, ws in (("a", 1), ("b", 2), ("c", 4), ("x", 11), ("y", 12), ("s", 0)):
+            self.window(name, ws)
+
+    def test_the_wheel_stays_on_its_monitor(self):
+        self.desk()
+        self.focus("c")
+        self.assertEqual(self.jog(1, 1, 1, 1, -1, -1), "abcacb")
+        self.focus("x")                         # working on the other monitor
+        self.assertEqual(self.jog(1), "c")      # from b, which it still shows
+        self.focus("y")
+        self.assertEqual(self.jog(-1, -1, gap=0.1), "ba")
+
+    def test_an_empty_monitor_says_so(self):
+        self.window("x", 11)
+        self.focus("x")
+        self.jog(1)
+        self.a._move_window_ws(1)
+        self.a._move_window_mon(1)
+        self.push()
+        self.assertEqual(self.said, ["No window on B"]*4)
+        self.assertEqual((self.st.active_win, self.closed), ("x", []))
+        self.assertEqual(self.active().workspace_id, 11)
+
+    def test_a_push_closes_only_there(self):
+        self.desk()
+        self.focus("b")
+        self.focus("x")
+        self.push()                             # the only one on workspace 2
+        self.assertEqual((self.closed, self.st.active_win), (["b"], "c"))
+        self.push()
+        self.push()
+        self.assertEqual((self.closed, self.st.active_win), (["b", "c", "a"], ""))
+        self.push()
+        self.assertEqual(self.said, ["No window on B"])
+        self.active_close.assert_not_called()
+        self.assertEqual(len(self.st.clients), 3)
+
+    def test_one_of_several_is_marked_before_it_closes(self):
+        self.window("a", 1)
+        self.window("b", 1, x=9)
+        self.window("x", 11)
+        self.focus("b")
+        self.focus("a")
+        self.focus("x")
+        self.push()
+        self.assertEqual((self.closed, self.st.active_win), ([], "a"))
+        self.assertEqual(self.said, ["Push to close it"])
+        self.push()
+        self.assertEqual((self.closed, self.st.active_win), (["a"], "b"))
+
+    def test_knob_7_moves_a_window_of_its_monitor(self):
+        self.desk()
+        self.focus("a")
+        self.focus("x")
+        self.a._move_window_ws(2)
+        where = {c.address: c.workspace_id for c in self.st.clients}
+        self.assertEqual((where["a"], where["x"], self.st.active_win), (3, 11, "a"))
+
+    def test_knob_6_sends_one_window_on_and_back(self):
+        self.desk()
+        self.st.monitors.append(hypr.Monitor("N", 2, 21, False, group="C"))
+        self.focus("a")
+        self.focus("x")
+        where = lambda: {c.address: c.workspace_id for c in self.st.clients}
+        for ws in (21, 11, 1, 21):
+            self.now += 1
+            self.a._move_window_mon(1)
+            self.assertEqual((where()["a"], self.st.active_win), (ws, "a"))
+        self.assertEqual((where()["b"], where()["c"], where()["x"]), (2, 4, 11))
+        self.focus("b")
+        self.focus("a")
+        self.now += 9                           # later it takes the next one
+        self.a._move_window_mon(1)
+        self.assertEqual((where()["a"], where()["b"]), (21, 21))
+
+    def test_the_wheel_goes_on_where_knob_6_took_a_window(self):
+        for name, ws, x in (("a", 1, 0), ("b", 2, 0), ("c", 2, 9), ("d", 3, 0), ("x", 11, 0)):
+            self.window(name, ws, x)
+        self.focus("c")
+        self.focus("b")
+        self.a._move_window_mon(-1)
+        self.assertEqual(self.st.active_win, "b")
+        self.assertEqual(self.jog(1, gap=0.1), "d")         # c is what is left there
+
+    def test_without_its_monitor_nothing_is_limited(self):
+        self.desk()
+        self.a._pin = "gone"
+        self.focus("c")
+        self.assertEqual(self.jog(1, 1, 1), "sxy")
+        self.push()
+        self.active_close.assert_called_once_with()
 
 
 class FullscreenTest(unittest.TestCase):
