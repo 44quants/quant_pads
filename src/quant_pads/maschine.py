@@ -76,22 +76,32 @@ MISC_LED_INDEX = {
 }
 
 
-def find_hidraw(vid: int = NI_VID, pid: int = MK2_PID) -> str | None:
-    """Locate the /dev/hidrawN node for the device by scanning sysfs."""
-    want = f"HID_ID=0003:0000{vid:04X}:0000{pid:04X}"
-    base = "/sys/class/hidraw"
-    for name in sorted(os.listdir(base)):
+def find_units(base: str = "/sys/class/hidraw") -> dict[str, str]:
+    """serial number -> /dev/hidrawN of every connected MK2."""
+    want = f"0003:0000{NI_VID:04X}:0000{MK2_PID:04X}"
+    units = {}
+    for name in sorted(os.listdir(base), key=lambda n: (len(n), n)):
         try:
             with open(f"{base}/{name}/device/uevent") as fh:
-                uevent = fh.read()
+                info = dict(line.split("=", 1) for line in fh.read().splitlines()
+                            if "=" in line)
         except OSError:
             continue
-        if want in uevent:
-            return f"/dev/{name}"  # caller reports the permission error
-    return None
+        if info.get("HID_ID") == want:
+            # Without a serial number the port has to do.
+            port = info.get("HID_PHYS", name).split("/")[0]
+            units[info.get("HID_UNIQ") or port.replace(":", ".")] = f"/dev/{name}"
+    return units
+
+
+def find_hidraw(serial: str = "") -> str | None:
+    """The node of one controller, or of the first one found."""
+    units = find_units()        # the caller reports a permission error
+    return units.get(serial) if serial else next(iter(units.values()), None)
 
 
 class MaschineMK2:
+    serial = ""
     last_in: float | None = None  # monotonic, only while streaming
     input_gaps = 0
     _next_write = 0.0
@@ -100,8 +110,9 @@ class MaschineMK2:
     # Asked between LCD strips. True after repainting pads that can't wait.
     urgent_pads: Callable[[], bool] = staticmethod(lambda: False)
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, serial: str = ""):
         self.path = path
+        self.serial = serial          # finds the same unit again on another port
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
         self.dead = False
         self._wlock = threading.Lock()
@@ -139,7 +150,8 @@ class MaschineMK2:
         path = path or find_hidraw()
         if path is None:
             raise FileNotFoundError("Maschine MK2 (17cc:1140) hidraw node not found")
-        return cls(path)
+        serials = {node: serial for serial, node in find_units().items()}
+        return cls(path, serials.get(path, ""))
 
     def close(self) -> None:
         # A retry may run long after another thread reused the old number.
@@ -155,7 +167,7 @@ class MaschineMK2:
     def reopen(self) -> bool:
         """Re-scan for the device after an unplug. True if reconnected."""
         self.close()
-        path = find_hidraw()
+        path = find_hidraw(self.serial)
         if path is None:
             return False
         try:

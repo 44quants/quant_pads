@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import functools
 import gc
 import glob
 import math
@@ -60,7 +61,8 @@ import time
 import tomllib
 import traceback
 
-from . import activity, apps, assign, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, robot, sessions, splash, stats, ui, usage
+from . import activity, apps, assign, audio, clock, console, dashboard, eq, games, hypr, jobs, knobs, lcd, maschine, mpris, power, rack, robot, sessions, splash, stats, ui, usage
+from .desk import Desk, Shared
 
 try:
     from . import jam
@@ -323,49 +325,72 @@ class App:
     # Class-level so that partially built instances in tests can use them.
     _wake = threading.Event()        # something visible changed, paint now
     _desktop_moved = False           # Hyprland reported a focus or window change
+    _away = False                    # in another mode since the last desktop poll
+    _pin = ""                        # the monitor it stays on, else it follows the focus
     _led_mode = "control"
     _jam = None
     _intro = (None, 0.0, 0.0)        # what it introduces, start, last frame
     _notice = ("", 0.0)              # short message on the right LCD, end time
-    _dictation = False
     _poweroff_at = 0.0               # when the power-off question came up
     _btn_held = None                 # (display button, press start)
     _assign = None                   # open naming dialog of a button
     _slept_at = (0.0, 0.0)           # awake and suspended seconds at sleep
 
+    # The same for every connected controller, see desk.py.
+    desk = functools.cached_property(lambda self: Desk())
+    _sound = Shared(audio.Sound)
+    meter = Shared(usage.CpuMeter)
+    sys = Shared(stats.SystemStats)
+    sys_sample = Shared(stats.Sample)
+    state = Shared(hypr.State)
+    ws_agents = Shared(dict)                 # ws id -> names
+    ws_state = Shared(dict)                  # ws id -> "active"
+    ws_work = Shared(dict)                   # ws id -> its longest span
+    ws_spans = Shared(dict)                  # ws id -> agent name -> span
+    _codex = Shared(activity.CodexTurns)
+    _claude = Shared(activity.ClaudeTurns)
+    _titles = Shared(dict)                   # agent pid -> session name
+    _titles_at = Shared(float)
+    _activity = Shared(dict)
+    _identities = Shared(dict)
+    _relief_until = Shared(dict)             # ws id -> end of the celebration
+    _spans = Shared(dict)                    # agent -> stretch of work
+    _poll_at = Shared(float)                 # last full desktop poll
+    _has_player = Shared(bool)               # an MPRIS player exists
+    _player_playing = Shared(bool)           # ...and reports Playing
+    _browser_media = Shared(bool)
+    _media_at = Shared(float)                # last MPRIS poll (~2s)
+    _play_requests = Shared(deque)
+    _jog_win = Shared(str)                   # window the jog focused or a knob moved
+    _jog_step_at = Shared(float)             # when it did
+    _btn_starting = Shared(set)              # display btns awaiting port
+    _port_state = Shared(dict)               # port -> up, ~1s refresh
+    _ports_at = Shared(float)
+    _dictation = Shared(bool)                # dictation recording live
+    _dictation_unit = Shared(lambda: None)   # the App that started it
+    _dictation_at = Shared(float)            # when recording started
+    _dict_stopped_at = Shared(float)         # last dictation stop
+    _dict_check_at = Shared(float)           # last voxtype status poll
+    _dict_enter_pending = Shared(bool)       # Enter waiter in flight
+
     def __init__(self, dev: maschine.MaschineMK2, cfg: dict,
-                 use_screens: bool = True):
+                 use_screens: bool = True, desk: Desk | None = None):
+        if desk is not None:
+            self.desk = desk
         self.dev = dev
         self.cfg = cfg
         self.use_screens = use_screens
         self.stop = threading.Event()
         self._wake = threading.Event()
         self._last_errors: dict[str, str] = {}
-        self.meter = usage.CpuMeter()
-        self.sys = stats.SystemStats()
-        self.sys_sample = stats.Sample()
         self.font = lcd.load_font()
         self.font_s = lcd.load_font(max_height=9)
-        self.state = hypr.State()
-        self.ws_agents: dict[int, set[str]] = {}
-        self.ws_state: dict[int, str] = {}
-        self._codex = activity.CodexTurns()
-        self._claude = activity.ClaudeTurns()
-        self._titles: dict[int, str] = {}         # agent pid -> session name
-        self._titles_at = 0.0
-        self._activity = {}
-        self._identities = {}
-        self._browser_media = False
         self._pupil_x = 3
         self._pupil_until = 0.0
         self._anim = ""
         self._anim_at = 0.0
         self._anim_until = 0.0
         self._anim_next = 0.0
-        self._relief_until: dict[int, float] = {}
-        self._spans = {}                          # agent -> stretch of work
-        self.ws_work: dict[int, activity.Span] = {}
-        self.ws_spans: dict[int, dict[str, activity.Span]] = {}  # by agent name
         self._look_dir = (0, 0)
         self._look_until = 0.0
         self._screen_hash = [None, None]
@@ -377,8 +402,6 @@ class App:
         self._jog_dirty = False       # wheel turned around/while pressed
         self._jog_dir = 0             # queued jog direction (drained on tick)
         self._turned = deque()        # queued (knob, step) of knobs 2, 6 and 7
-        self._jog_win = None          # window the jog focused or a knob moved
-        self._jog_step_at = 0.0       # when it did
         self._last_jog_at = 0.0       # last jog delta timestamp
         self._jog_mute_until = 0.0    # ignore deltas until (post-release)
         self._vol_steps = 0           # pending volume % (flushed on tick)
@@ -390,7 +413,7 @@ class App:
         self._follow = []             # windows after the closed one, in order
         self._screens_off = False     # brightness knob at zero
         self._mode = "control"                   # current mode name
-        self._audio = audio.AudioMode(dev, self.font_s, self.font)
+        self._audio = audio.AudioMode(dev, self.font_s, self.font, self._sound)
         self._jam = (jam.JamMode(dev, self.font_s, self.font)
                      if jam else None)
         if self._jam is not None:
@@ -409,33 +432,25 @@ class App:
                          daemon=True).start()
         self._splash_until = 0.0                 # mode-switch splash
         self._knobs = knobs.Knobs()
-        self._dictation = False                  # dictation recording live
-        self._dictation_at = 0.0                 # when recording started
-        self._dict_stopped_at = 0.0              # last dictation stop
-        self._dict_check_at = 0.0                # last voxtype status poll
         self._dict_flash_until = 0.0             # green Enter flash until
-        self._dict_enter_pending = False         # Enter waiter in flight
-        self._play_requests = deque()
         self._play_flash_at = 0.0                # PLAY button press flash
         self._erase_last = 0.0                   # last erase press
         self._erase_count = 0                    # triple-click counter
         self._erase_flash_at = 0.0               # VRAM-sweep confirm flash
-        self._has_player = False                 # an MPRIS player exists
-        self._player_playing = False             # ...and reports Playing
-        self._media_at = 0.0                     # last MPRIS poll (~2s)
-        self._poll_at = 0.0                      # last full desktop poll
         self._button_specs: dict = {}
         self._buttons_mtime = 0.0
         self._btn_flash: dict[str, float] = {}   # display btn -> flash until
-        self._btn_starting: set[str] = set()     # display btns awaiting port
-        self._port_state: dict[int, bool] = {}   # port -> up, ~1s refresh
-        self._ports_at = 0.0
 
-        try:
-            dev.brightness = max(
-                0.0, min(1.0, float(open(STATE_PATH).read().strip())))
-        except (OSError, ValueError):
-            pass
+        self._pin = self._recall("monitor")
+        for own in (True, False):
+            try:
+                level = max(0.0, min(1.0, float(self._recall("brightness", own))))
+            except ValueError:
+                continue
+            # A new unit starts like the others, but never locked and dark.
+            if own or level or not dev.serial:
+                dev.brightness = level
+            break
         self._screens_off = dev.brightness <= 0.0
 
         dev.on_pad = self._on_pad
@@ -471,7 +486,41 @@ class App:
         c.fill_rect(98, 47, 158, 17, False)
         ui.badge(c, 99, 50, 154, text, self.font_s)
 
+    def _state_file(self, what: str, own: bool = True) -> str:
+        name = f"{what}-{self.dev.serial}" if own and self.dev.serial else what
+        return os.path.join(os.path.dirname(STATE_PATH), name)
+
+    def _recall(self, what: str, own: bool = True) -> str:
+        """What this unit remembers. `own` off reads the time before there
+        were several of them."""
+        try:
+            with open(self._state_file(what, own)) as fh:
+                return fh.read().strip()
+        except (OSError, ValueError):
+            return ""
+
+    def _remember(self, what: str, text: str) -> None:
+        try:
+            os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+            with open(self._state_file(what), "w") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+
+    def _toggle_pin(self, mon: hypr.Monitor) -> None:
+        """Keep this controller on one monitor, whatever has the focus."""
+        self._pin = "" if self._pin == mon.name else mon.name
+        print(f"unit {self.dev.serial}: " + (f"stays on {mon.name}" if self._pin
+              else "follows the focus"), file=sys.stderr, flush=True)
+        # SHIFT still covers the screen with its cheat sheet.
+        self._say(f"Stays on monitor {mon.group}" if self._pin else "Follows the focus", 3)
+        jobs.submit("state", "pin", lambda: self._remember("monitor", self._pin), self)
+
     def focused_monitor(self) -> hypr.Monitor | None:
+        """The monitor this controller shows: its own one, else the focused."""
+        for m in self.state.monitors:
+            if m.name == self._pin:
+                return m
         for m in self.state.monitors:
             if m.focused:
                 return m
@@ -604,7 +653,7 @@ class App:
                     # or REC stops this take before the finger lifts.
                     if self._pad_held.pop(idx, None) != t0 or self._dictation:
                         continue
-                    self._dictation = True
+                    self._dictation, self._dictation_unit = True, self
                     self._dictation_at = now
                     try:
                         print("dictation start", file=sys.stderr,
@@ -625,6 +674,11 @@ class App:
                     hypr.spawn_browser()
                 except Exception as e:
                     print(f"pad hold failed: {e}", file=sys.stderr, flush=True)
+
+    def _my_take(self) -> bool:
+        """There is one recorder. Leaving Control here must not stop a take
+        that another controller started."""
+        return self._dictation and self._dictation_unit in (None, self)
 
     @staticmethod
     def _recorder_status() -> str | None:
@@ -801,7 +855,7 @@ class App:
         self._jog_dir = 0
         self._turned = deque()
         self._jog_down = self._jog_dirty = False
-        if self._dictation:
+        if self._my_take():
             self._dictation = False
             self.dev.set_button_led("rec", 0)
             try:
@@ -935,7 +989,7 @@ class App:
                     print("dictation start (rec)", file=sys.stderr,
                           flush=True)
                     hypr.dictation("start")
-                    self._dictation = True
+                    self._dictation, self._dictation_unit = True, self
                     self._dictation_at = clock.now()
             except Exception as e:
                 print(f"dictation failed: {e}",
@@ -979,6 +1033,9 @@ class App:
         gi = ord(name[-1].lower()) - ord("a")
         mons = self.state.monitors
         if 0 <= gi < len(mons):
+            if self.dev.shift_held():
+                self._toggle_pin(mons[gi])
+                return
             try:
                 print(f"group {name[-1].upper()}: focus {mons[gi].name}",
                       file=sys.stderr, flush=True)
@@ -1138,7 +1195,7 @@ class App:
         held = self._btn_held
         if held and now - held[1] >= assign.HOLD_SECS:
             self._btn_held = None
-            jobs.submit("apps", "capture", lambda: self._capture(held[0]))
+            jobs.submit("apps", "capture", lambda: self._capture(held[0]), self)
 
     def _capture(self, name: str) -> None:
         specs = self._buttons()
@@ -1193,7 +1250,7 @@ class App:
             what = "cleared" if dialog.removing else "saved"
             print(f"buttons.toml: {key} {what}", file=sys.stderr, flush=True)
             self._say(f"Button {dialog.button} {what}")
-        jobs.submit("apps", "save", save)
+        jobs.submit("apps", "save", save, self)
 
     def _serve_then_open(self, name, port, open_cmd, wait) -> None:
         try:
@@ -1236,7 +1293,7 @@ class App:
                     self._btn_held = self._assign = None
                     if self._jam is not None:
                         self._jam.reset_input()
-                    if self._dictation:
+                    if self._my_take():
                         self._dictation = False
                         try:
                             hypr.dictation("stop")
@@ -1929,6 +1986,7 @@ class App:
         if self._mode == "games":
             self._games.update_groups()
             return
+        shown = self.focused_monitor()
         for gi, mon in enumerate(self.state.monitors[:8]):
             best = "empty"
             for slot in range(1, 11):
@@ -1937,7 +1995,7 @@ class App:
                 if PRIORITY.index(cls) < PRIORITY.index(best):
                     best = cls
             rgb = COLORS[best]
-            rgb = boost(rgb) if mon.focused else dim(rgb, 0.25)
+            rgb = boost(rgb) if mon is shown else dim(rgb, 0.25)
             self.dev.set_group_rgb(gi, *rgb)
         for gi in range(len(self.state.monitors), 8):
             self.dev.set_group_rgb(gi, 0, 0, 0)
@@ -2170,7 +2228,7 @@ class App:
         """Icon rows for the non-pad controls (right info screen)."""
         f = self.font_s
         for i, (icon, a, b) in enumerate((
-            ("grp", "A-H  Monitor", "REC  Dictate"),
+            ("grp", "A-H  Mon/Pin", "REC  Dictate"),
             ("jog", "Jog  Cycle", "Push Close"),
             ("full", "ENTER Full", "ERASE x3 VRAM"),
             ("lock", "0%   Lock", "100% Unlock"),
@@ -2401,7 +2459,7 @@ class App:
         self._turned = deque()
         self._look_until = 0.0
         self._dictation_at = 0.0  # cancel any pending post-transcript Enter
-        if self._dictation:
+        if self._my_take():
             self._dictation = False
             try:
                 hypr.dictation("stop")
@@ -2469,12 +2527,14 @@ class App:
     def _poll_desktop(self, now: float) -> None:
         """Only Control shows the desktop. Jam gets the time instead."""
         if self._mode != "control":
-            self._poll_at = 0.0  # refresh at once on the way back
+            self._away = True    # refresh at once on the way back
             return
+        if not self.desk.polling.acquire(blocking=False):
+            return               # another controller is at it, for all of them
         try:
-            if now - self._poll_at >= self.cfg["poll_interval"]:
+            if self._away or now - self._poll_at >= self.cfg["poll_interval"]:
                 self._poll_at = now
-                self._desktop_moved = False
+                self._away = self._desktop_moved = False
                 self.poll()
             elif self._desktop_moved:
                 self._desktop_moved = False
@@ -2482,6 +2542,8 @@ class App:
             self._last_errors.pop("poll", None)
         except Exception as e:
             self._log_once("poll", e)
+        finally:
+            self.desk.polling.release()
 
     def _frame(self) -> float:
         """One pass over inputs, LEDs and screens. Returns the time to the next."""
@@ -2541,12 +2603,7 @@ class App:
     def _save_brightness(self) -> None:
         self._b_pending = False
         self._bwrite_at = clock.now()
-        try:
-            os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-            with open(STATE_PATH, "w") as fh:
-                fh.write(f"{self.dev.brightness:.3f}")
-        except OSError:
-            pass
+        self._remember("brightness", f"{self.dev.brightness:.3f}")
 
     def shutdown(self) -> None:
         self.stop.set()
@@ -2568,7 +2625,7 @@ class App:
             finally:
                 self.dev.close()
         self._audio.exit()
-        if self._dictation:
+        if self._my_take():
             try:
                 hypr.dictation("stop")
             except Exception:
@@ -2602,16 +2659,16 @@ def main() -> None:
         )
         sys.exit(1)
 
-    print(f"Maschine MK2 on {dev.path}", flush=True)
-
     if args.selftest:
+        print(f"Maschine MK2 on {dev.path}", flush=True)
         selftest(dev)
         return
 
-    app = App(dev, load_config(), use_screens=not args.no_screens)
+    cfg, desk = load_config(), Desk()
+    units = rack.Rack(lambda dev: App(dev, cfg, not args.no_screens, desk))
 
     def _sig(*_):
-        # unwind through run()'s finally -> app.shutdown(). Raising (not
+        # unwind through run()'s finally -> units.shutdown(). Raising (not
         # shutting down inline) avoids deadlocking if the signal lands
         # while the main thread holds the device write lock.
         raise SystemExit(0)
@@ -2619,9 +2676,12 @@ def main() -> None:
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
     try:
-        app.run()
+        units.add(dev)
+        if not args.device:
+            units.scan()                # don't let the others wait
+        units.run(threading.Event(), search=not args.device)
     finally:
-        app.shutdown()
+        units.shutdown()
 
 
 def selftest(dev: maschine.MaschineMK2) -> None:

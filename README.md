@@ -42,6 +42,9 @@ purple = other app, green = terminal.
 
 Hold **SHIFT** in any mode for a cheat sheet on the LCDs.
 
+Several controllers work side by side, each in a mode of its own. See the
+[guide](docs/guide.md#two-or-more-controllers).
+
 ## Install
 
 You need a Maschine MK2 (USB id `17cc:1140`), Python 3.11 or newer, and

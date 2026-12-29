@@ -27,6 +27,18 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - Use `clock.now()` for app timers and `time.time()` only against file
   dates and database rows. NTP steps used to freeze gestures.
 
+## Several controllers (built on fake units, 2026-12)
+
+- Every MK2 has a serial number in HID_UNIQ. hidraw numbers change with every
+  plug, so never remember a unit by its node.
+- A new hidraw node belongs to root for a moment. Retry instead of giving up.
+- A unit outside Control must not reset the shared poll time. Every frame of
+  the other one would become a full poll.
+- Leaving Audio on one unit cut the EQ and the spectrum for the other, and
+  leaving Control stopped its dictation. Count users, and note who started.
+- `sys.setswitchinterval` is global. Restoring it per unit slowed the threads
+  down while the other one still played.
+
 ## Mode switching
 
 - The HID reader counts every press. The mode worker owns the active

@@ -525,7 +525,7 @@ class SwingButtonTest(unittest.TestCase):
             for draw in (m.draw_left, m.draw_right):
                 draw(lcd.Canvas(), now + i*0.036)
         self.assertIsNone(m.party)
-        self.assertIsNone(m.spectrum.listener)
+        self.assertEqual(m.spectrum.listeners, [])
         gc.collect()
         self.assertIsNone(gone())
         plain, after = lcd.Canvas(), lcd.Canvas()
@@ -543,7 +543,7 @@ class SwingButtonTest(unittest.TestCase):
         with mock.patch("builtins.print"):
             a._enter_mode("control")
         self.assertIsNone(a._audio.party)
-        self.assertIsNone(a._audio.spectrum.listener)
+        self.assertEqual(a._audio.spectrum.listeners, [])
 
     @unittest.skipIf(np is None, "needs the analyzer")
     def test_the_capture_thread_and_the_dancers_share_a_clock(self):
@@ -557,10 +557,10 @@ class SwingButtonTest(unittest.TestCase):
 
     def test_a_failing_listener_never_stops_the_meters(self):
         a = spectrum.SpectrumAnalyzer()
-        a.listener = mock.Mock(side_effect=RuntimeError("boo"))
+        a.listeners.append(mock.Mock(side_effect=RuntimeError("boo")))
         with mock.patch("builtins.print"):
             a._feed(bytes(spectrum.HOP * spectrum.FRAME_BYTES * 3))
-        self.assertIsNone(a.listener)
+        self.assertEqual(a.listeners, [])
         self.assertIsNotNone(a._data_at)
 
     def test_swing_led_exists_on_the_hardware(self):

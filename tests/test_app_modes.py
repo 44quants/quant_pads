@@ -20,7 +20,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
     st = types.SimpleNamespace(
         _mode=mode, _modes=list(modes),
         _pad_held={}, _jog_dir=0, _jog_down=False, _jog_dirty=False,
-        _dictation=False,
+        _dictation=False, _dictation_unit=None,
     )
     st._mode_changed = threading.Event()
     st._jam = mock.Mock()
@@ -31,7 +31,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
     st.dev.shift_held.return_value = False
     st.said = []
     st._say = st.said.append
-    for name in ("_step_modes", "_enter_mode", "_open_control", "_switch_mode"):
+    for name in ("_step_modes", "_enter_mode", "_open_control", "_switch_mode", "_my_take"):
         setattr(st, name, types.MethodType(getattr(app_mod.App, name), st))
     return st
 

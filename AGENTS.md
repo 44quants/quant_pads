@@ -7,7 +7,8 @@ subsystem go into [docs/notes](docs/notes).
 ## What it is
 
 A Python daemon that turns a Maschine MK2 into a Hyprland/Omarchy
-controller. One process, four modes: Control, Audio, Jam and Games.
+controller. One process, any number of units, four modes: Control, Audio, Jam
+and Games.
 [docs/architecture.md](docs/architecture.md) has the module map, the
 threads and the agent detection.
 
@@ -18,7 +19,7 @@ bug. Much of the code looks odd for a reason that only the notes explain.
 
 | Changing | Read |
 |---|---|
-| `app.py` `hypr.py` `activity.py` `sessions.py` `usage.py` `jobs.py` `clock.py` `knobs.py` `maschine.py` `apps.py` `assign.py` | [control.md](docs/notes/control.md) |
+| `app.py` `rack.py` `desk.py` `hypr.py` `activity.py` `sessions.py` `usage.py` `jobs.py` `clock.py` `knobs.py` `maschine.py` `apps.py` `assign.py` | [control.md](docs/notes/control.md) |
 | `audio.py` `eq.py` `mpris.py` `spectrum.py` | [audio.md](docs/notes/audio.md) |
 | `jam.py` `engine.py` `synth.py` `kits.py` | [jam.md](docs/notes/jam.md) |
 | `games/` | [games.md](docs/notes/games.md) |
@@ -58,6 +59,8 @@ journalctl --user -u quant-pads -f
   Jam needs it: everything else must still work when the import fails.
 - **Nothing that starts a process or waits belongs in `_frame()` or a HID
   callback.** Submit it to a lane with `jobs.submit()`.
+- Several units run at once, each with its own `App`. What exists once on the
+  desk is `Shared`, and a job for one unit names it as the owner.
 - Time: `clock.now()` for app timers, `time.monotonic()` inside Jam, the
   engine and the games, `time.time()` only against file dates, database
   rows and the clock on the screen. Mixing them has shipped bugs.

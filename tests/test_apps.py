@@ -360,7 +360,7 @@ class HoldTest(unittest.TestCase):
             fh.write('[display2]\nrun = "old"\n')
         patch = lambda *a, **k: self.enterContext(mock.patch.object(*a, **k))
         patch(app, "BUTTONS_PATH", self.path)
-        patch(app.jobs, "submit", lambda lane, key, job: job())
+        patch(app.jobs, "submit", lambda lane, key, job, owner=None: job())
         self.ran = patch(app.hypr, "exec_cmd")
         self.close = patch(app.hypr, "close_active")
         self.state = state(window("google-chrome"))

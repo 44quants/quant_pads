@@ -125,12 +125,23 @@ class _PadState:
         self.peak = 0.0          # strike peak, for the dynamic re-arm
 
 
+_drummers = set()
+_calm = sys.getswitchinterval()
+_hurry_lock = threading.Lock()
+
+
+def _hurry(who, on: bool) -> None:
+    """Threads take turns faster while anybody jams, on any controller."""
+    with _hurry_lock:
+        (_drummers.add if on else _drummers.discard)(who)
+        sys.setswitchinterval(min(_calm, 0.0005) if _drummers else _calm)
+
+
 class JamMode:
     def __init__(self, dev, font_s, font):
         self.dev = dev
         self.font_s = font_s
         self.font = font
-        self._switch_interval = None
         self.engine = engine.Engine(lookahead=0.0)
         self._kit = kits.DEFAULT_KIT
         self._pst = [_PadState() for _ in range(16)]
@@ -192,20 +203,13 @@ class JamMode:
         self.engine.master = self._cfg["master"] * self._drive
         # CPython's 5 ms default can hold the mixer off longer than the
         # 4 ms prefill when drawing screens. Only change it while jamming.
-        if self._switch_interval is None:
-            self._switch_interval = sys.getswitchinterval()
-            sys.setswitchinterval(min(self._switch_interval, 0.0005))
+        _hurry(self, True)
         try:
             if not self.engine.start():
-                self._restore_interval()
+                _hurry(self, False)
         except Exception:
-            self._restore_interval()
+            _hurry(self, False)
             raise
-
-    def _restore_interval(self):
-        if self._switch_interval is not None:
-            sys.setswitchinterval(self._switch_interval)
-            self._switch_interval = None
 
     def exit(self) -> None:
         self._knobs.clear()
@@ -213,7 +217,7 @@ class JamMode:
         try:
             self.engine.stop()
         finally:
-            self._restore_interval()
+            _hurry(self, False)
 
     # -- input -------------------------------------------------------------------
 

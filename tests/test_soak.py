@@ -171,10 +171,12 @@ class SoakTest(unittest.TestCase):
         patch(subprocess, "run", self.desktop.run)
         patch(subprocess, "Popen", self.desktop.popen)
         self.unit = Unit()
-        patch(maschine, "find_hidraw", lambda *a: "fake")
+        self.second = None
+        patch(maschine, "find_units", lambda: {"A": "fake A", "B": "fake B"})
         real = os.open
-        patch(os, "open", lambda path, *a, **k: os.dup(self.unit.host.fileno())
-              if path == "fake" else real(path, *a, **k))
+        patch(os, "open", lambda path, *a, **k: os.dup(
+                  {"fake A": self.unit, "fake B": self.second}[path].host.fileno())
+              if str(path).startswith("fake") else real(path, *a, **k))
         self.log = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.log))
         self.enterContext(contextlib.redirect_stderr(self.log))
@@ -205,12 +207,13 @@ class SoakTest(unittest.TestCase):
             time.sleep(0.02)
         return False
 
-    def play(self, secs):
+    def play(self, secs, unit=None, dev=None, seed=None):
         """Random hands. The mode keys often, the brightness lock only for a while."""
-        rng, unit = self.rng, self.unit
+        rng = self.rng if seed is None else random.Random(seed)
+        unit, dev = unit or self.unit, dev or self.dev
         names = [n for n in maschine.BUTTON_NAMES if n]
         end = time.monotonic() + secs
-        while time.monotonic() < end and not self.dev.dead:
+        while time.monotonic() < end and not dev.dead:
             roll = rng.random()
             if roll < 0.35:
                 for pad in rng.sample(range(16), rng.randint(1, 3)):
@@ -232,14 +235,65 @@ class SoakTest(unittest.TestCase):
             time.sleep(rng.random()*0.01)
         unit.pads = [0]*16
 
-    def go(self, mode):
+    def go(self, mode, unit=None, a=None):
+        unit, a = unit or self.unit, a or self.app
+
         def there():
-            if self.app._mode == mode:
+            if a._mode == mode:
                 return True
-            self.unit.press("control" if mode == "control" else "step")
+            unit.press("control" if mode == "control" else "step")
             time.sleep(0.05)
             return False
         self.assertTrue(self.until(there), mode)
+
+    def check_log(self):
+        log = self.log.getvalue()
+        self.assertNotIn("Traceback", log, log[log.find("Traceback"):][:3000])
+        for line in log.splitlines():
+            self.assertNotRegex(line, r"^(frame failed|dispatch error|jam voice render failed"
+                                      r"|mode (enter|exit)|audio button .* failed)", log[-3000:])
+
+    def paints(self, unit, a, what):
+        a._splash_until, a._screen_hash = 0, [None, None]
+        seen = unit.uploads
+        self.assertTrue(self.until(lambda: unit.uploads >= seen + 16), what)
+        self.assertTrue(all(any(ram) for ram in unit.lcd), what)
+
+    def test_two_units_at_once(self):
+        self.second = other = Unit()
+        dev = maschine.MaschineMK2("fake B", "B")
+        b = app.App(dev, app.load_config(), desk=self.app.desk)
+        loop = threading.Thread(target=b.run, daemon=True)
+        loop.start()
+        self.addCleanup(lambda: b.stop.is_set() or b.shutdown())
+        hands = threading.Thread(target=self.play, args=(SECS/2, other, dev, SEED + 1))
+        hands.start()
+        self.play(SECS/2)
+        hands.join()
+        self.assertTrue(self.loop.is_alive() and loop.is_alive())
+
+        self.desktop.flaky, self.desktop.windows = False, 0
+        for mine, its in (("audio", "control"), ("jam", "audio"), ("control", "jam"),
+                          ("jam", "jam"), ("audio", "audio"), ("games", "control")):
+            self.go(mine)
+            self.go(its, other, b)
+            self.paints(self.unit, self.app, mine)
+            self.paints(other, b, its)
+
+        # One cable out. The other doesn't notice, and it comes back as it was.
+        self.second = Unit()
+        other.unplug()
+        self.assertTrue(self.until(lambda: not dev.dead and len(self.second.painted) == 16))
+        self.assertEqual((self.app._mode, b._mode), ("games", "control"))
+        self.assertFalse(self.dev.dead)
+
+        for a in (self.app, b):
+            a.shutdown()
+        loop.join(3)
+        self.assertFalse(loop.is_alive())
+        self.check_log()
+        self.assertEqual(other.bad + self.second.bad + self.unit.bad, [])
+        self.second.unplug()
 
     def test_random_hands_unplug_and_farewell(self):
         self.play(SECS)
@@ -258,21 +312,13 @@ class SoakTest(unittest.TestCase):
         self.desktop.flaky, self.desktop.windows = False, 0
         for mode in app.MODE_ORDER:
             self.go(mode)
-            self.app._splash_until = 0
-            self.app._screen_hash = [None, None]
-            seen = self.unit.uploads
-            self.assertTrue(self.until(lambda: self.unit.uploads >= seen + 16), mode)
-            self.assertTrue(all(any(ram) for ram in self.unit.lcd), mode)
+            self.paints(self.unit, self.app, mode)
 
         self.app.shutdown()
         self.loop.join(3)
         self.assertFalse(self.loop.is_alive())
         self.assertTrue(self.until(lambda: not any(map(any, self.unit.lcd))), "LCDs stay lit")
-        log = self.log.getvalue()
-        self.assertNotIn("Traceback", log, log[log.find("Traceback"):][:3000])
-        for line in log.splitlines():
-            self.assertNotRegex(line, r"^(frame failed|dispatch error|jam voice render failed"
-                                      r"|mode (enter|exit)|audio button .* failed)", log[-3000:])
+        self.check_log()
         self.assertEqual(old.bad + self.unit.bad, [])
         # Reports arrive every 1.3 ms. CPU time, so a busy machine can't fail it.
         self.assertLess(self.slowest, 0.05)

@@ -4,6 +4,7 @@ How every control behaves in the four modes. For installation see the
 [README](../README.md), for config files see [configuration](configuration.md).
 
 - [Modes](#modes)
+- [Two or more controllers](#two-or-more-controllers)
 - [Control mode](#control-mode)
 - [Hypr Audio mode](#hypr-audio-mode) and [the agent party](#the-agent-party)
 - [Jam mode](#jam-mode)
@@ -33,6 +34,24 @@ button or encoder skips it. On a normal service stop it waves goodbye, then
 the LEDs and backlights go off.
 
 ![Startup and shutdown on both LCDs, alongside the 16 pads](../examples/power.gif)
+
+## Two or more controllers
+
+Plug in another MK2 and it joins within a few seconds. Each one has its own
+mode, screens, brightness and lock, so one can run Audio while the other
+controls the desktop. Unplugged, it comes back in the mode it was in.
+
+By default every controller in Control mode shows the focused monitor.
+**SHIFT + group A-H** makes one stay on that monitor: its pads, workspace LEDs
+and right LCD no longer follow the focus. The same keys again release it. It is
+remembered per controller, also after a restart.
+
+| Shared by all | Separate |
+|---|---|
+| system volume, media, the EQ curve | mode, brightness, lock |
+| dictation: any of them can stop a take | drum kits, volume edits and drive in Jam |
+| the jog wheel's place in the row of windows | games and scores |
+| the commands on the display buttons | the monitor it stays on |
 
 ## Control mode
 
@@ -86,6 +105,7 @@ wheel does one thing per click.
 | Control | Action |
 |---|---|
 | group A-H | focus a monitor, ordered top left to bottom right. The LED takes the highest-priority color on that monitor |
+| SHIFT + group A-H | [stay on that monitor](#two-or-more-controllers), or follow the focus again |
 | display buttons 1-8 | your own commands or whole workspaces. Hold one for 2 s to [assign it](#a-workspace-on-a-button) |
 | PLAY | play or pause the active player. Green while a player exists, brighter while it plays |
 | REC | click to start dictating, click again to stop |

@@ -3,7 +3,8 @@
 
 Each lane is one thread, so its jobs stay in order. A job that is already
 waiting under the same key is replaced: when a knob outruns pw-cli, only
-the newest gain is worth sending.
+the newest gain is worth sending. Jobs that belong to one of several
+controllers name it as their owner, or they would replace each other's.
 """
 
 from collections.abc import Callable
@@ -13,13 +14,13 @@ import threading
 class Lane:
     def __init__(self, name: str):
         self.name = name
-        self._pending: dict[str, Callable[[], object]] = {}
+        self._pending: dict[tuple, Callable[[], object]] = {}
         self._ready = threading.Condition()
         self._thread: threading.Thread | None = None
 
-    def submit(self, key: str, job: Callable[[], object]) -> None:
+    def submit(self, key: str, job: Callable[[], object], owner=None) -> None:
         with self._ready:
-            self._pending[key] = job
+            self._pending[key, id(owner)] = job
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._run, name=f"lane-{self.name}", daemon=True)
@@ -31,21 +32,21 @@ class Lane:
             with self._ready:
                 while not self._pending:
                     self._ready.wait()
-                key = next(iter(self._pending))
-                job = self._pending.pop(key)
+                waiting = next(iter(self._pending))
+                job = self._pending.pop(waiting)
             try:
                 job()
             except Exception as e:
-                print(f"{key} failed: {e}", flush=True)
+                print(f"{waiting[0]} failed: {e}", flush=True)
 
 
 _lanes: dict[str, Lane] = {}
 _lock = threading.Lock()
 
 
-def submit(lane: str, key: str, job: Callable[[], object]) -> None:
+def submit(lane: str, key: str, job: Callable[[], object], owner=None) -> None:
     with _lock:
         worker = _lanes.get(lane)
         if worker is None:
             worker = _lanes[lane] = Lane(lane)
-    worker.submit(key, job)
+    worker.submit(key, job, owner)

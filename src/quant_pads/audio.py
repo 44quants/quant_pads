@@ -25,9 +25,11 @@ Right LCD: walkman cassette with reels driven by audible playback.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import sys
+import threading
 import time
 import tomllib
 
@@ -90,17 +92,31 @@ def reel_omegas(t_pos: float) -> tuple[float, float]:
     return TAPE_V / r_l, TAPE_V / r_r
 
 
+class Sound:
+    """The EQ and the capture. All controllers in Audio mode use the same ones,
+    and the last to leave switches them off."""
+
+    def __init__(self):
+        self.spectrum = spectrum.SpectrumAnalyzer()
+        self.eq = eq.FilterEQ()
+        self.gains = [0.0] * 8           # per-band dB, knob order
+        self.synced = False
+        self.users = set()
+        self.lock = threading.Lock()     # entering and leaving, one at a time
+
+
 class AudioMode:
     party = None                         # party.Party while SWING is on
+    sound = functools.cached_property(lambda self: Sound())
 
-    def __init__(self, dev, font_s, font):
+    def __init__(self, dev, font_s, font, sound=None):
+        if sound is not None:
+            self.sound = sound
         self.dev = dev
         self.font_s = font_s
         self.font = font
-        self.spectrum = spectrum.SpectrumAnalyzer()
-        self.eq = eq.FilterEQ()
-        self._gains = [0.0] * 8          # per-band dB, knob order
-        self._gains_synced = False
+        self.spectrum = self.sound.spectrum
+        self.eq = self.sound.eq
         self._vol_steps = 0
         self._knobs = knobs.Knobs()
         self._meta: dict = {}
@@ -136,12 +152,22 @@ class AudioMode:
 
     # -- lifecycle --------------------------------------------------------------
 
+    @property
+    def _gains(self) -> list[float]:
+        return self.sound.gains
+
+    @_gains.setter
+    def _gains(self, gains) -> None:
+        self.sound.gains[:] = gains      # every controller holds this list
+
     def enter(self, wanted=None) -> None:
-        self.spectrum.start()
-        # App's mode worker already runs off the HID reader. Keep route
-        # ordered with exit so a slow start cannot steal Jam's default.
-        self.eq.route(wanted=wanted)
-        self._sync_gains()
+        with self.sound.lock:
+            self.sound.users.add(self)
+            self.spectrum.start()
+            # App's mode worker already runs off the HID reader. Keep route
+            # ordered with exit so a slow start cannot steal Jam's default.
+            self.eq.route(wanted=wanted)
+            self._sync_gains()
 
     def _sync_gains(self) -> None:
         """Agree with the EQ daemon, whichever of us restarted."""
@@ -149,7 +175,7 @@ class AudioMode:
         applied = self.eq.gains()
         if applied is None:
             return
-        first, self._gains_synced = not self._gains_synced, True
+        first, self.sound.synced = not self.sound.synced, True
         if applied == ours:
             return
         if first and not any(ours):
@@ -159,8 +185,12 @@ class AudioMode:
                 self._send_gain(band)
 
     def exit(self) -> None:
-        self.spectrum.stop()
-        self.eq.unroute()
+        with self.sound.lock:
+            self.sound.users.discard(self)
+            if self.sound.users:
+                return                   # another controller still listens
+            self.spectrum.stop()
+            self.eq.unroute()
 
     # -- SWING -------------------------------------------------------------------
 
@@ -168,13 +198,14 @@ class AudioMode:
         guests = self.party
         if guests is None:
             guests = self.party = party.Party(self.font_s, clock.now())
-            self.spectrum.listener = guests.feed
+            self.spectrum.listeners.append(guests.feed)
         else:
             guests.wanted = not guests.wanted   # the display loop acts on it
 
     def end_party(self) -> None:
         """Drop everything at once. A mode switch waits for nobody."""
-        self.spectrum.listener = None
+        if self.party is not None:
+            self.spectrum.drop(self.party.feed)
         self.party = None
 
     # -- input -------------------------------------------------------------------
@@ -199,13 +230,13 @@ class AudioMode:
                 # players that swallow Seek — the lane applies the
                 # real position as soon as it lands
                 self._seeks.append(secs)
-                jobs.submit("seek", "seek", self._seek_all)
+                jobs.submit("seek", "seek", self._seek_all, self)
             elif name in ("browse_left", "browse_right"):
                 prev = name == "browse_left"
                 print(f"audio: {'prev' if prev else 'next'} track",
                       file=sys.stderr, flush=True)
                 self._skips.append(prev)
-                jobs.submit("transport", "skip", self._skip)
+                jobs.submit("transport", "skip", self._skip, self)
                 # we know a track change is coming — poll fast for a
                 # few seconds so the cassette flip lands promptly
                 self._watch_track_until = clock.now() + 4.0
@@ -428,7 +459,7 @@ class AudioMode:
             self._meta_at = now
             # About twenty D-Bus and pactl calls. On the display loop they
             # held back the spectrum for 100 ms, twice a second.
-            jobs.submit("audio", "now playing", lambda: self._refresh(now))
+            jobs.submit("audio", "now playing", lambda: self._refresh(now), self)
         # the tape is a cassette PLAYING A SONG, not a VU meter: it
         # rolls steadily whenever music progresses and pauses with the
         # player — quiet passages, tape hiss and silent intros are

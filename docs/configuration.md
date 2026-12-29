@@ -18,7 +18,8 @@ systemctl --user restart quant-pads    # for the files read at startup
 ```
 
 A wrong type or an unknown key in `config.toml` is ignored and logged.
-Brightness is remembered in `~/.local/state/quant_pads/brightness`.
+Each controller remembers its brightness and the monitor it stays on in
+`~/.local/state/quant_pads/`, in files that end in its serial number.
 
 ## buttons.toml: display buttons
 

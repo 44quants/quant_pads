@@ -244,7 +244,7 @@ class TestCassetteChanges(unittest.TestCase):
         m = self.m
         m.dev = mock.Mock(brightness=1)
         m.eq = mock.Mock()
-        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job: job()))
+        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job, owner=None: job()))
         now = self.enterContext(mock.patch.object(audio.clock, "now", return_value=100))
         m.on_button("erase", True)
         self.assertFalse(m._erase_until)         # already flat, nothing to ask
@@ -266,7 +266,7 @@ class TestCassetteChanges(unittest.TestCase):
     def test_seeks_add_up_instead_of_racing(self, player):
         waiting = []
         self.enterContext(mock.patch.object(
-            audio.jobs, "submit", lambda lane, key, job: waiting.append(job)))
+            audio.jobs, "submit", lambda lane, key, job, owner=None: waiting.append(job)))
         self.m._seek = mock.Mock()
         for name in ("transport_right", "master_right", "transport_right", "master_left"):
             self.m.on_button(name, True)
@@ -282,7 +282,7 @@ class TestCassetteChanges(unittest.TestCase):
     @mock.patch.object(audio, "mpris")
     def test_tick_uses_one_audible_source_per_poll(self, player):
         self.m.eq = mock.Mock()
-        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job: job()))
+        self.enterContext(mock.patch.object(audio.jobs, "submit", lambda lane, key, job, owner=None: job()))
         player.pick_player.return_value = "other"
         player.metadata.return_value = {"title": "One"}
         player.position.return_value = 10

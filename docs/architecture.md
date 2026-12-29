@@ -1,6 +1,6 @@
 # Architecture
 
-One Python process owns the controller. It reads HID reports, asks Hyprland
+One Python process owns the controllers. It reads HID reports, asks Hyprland
 and `/proc` what is going on, and writes LEDs and two 256 × 64 LCDs.
 
 ## Modules
@@ -11,6 +11,8 @@ Everything is in `src/quant_pads/`.
 |---|---|
 | **Core** | |
 | `app.py` | the application: main loop, Control mode, mode switching, agent classification |
+| `rack.py` | finds the controllers and runs an `App` for each |
+| `desk.py` | the state all controllers share |
 | `maschine.py` | hidraw driver: input reports, LEDs, LCDs, backlight, reconnect |
 | `hypr.py` | Hyprland queries, actions and events. The only module that talks to the compositor |
 | `jobs.py` | background lanes for anything that blocks |
@@ -56,7 +58,25 @@ Everything is in `src/quant_pads/`.
 The recordings are in `metals.npz`, `drums.npz` and `rock_crash.npz`. Their
 sources are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
+## Several controllers
+
+`Rack` looks for controllers every 2 s and starts an `App` on a thread for
+each serial number. Mode, screens, knobs, Jam and games belong to that `App`.
+It stays while its controller is unplugged.
+
+An attribute declared as `Shared(...)` in `App` lives on the common `Desk`
+instead: the desktop, the agents, dictation, the media player and the wheel's
+position. Any `App` in Control may poll, and the others skip that round. The
+EQ, its gains and the spectrum capture are one `audio.Sound`, switched off by
+the last controller that leaves Audio mode.
+
+A job whose result belongs to one controller passes it to `jobs.submit()` as
+the owner. Without it, two controllers replace each other's waiting jobs.
+
 ## Threads
+
+Each controller has the first three, a suspend watch, a Hyprland event
+listener and its own sound engine.
 
 | Thread | Does | Must never |
 |---|---|---|
