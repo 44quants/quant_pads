@@ -135,6 +135,7 @@ class Client:
     w: int = 0
     h: int = 0
     floating: bool = False
+    spot: tuple[int, int] | None = None     # x, y without fullscreen, if known
 
 
 @dataclass
@@ -173,6 +174,10 @@ def _entries(text: str) -> list[dict]:
     """The objects in a JSON list. One odd entry must not hide the others."""
     rows = json.loads(text or "[]")
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+# address -> x, y before the window went fullscreen
+_spots: dict[str, tuple[int, int]] = {}
 
 
 def poll() -> State:
@@ -215,6 +220,8 @@ def poll() -> State:
     except ValueError:
         pass
 
+    global _spots
+    spots = {}
     try:
         for c in _entries(client_json):
             ws_id = (c.get("workspace") or {}).get("id", 0)
@@ -230,6 +237,11 @@ def poll() -> State:
                 h=(c.get("size") or [0, 0])[1],
                 floating=bool(c.get("floating")),
             )
+            # A fullscreen window reports the corner of the monitor. Its place
+            # among its neighbors is the one it had before.
+            here = (cli.x, cli.y)
+            cli.spot = _spots.get(cli.address, here) if c.get("fullscreen") else here
+            spots[cli.address] = cli.spot
             st.clients.append(cli)
             # ws_id <= 0 is a special/scratchpad workspace: the jog can
             # reach those windows, but they carry no pad/agent state
@@ -237,6 +249,7 @@ def poll() -> State:
                 continue
             st.ws_pids.setdefault(ws_id, set()).add(cli.pid)
             st.ws_klasses.setdefault(ws_id, set()).add(cli.klass)
+        _spots = spots or _spots    # a failed query looks empty
     except ValueError:
         pass
 

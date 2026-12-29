@@ -143,6 +143,15 @@ switching. Read before changing `app.py`, `hypr.py`, `activity.py`,
 - Moves land the same with the monitor blanked. Reaching a slot that holds
   a window can light it again, probably by the cursor warp and Hyprland's
   `mouse_move_enables_dpms`.
+- The wheel sorts the windows from a fresh poll at every click. It used to
+  keep the order for a walk, and knob 7 put a window on a workspace which that
+  order didn't know, so it was skipped or came last. Random moves on a nested
+  Hyprland with two monitors: 63 wrong steps in 24 runs before, none after.
+- A fullscreen window reports the corner of its monitor, and focusing its
+  neighbor hands the fullscreen over. Sorted by that, the wheel bounced between
+  two windows for good. `Client.spot` keeps the place it had before.
+- After a close the neighbor slides into the very same place. Remember who
+  comes next before closing, places compared afterwards skip it half the time.
 - A disconnected MK2 loses release edges. Clear holds on unplug and
   invalidate the closed descriptor before retrying. Other threads can
   reuse its number while the device is absent.

@@ -405,7 +405,7 @@ class ControlReportTest(unittest.TestCase):
     @patch.object(app.hypr, "close_active")
     def test_clean_click_still_closes_once(self, close, shutdown):
         self.a.state.clients = [object()]
-        with patch.object(self.a, "_active_win_key", return_value=(None, None)):
+        with patch.object(self.a, "_after_active", return_value=[]):
             self.dev.dispatch(button_report(self.main))
             self.dev.dispatch(button_report())
             self.a._on_button("main", False)
