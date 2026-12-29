@@ -5,7 +5,8 @@ Native Instruments ended support for the MK2 in
 The hardware is fine, and this project exists to keep it in use instead of in
 the waste. That includes units with a firmware that is worse for us.
 
-**Nothing in quant_pads writes firmware, and no unit was flashed so far.** Never
+**Nothing in quant_pads writes firmware, and no unit was flashed so far, only
+read.** Never
 write to a unit, or switch it to update mode, without its owner's OK for that
 very step.
 
@@ -58,7 +59,12 @@ Read from the files and the USB descriptors, without running anything:
 - The update mode is standard USB DFU. The unit then has the id 17cc:1142
   instead of 17cc:1140. The updater sends 0xF2 to enter, DNLOAD and GETSTATUS
   for every block, ABORT, and 0xF3 to leave.
-- The DFU descriptor also claims UPLOAD, reading the firmware back. Untested.
+- UPLOAD reads the firmware back. On 2026-12-29 the slow unit went to update mode,
+  gave 58368 bytes in 64-byte blocks from block 0, and came back by itself in a
+  few seconds. They are byte for byte the image in NI's updater, bits still
+  reversed. That also settles the bit order on the wire.
+- The normal udev rules don't cover 17cc:1142. Without the rule from the archive
+  a unit in update mode can't be opened, not even to send it back.
 - XMOS documents a factory image that updates never touch and that starts when
   the update is damaged, and a request 0xF1 to go back to it. Whether NI kept
   both is unknown. If so, a failed update can't brick a unit.
@@ -67,7 +73,7 @@ Read from the files and the USB descriptors, without running anything:
 
 | | Way | For | Against |
 |---|---|---|---|
-| 1 | read 32 out of the good unit, install it on the slow one | proven fast with quant_pads | reading back is untested |
+| 1 | read 32 out of the good unit, install it on the slow one | proven fast with quant_pads | 32 isn't read out yet |
 | 2 | install 26 | official, complete, in the archive | older than 32, never tried with quant_pads |
 | 3 | go back to the factory image with 0xF1 | nothing to transfer | unknown version, unknown support |
 | 4 | change that one byte in 34 and its CRC | keeps NI's other changes | not an official image |
@@ -75,10 +81,11 @@ Read from the files and the USB descriptors, without running anything:
 
 The plan, each step only after the one before worked:
 
-1. Read the firmware back from the **slow** unit and compare it with the known
-   34. That proves the reading without touching the good unit.
+1. Done: read the firmware back from the **slow** unit and compare it with the
+   known 34. That proves the reading without touching the good unit.
 2. Read 32 from the good unit and put it in the archive. This may be the only
-   copy we ever get.
+   copy we ever get. The tool is `readback.py` in the archive, it can't write.
+   If 32 came from the factory and was never updated, UPLOAD may give nothing.
 3. Decide on 1, 2 or 4 for the slow unit. Before writing, know how to recover:
    what a unit without a valid update does, and whether a unit that hangs still
    gets into update mode.
