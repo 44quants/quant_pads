@@ -55,6 +55,8 @@ Text, delivery to the panels and the visual style. Read before changing
   app sets the first pair on every unit. Both then report the same numbers, but
   the user still saw a difference, also after trying other backlights. Hence
   SHIFT + knob 7 and 8, contrast and backlight of one unit.
+  By eye, 22 and 39 on unit A came close to 25 and 35 on unit B. Its right
+  LCD stays more yellow than the left one, with the same settings on both.
 - Knob 8 dims the backlight with the LEDs and leaves the contrast alone. One
   setting takes 0.4 ms per LCD, sent from the frame and only when it changed.
   `_screens_off` means dark, at 0%. `_locked` lasts from 0% until 100%, so a unit
