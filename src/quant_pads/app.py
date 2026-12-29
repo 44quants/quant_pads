@@ -327,6 +327,7 @@ class App:
     _desktop_moved = False           # Hyprland reported a focus or window change
     _away = False                    # in another mode since the last desktop poll
     _pin = ""                        # the monitor it stays on, else it follows the focus
+    _refused_until = 0.0             # telling that a pin turned a group button down
     _led_mode = "control"
     _jam = None
     _intro = (None, 0.0, 0.0)        # what it introduces, start, last frame
@@ -480,6 +481,12 @@ class App:
             left = 1 - (t - self._poweroff_at) / POWEROFF_SECS
             ui.meter(c, 28, 52, 200, 5, left)
             return
+        pinned = self._pinned() if self._mode == "control" and t < self._refused_until else None
+        if pinned:
+            c.clear()
+            ui.label(c, 0, 10, 256, f"PINNED TO MONITOR {pinned.group}", self.font, "center")
+            ui.badge(c, 28, 38, 200, f"Hold {pinned.group} 2s to unpin", self.font_s)
+            return
         text, until = self._notice
         if t >= until:
             if self._mode != "control" or not self._dictation:
@@ -513,16 +520,21 @@ class App:
     def _toggle_pin(self, mon: hypr.Monitor) -> None:
         """Keep this controller on one monitor, whatever has the focus."""
         self._pin = "" if self._pin == mon.name else mon.name
+        self._group_held.clear()        # another one held along is off now
         print(f"unit {self.dev.serial}: " + (f"stays on {mon.name}" if self._pin
               else "follows the focus"), file=sys.stderr, flush=True)
-        self._say(f"Stays on monitor {mon.group}" if self._pin else "Follows the focus", 3)
+        self._say(f"Pinned to {mon.group}" if self._pin else "Unpinned", 3)
         jobs.submit("state", "pin", lambda: self._remember("monitor", self._pin), self)
+
+    def _pinned(self) -> hypr.Monitor | None:
+        """The monitor it is pinned to, unless that one is unplugged."""
+        return next((m for m in self.state.monitors if m.name == self._pin), None)
 
     def focused_monitor(self) -> hypr.Monitor | None:
         """The monitor this controller shows: its own one, else the focused."""
-        for m in self.state.monitors:
-            if m.name == self._pin:
-                return m
+        pinned = self._pinned()
+        if pinned:
+            return pinned
         for m in self.state.monitors:
             if m.focused:
                 return m
@@ -979,7 +991,10 @@ class App:
         if name.startswith("group_"):
             # Switch on release, a hold pins the monitor instead.
             if down:
-                if self._group_monitor(name):
+                mon, pinned = self._group_monitor(name), self._pinned()
+                if pinned and mon is not pinned:
+                    self._refused_until = clock.now() + 3
+                elif mon:
                     self._group_held[name] = clock.now()
             elif self._group_held.pop(name, None) is not None:
                 self._focus_group(name)
@@ -2338,9 +2353,9 @@ class App:
                 assign.draw_hold(right, self.font_s, self.font,
                                  f"ASSIGN BUTTON {held[0][-1]}", t - held[1])
             elif mon and t - group[1] >= assign.SHOW_SECS:
-                assign.draw_hold(right, self.font_s, self.font, "FOLLOW THE FOCUS"
-                                 if self._pin == mon.name else f"STAY ON MONITOR {mon.group}",
-                                 t - group[1])
+                assign.draw_hold(right, self.font_s, self.font,
+                                 f"{'UNPIN' if self._pin == mon.name else 'PIN TO'} "
+                                 f"MONITOR {mon.group}", t - group[1])
             else:
                 self.draw_right(right, t)
                 self._draw_notice(right, t)

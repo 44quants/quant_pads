@@ -175,11 +175,11 @@ class TogetherTest(unittest.TestCase):
 
     def test_the_hold_says_what_it_does(self):
         a, now, titles = self.a, 5000.0, []
-        a._splash_until, a._pin = 0.0, "L"
+        a._splash_until = 0.0
         with mock.patch.object(app.clock, "now", side_effect=lambda: now), \
                 mock.patch.object(app.assign, "draw_hold",
                                   side_effect=lambda c, f, b, title, t: titles.append(title)):
-            for name in ("group_A", "group_B"):
+            for name, a._pin in (("group_A", "L"), ("group_B", "")):
                 a._on_button(name, True)
                 for step in (0.1, 0.9):
                     now += step
@@ -188,8 +188,47 @@ class TogetherTest(unittest.TestCase):
                 a._group_held.clear()
             a._on_button("group_B", True)
             a._watch_hold(now + 2.0)
-        self.assertEqual(titles, ["FOLLOW THE FOCUS", "STAY ON MONITOR B"])
-        self.assertEqual(a._notice[0], "Stays on monitor B")
+        self.assertEqual(titles, ["UNPIN MONITOR A", "PIN TO MONITOR B"])
+        self.assertEqual(a._notice[0], "Pinned to B")
+
+    def test_a_pin_turns_the_other_groups_down(self):
+        a, focus = self.b, self.hypr["focus_monitor"]
+        def shown(at):
+            with mock.patch.object(app.ui, "badge") as badge:
+                a._draw_notice(app.lcd.Canvas(), at)
+            return [call.args[4] for call in badge.call_args_list]
+        a._pin = "R"
+        self.hold(a, "group_A")
+        self.hold(a, "group_A", 0.1)
+        focus.assert_not_called()
+        self.assertEqual(a._pin, "R")
+        for name in ("group_A", "group_H"):
+            a._refused_until = 0.0
+            self.hold(a, name, 0.1)
+            self.assertEqual(shown(5001.0), ["Hold B 2s to unpin"])
+        self.assertEqual(shown(5004.0), [])
+        self.hold(a, "group_B", 0.1)                        # its own still switches
+        focus.assert_called_once_with("R")
+        self.hold(a, "group_B")
+        self.assertEqual(a._pin, "")
+        self.assertEqual(shown(5002.5), ["Unpinned"])
+        self.hold(a, "group_A", 0.1)
+        focus.assert_called_with("L")
+        # An unplugged monitor can't be held to unpin, so nothing is locked.
+        a._pin = "gone"
+        self.hold(a, "group_B", 0.1)
+        focus.assert_called_with("R")
+
+    def test_pinning_drops_a_second_held_group(self):
+        a = self.a
+        with mock.patch.object(app.clock, "now", return_value=5000.0):
+            a._on_button("group_A", True)
+            a._on_button("group_B", True)
+            a._watch_hold(5002.0)
+            a._watch_hold(5003.0)
+            a._on_button("group_B", False)
+        self.assertEqual(a._pin, "L")
+        self.hypr["focus_monitor"].assert_not_called()
 
     def test_a_pinned_unit_stays_on_its_monitor(self):
         self.hold(self.b, "group_B")
