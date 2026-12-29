@@ -27,7 +27,7 @@ click-to-dictate — both blink while voxtype listens.
 The jog wheel cycles every open window (monitors
 A->H, then ws slot, then position) and clicks to close; knob 1 is
 volume, 6/7 move the focused window across monitors/workspaces, 8 is
-brightness — at 0% the unit locks until turned back to 100%.  The 8
+brightness of LEDs and screens. At 0% the unit locks until turned back to 100%.  The 8
 buttons above the screens run user bindings from
 ~/.config/quant_pads/buttons.toml (run/serve+port/open specs); the
 nav-cluster Enter button toggles fullscreen on the focused window, and
@@ -325,6 +325,8 @@ def _checked(cfg: dict) -> dict:
 class App:
     # Class-level so that partially built instances in tests can use them.
     _wake = threading.Event()        # something visible changed, paint now
+    _locked = False                  # from 0% brightness until 100%
+    _matched_until = 0.0             # shows the screen level over the cheat sheet
     _desktop_moved = False           # Hyprland reported a focus or window change
     _away = False                    # in another mode since the last desktop poll
     _pin = ""                        # the monitor it stays on, else it follows the focus
@@ -457,7 +459,10 @@ class App:
             if own or level or not dev.serial:
                 dev.brightness = level
             break
-        self._screens_off = dev.brightness <= 0.0
+        self._screens_off = self._locked = dev.brightness <= 0.0
+        level = self._recall("backlight")
+        if level.isdecimal() and int(level) in maschine.BACKLIGHTS:
+            dev.backlight = int(level)
 
         dev.on_pad = self._on_pad
         dev.on_pad_pressure = self._on_pad_pressure
@@ -470,6 +475,9 @@ class App:
         """Tell the user why a press did nothing, or what it started."""
         self._notice = text, clock.now() + secs
         self._wake.set()
+
+    def _say_locked(self) -> None:
+        self._say("Locked: knob 8 to 100%")
 
     def _asking_poweroff(self, now: float) -> bool:
         return now - self._poweroff_at < POWEROFF_SECS
@@ -568,15 +576,17 @@ class App:
     def _on_pad_pressure(self, idx: int, pressure: float) -> None:
         """Continuous pressure stream — only jam mode listens; cost is
         one method call per report in other modes."""
-        if self._mode == "jam" and not self._screens_off:
+        if self._mode == "jam" and not self._locked:
             self._jam.on_pressure(idx, pressure)
 
     def _on_pad(self, idx: int, down: bool, pressure: float) -> None:
         self._wake.set()
         if down:
             self._boot_at = None
-        if self._screens_off:
-            return                      # locked: only the dimmer works
+        if self._locked:
+            if down:
+                self._say_locked()
+            return                      # only the dimmer works
         if self._mode == "audio":
             self._audio.on_pad(idx, down, pressure)
             return
@@ -656,7 +666,7 @@ class App:
 
     def _pad_long_press(self) -> None:
         """Pad held >=600ms -> open browser on that pad's workspace."""
-        if self._screens_off or self._mode != "control":
+        if self._locked or self._mode != "control":
             return                      # locked / non-control pads don't hold
         now = clock.now()
         mon = self.focused_monitor()
@@ -722,7 +732,7 @@ class App:
             try:
                 deadline = time.monotonic() + 20.0
                 while time.monotonic() < deadline:
-                    if self._dictation_at != take or self._screens_off or self._mode != "control":
+                    if self._dictation_at != take or self._locked or self._mode != "control":
                         return
                     if not self._dictation and self._recorder_status() == "idle":
                         break
@@ -734,7 +744,7 @@ class App:
                     self._say("No transcript")
                     return
                 if (self.stop.wait(0.3) or self._dictation_at != take
-                        or self._dictation or self._screens_off or self._mode != "control"):
+                        or self._dictation or self._locked or self._mode != "control"):
                     return
                 print("dictation pad: enter (post-transcript)",
                       file=sys.stderr, flush=True)
@@ -911,8 +921,10 @@ class App:
         self._wake.set()
         if down:
             self._boot_at = None
-        if self._screens_off:
-            return                      # locked: only the dimmer works
+        if self._locked:
+            if down:
+                self._say_locked()
+            return                      # only the dimmer works
         if down and self._mode == "control":
             self._look(LOOK_BUTTONS[name])
         if down and name != "main":
@@ -1259,7 +1271,7 @@ class App:
             self._say("No apps to save")
             return
         dialog.specs = [f.spec for f in found]
-        if self._mode == "control" and not self._screens_off:
+        if self._mode == "control" and not self._locked:
             self._jog_dir = 0
             self._assign = dialog
             self._wake.set()
@@ -1309,22 +1321,27 @@ class App:
     def _on_encoder(self, idx: int, delta: int) -> None:
         self._boot_at = None
         self._poweroff_at = 0.0
-        if self._screens_off and idx != 8:
-            return                      # locked: only the dimmer works
+        if self._locked and idx != 8:
+            self._say_locked()
+            return                      # only the dimmer works
         if self._mode == "control":
             self._look(LOOK_ENCODERS[idx])
         if idx == 8:
-            # global LED brightness. At zero the LCDs blank too, in every mode
+            if self.dev.shift_held() and not self._locked:
+                self._match_screens(delta)
+                return
+            # LEDs and LCDs together, in every mode. _frame() sends it.
             steps = self._knobs.value(8, delta, knobs.DIM, clock.now())
             b = max(0.0, min(1.0, round(self.dev.brightness + steps*0.02, 3)))
             if b != self.dev.brightness:
                 self.dev.brightness = b
                 print(f"brightness {b:.0%}", file=sys.stderr, flush=True)
-                # lcd hysteresis: off at 0%, back on only at 100%
-                if b <= 0.0 and not self._screens_off:
-                    self._screens_off = True
-                    if self.use_screens:
-                        self.dev.set_display_backlight(False)
+                if self._screens_off and b > 0.0:
+                    self._screen_hash = [None, None]  # still shows old things
+                self._screens_off = b <= 0.0
+                # The lock starts at 0% and ends only at 100%.
+                if b <= 0.0 and not self._locked:
+                    self._locked = True
                     # drop any in-flight press state so unlocking into a
                     # half-finished click/hold can't misfire
                     self._jog_down = self._jog_dirty = False
@@ -1339,12 +1356,10 @@ class App:
                             hypr.dictation("stop")
                         except Exception:
                             pass
-                elif b >= 1.0 and self._screens_off:
-                    self._screens_off = False
-                    if self.use_screens:
-                        self.dev.set_display_backlight(True)
-                    self._screen_hash = [None, None]  # repaint tick
+                elif b >= 1.0:
+                    self._locked = False
                 self._b_pending = True
+                self._wake.set()
             if self._mode == "audio":
                 # knob 8 also pops the EQ overlay — its DIM/LK column
                 # shows the brightness bar while it does
@@ -2398,6 +2413,8 @@ class App:
             else:
                 self.draw_info(left, 0)
                 self.draw_info(right, 1)
+            if t < self._matched_until:
+                self._draw_notice(right, t)
         elif self._mode == "audio":
             self._audio.draw_left(left, t)
             self._audio.draw_right(right, t)
@@ -2472,6 +2489,22 @@ class App:
             self.dev.set_pad_rgb(i, *rgb)
         self.dev.flush_leds()
 
+    def _match_screens(self, delta: int) -> None:
+        """SHIFT and knob 8: the LCDs of this unit at full brightness. Two
+        units with the same setting can look different, only eyes can tell."""
+        steps = self._knobs.value(8, delta, knobs.DIM, clock.now(), "match")
+        levels = maschine.BACKLIGHTS
+        level = max(levels[0], min(levels[-1], self.dev.backlight + steps))
+        if level != self.dev.backlight:
+            self.dev.backlight = level
+            self._b_pending = True
+        self._matched_until = clock.now() + 1.8
+        self._say(f"Screen light {level}")
+
+    def _light_screens(self) -> None:
+        if self.use_screens:
+            self.dev.set_display_backlight(not self._screens_off and not self.sleeping)
+
     def _begin_boot(self):
         self._screen_hash = [None, None]
         self._splash_until = 0.0
@@ -2482,8 +2515,7 @@ class App:
             self._boot_at = time.monotonic()
             self._boot_frame()
         # Upload the first frame before lighting up a reconnected display.
-        if self.use_screens:
-            self.dev.set_display_backlight(not self._screens_off and not self.sleeping)
+        self._light_screens()
 
     def _boot_frame(self):
         """Keep normal polling and input running throughout the greeting."""
@@ -2704,6 +2736,7 @@ class App:
             self._save_brightness()
         self._recover_output()
         if self._boot_frame():
+            self._light_screens()
             return 0.025
         self.update_pads()
         self.update_groups()
@@ -2711,6 +2744,7 @@ class App:
         self.update_buttons()
         self.dev.flush_leds()    # light first, both LCDs take 16 ms
         self.update_screens()
+        self._light_screens()    # after the picture, it can be an old one
         busy = self._mode != "control" or now < self._splash_until
         return FRAME if busy else self.cfg["tick"]
 
@@ -2718,6 +2752,8 @@ class App:
         self._b_pending = False
         self._bwrite_at = clock.now()
         self._remember("brightness", f"{self.dev.brightness:.3f}")
+        if self.dev.backlight != maschine.BACKLIGHT or self._recall("backlight"):
+            self._remember("backlight", str(self.dev.backlight))
 
     def shutdown(self) -> None:
         self.stop.set()

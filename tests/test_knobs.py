@@ -58,6 +58,8 @@ class ControlKnobTest(unittest.TestCase):
         a._pad_held, a._jam, a._dictation = {}, None, False
         a._group_held = {}
         a._look, a._wake, a.dev = mock.Mock(), threading.Event(), mock.Mock()
+        a.dev.shift_held.return_value = False
+        a.dev.backlight = 35
         self.now = 100.0
         self.enterContext(mock.patch.object(
             app_mod.clock, "now", lambda: self.now))
@@ -84,12 +86,35 @@ class ControlKnobTest(unittest.TestCase):
         self.assertEqual(self.a.dev.brightness, 0.5)
         self.assertFalse(self.a._screens_off)
         self.turn(8, -200)
-        self.assertTrue(self.a._screens_off)    # 0% locks
-        self.turn(8, 400)
+        self.assertTrue(self.a._screens_off)    # 0% is dark and locks
+        self.assertTrue(self.a._locked)
+        self.turn(8, 8)
+        self.assertFalse(self.a._screens_off)   # lit from the first step
+        self.assertEqual(self.a._screen_hash, [None, None])
+        self.turn(8, 384)
+        self.assertTrue(self.a._locked)         # but locked until the end
+        self.turn(7, 200)
+        self.assertFalse(self.a._turned)
+        self.assertIn("Locked", self.a._notice[0])
+        self.turn(8, 8)
         self.assertEqual(self.a.dev.brightness, 1)
-        self.assertFalse(self.a._screens_off)
+        self.assertFalse(self.a._locked)
         self.turn(1, TURN)
         self.assertEqual(self.a._vol_steps, 102)
+
+    def test_shift_and_knob_8_match_the_screens(self):
+        self.a.dev.brightness = 1.0
+        self.a.dev.shift_held.return_value = True
+        self.turn(8, -80)
+        self.assertEqual(self.a.dev.backlight, 25)
+        self.assertEqual(self.a.dev.brightness, 1.0)
+        self.assertEqual(self.a._notice[0], "Screen light 25")
+        self.turn(8, -2000)
+        self.assertEqual(self.a.dev.backlight, 10)      # never dark
+        self.a._locked = True
+        self.a.dev.brightness = 0.5
+        self.turn(8, 8)                                 # SHIFT can't block unlocking
+        self.assertEqual(self.a.dev.brightness, 0.52)
 
     def test_a_far_turn_is_one_move(self):
         self.turn(7, 3*96)

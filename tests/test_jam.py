@@ -713,13 +713,13 @@ class KnobEditTest(unittest.TestCase):
         a._look = mock.Mock()
         a.dev = a._jam.dev
         a.use_screens = False
-        a._screens_off = True
+        a._screens_off = a._locked = True
         a._knobs = knobs.Knobs()
         a.dev.brightness = 0.98
         for ticks, level in ((4, 0.98), (4, 1)):
             a._on_encoder(8, ticks)
             self.assertEqual(a.dev.brightness, level)
-        self.assertFalse(a._screens_off)
+        self.assertFalse(a._locked)
 
 
     def test_gain_is_relative_to_preset_per_pad_and_kit(self):

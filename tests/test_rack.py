@@ -271,6 +271,17 @@ class TogetherTest(unittest.TestCase):
         self.a._save_brightness()
         self.assertTrue(self.unit("A")._screens_off)
 
+    def test_screen_light_is_remembered_per_unit(self):
+        self.a._save_brightness()
+        self.assertFalse(list(Path(self.tmp).glob("backlight*")))   # the default can change
+        self.a.dev.backlight = 28
+        self.a._save_brightness()
+        self.assertEqual(self.unit("A").dev.backlight, 28)
+        self.assertEqual(self.unit("C").dev.backlight, 35)
+        for bad in ("0", "900", "x"):
+            Path(self.tmp, "backlight-A").write_text(bad)
+            self.assertEqual(self.unit("A").dev.backlight, 35)
+
     def test_one_take_for_both(self):
         self.a._on_button("rec", True)
         self.assertTrue(self.b._dictation)

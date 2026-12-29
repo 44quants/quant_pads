@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import fcntl
 import glob
+import math
 import os
 import select
 import threading
@@ -40,6 +41,8 @@ SLOW_PACKET = 0.0005     # seconds between packets that make a unit slow
 # One look for all units. Their own settings differ: contrast 25 and backlight
 # 35 on one with firmware 32, a much brighter 55 and 65 on one with 34.
 CONTRAST, BACKLIGHT = 25, 35
+# The same number doesn't look the same on every unit, so each can have its own.
+BACKLIGHTS = range(10, 66)
 
 LED_MAX = 0x7F          # HID report descriptor caps led values at 127
 PAD_PRESS_THRESHOLD = 500   # 12-bit pressure; grazes/bounce stay below this
@@ -127,7 +130,9 @@ class MaschineMK2:
     input_gaps = 0
     _next_write = 0.0
     _reader_stop: threading.Event | None = None
-    brightness = 1.0              # global LED dimmer (encoder 8)
+    brightness = 1.0              # dims LEDs and LCDs (encoder 8)
+    backlight = BACKLIGHT         # of the LCDs at full brightness
+    _lit: tuple[int, int] | None = None   # contrast and backlight sent last
     # Asked between LCD strips. True after repainting pads that can't wait.
     urgent_pads: Callable[[], bool] = staticmethod(lambda: False)
 
@@ -208,6 +213,7 @@ class MaschineMK2:
         self._enc_init = False
         self.slow = output_interval(path) >= SLOW_PACKET
         self._sent = [None] * 16
+        self._lit = None
         self.mark_leds_dirty()
         self.dead = False  # publish only after resetting the input baselines
         return True
@@ -430,9 +436,15 @@ class MaschineMK2:
         return True
 
     def set_display_backlight(self, on: bool) -> None:
+        """Follow the brightness, or go dark. Cheap when nothing changed."""
         if self.dead:
             return
-        c, b = (CONTRAST, BACKLIGHT) if on else (0, 0)
+        # Rounded up: the first step from zero has to show something.
+        b = math.ceil(self.backlight * self.brightness) if on else 0
+        c = CONTRAST if b else 0        # dimming it would wash the picture out
+        if self._lit == (c, b):
+            return
+        self._lit = c, b                # a refused one isn't tried on every frame
         for rid in (0xF8, 0xF9):
             try:
                 fcntl.ioctl(

@@ -26,7 +26,7 @@ def make_stub(mode="control", modes=("control", "audio", "jam")):
     st._jam = mock.Mock()
     st._audio = mock.Mock()
     st._wake, st._look = threading.Event(), mock.Mock()
-    st._screens_off, st._splash_until = False, 0.0
+    st._locked, st._splash_until = False, 0.0
     st.dev = mock.Mock()
     st.dev.shift_held.return_value = False
     st.said = []
@@ -68,9 +68,9 @@ class PlayTransportTest(unittest.TestCase):
 
     def test_game_and_locked_controls(self):
         a = self.a
-        a._screens_off = True
+        a._locked = True
         a._on_button("play", True)
-        a._screens_off = False
+        a._locked = False
         a._mode = "games"
         a._on_button("play", True)
         a._games.on_button.assert_called_once_with("play", True)
@@ -224,7 +224,7 @@ class SplashPrecedenceTest(unittest.TestCase):
             shift_held=lambda: shift,
             send_display=lambda disp, buf, full=False: True)
         st = types.SimpleNamespace(
-            use_screens=True, _screens_off=False,
+            use_screens=True, _screens_off=False, _matched_until=0.0,
             _splash_until=(_time.time() + 1.5) if splash_active else 0.0,
             dev=dev, _mode="control",
             _draw_splash=lambda l, r, t: calls.append("splash"),

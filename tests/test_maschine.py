@@ -405,6 +405,31 @@ class DisplayRecoveryTest(unittest.TestCase):
         self.assertEqual(self.counts, [160, 160])
 
 
+class BacklightTest(unittest.TestCase):
+    def test_screens_dim_with_the_leds(self):
+        dev = make_dev()
+        with patch.object(maschine.fcntl, "ioctl") as ioctl:
+            def sent():
+                got = [tuple(c.args[2][8:10]) for c in ioctl.call_args_list]
+                ioctl.reset_mock()
+                return got
+            levels = []
+            for percent in range(100, -1, -2):
+                dev.brightness = percent / 100
+                dev.set_display_backlight(True)
+                levels += sent()
+            self.assertEqual(levels[:2], [(25, 35)] * 2)            # both LCDs
+            self.assertEqual(levels[-4:], [(25, 1)] * 2 + [(0, 0)] * 2)
+            self.assertEqual(levels, sorted(levels, reverse=True))
+            dev.set_display_backlight(True)
+            self.assertFalse(sent())                                # unchanged, nothing sent
+            dev.brightness, dev.backlight = 1.0, 50
+            dev.set_display_backlight(True)
+            self.assertEqual(sent(), [(25, 50)] * 2)
+            dev.set_display_backlight(False)
+            self.assertEqual(sent(), [(0, 0)] * 2)
+
+
 class ControlReportTest(unittest.TestCase):
     def setUp(self):
         self.dev = make_dev()

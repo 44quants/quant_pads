@@ -26,7 +26,8 @@ These work the same in every mode:
 | Control | Action |
 |---|---|
 | hold SHIFT | cheat sheet for the current mode on both LCDs |
-| knob 8 | brightness. At 0% the unit locks and ignores everything else until you turn it back to 100% |
+| knob 8 | brightness of the LEDs and both screens. At 0% everything is off and the unit locks. Turning back lights it from the first step, but it ignores everything else until 100% |
+| SHIFT + knob 8 | how bright the screens of this unit are at 100%, to match two units side by side |
 | PLAY | play or pause media. In Games it starts and resets the game |
 
 On startup or USB reconnect the robot arrives on the screens. Any pad,
