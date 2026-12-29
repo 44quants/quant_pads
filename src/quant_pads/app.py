@@ -2020,8 +2020,11 @@ class App:
         if self._mode == "games":
             self._games.update_groups()
             return
-        shown = self.focused_monitor()
+        shown, pinned = self.focused_monitor(), self._pinned()
         for gi, mon in enumerate(self.state.monitors[:8]):
+            if pinned and mon is not pinned:
+                self.dev.set_group_rgb(gi, 0, 0, 0)     # off, see _on_button
+                continue
             best = "empty"
             for slot in range(1, 11):
                 ws_id = mon.block * 10 + slot

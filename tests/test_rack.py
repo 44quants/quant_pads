@@ -242,12 +242,16 @@ class TogetherTest(unittest.TestCase):
             u.update_groups()
         bright = [[sum(u.dev._group_leds[g*6:g*6 + 6]) for g in (0, 1)] for u in (self.a, self.b)]
         self.assertGreater(bright[0][0], bright[0][1])
-        self.assertLess(bright[1][0], bright[1][1])
+        self.assertGreater(bright[0][1], 0)
+        self.assertEqual(bright[1][0], 0)                   # off while pinned
+        self.assertGreater(bright[1][1], 0)
         self.assertEqual(self.unit("B")._pin, "R")          # also after a restart
         self.assertEqual(self.unit("A")._pin, "")
         monitors = self.a.state.monitors
         self.a.state.monitors = monitors[:1]                # switched off
         self.assertEqual(self.b.focused_monitor().name, "L")
+        self.b.update_groups()
+        self.assertTrue(any(self.b.dev._group_leds[:6]))    # and usable again
         self.a.state.monitors = monitors
         self.assertEqual(self.b.focused_monitor().name, "R")
         self.hold(self.b, "group_B")

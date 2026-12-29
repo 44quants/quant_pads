@@ -45,7 +45,7 @@ By default every controller in Control mode shows the focused monitor.
 Hold a **group button A-H** for 2 s to pin one to that monitor: its pads,
 workspace LEDs and right LCD no longer follow the focus. Hold the same button
 again to unpin it. The right LCD counts down and confirms. While pinned, the
-other group buttons are off and only say how to unpin. If the monitor is
+other group buttons are dark and only say how to unpin. If the monitor is
 unplugged, they work until it is back. The pin is remembered per controller,
 also after a restart.
 
