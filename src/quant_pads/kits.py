@@ -1,4 +1,5 @@
-# Copyright (C) 2025 Krzysztof Suchcicki
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
 """Jam presets in MK2 report order, top left to bottom right."""
 

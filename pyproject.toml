@@ -3,10 +3,17 @@ name = "quant-pads"
 version = "0.1.0"
 description = "Maschine MK2 as a Hyprland/Omarchy controller, media center, drum machine and party console"
 readme = "README.md"
+license = "AGPL-3.0-or-later AND CC0-1.0 AND CC-BY-SA-3.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "src/quant_pads/CC*.txt"]
+authors = [{ name = "Krzysztof Suchcicki" }]
+keywords = ["maschine", "hyprland", "omarchy", "hid", "midi-controller", "drum-machine"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=2.4.6",
 ]
+
+[project.urls]
+Source = "https://github.com/44quants/quant_pads"
 
 [project.scripts]
 quant-pads = "quant_pads.app:main"

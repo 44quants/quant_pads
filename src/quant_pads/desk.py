@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """What all connected controllers have in common.
 
 Every controller runs its own App with its own mode, screens and knobs. The

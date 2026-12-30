@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Find the beat in the live spectrum and predict where it goes next.
 
 The capture thread feeds one set of band levels per hop. Onsets from the

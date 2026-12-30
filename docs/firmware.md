@@ -33,12 +33,11 @@ grep -l 17cc /sys/bus/usb/devices/*/idVendor | xargs -n1 dirname |
 - quant_pads runs on both. A slow unit only gets the strips that changed, see
   the [notes](notes/screens.md#delivery).
 
-## The archive
+## The images
 
-All 28 packages found on NI's server, the images of 26 and 34, checksums and
-the script that extracts them are in `~/maschine-mk2-firmware`. They
-are NI's copyright and don't belong in this repository. Most of these files
-aren't linked on NI's download page any more.
+NI's firmware is NI's copyright, so it isn't in this repository. The images of 26 and
+34 come from the Device Updater packages on NI's server. Most of these files aren't
+linked on NI's download page any more.
 
 SHA-256 of the images, to recognize them:
 
@@ -64,13 +63,13 @@ Read from the files and the USB descriptors, without running anything:
   gave 58368 bytes in 64-byte blocks from block 0, and came back by itself in a
   few seconds. They are byte for byte the image in NI's updater, bits still
   reversed. That also settles the bit order on the wire.
-- The normal udev rules don't cover 17cc:1142. Without the rule from the archive
+- The normal udev rules don't cover 17cc:1142. Without a rule for that id
   a unit in update mode can't be opened, not even to send it back.
 - The flash holds a factory image and, after it, at most one update. The chip
   starts the update when it is valid, else the factory image. An update is
   written behind the factory image and never over it.
 - UPLOAD only gives the update. A unit without one gives 0 bytes, so a factory
-  firmware can't be read over USB. That is why 32 isn't in the archive.
+  firmware can't be read over USB. That is why we have no copy of 32.
 - 0xF1 removes the update.
 
 All of this matches the device code in
@@ -86,16 +85,10 @@ Done on 2026-12-29 with unit A:
 | Firmware | 34, an update | 26, its factory one |
 | One LCD strip, median | 7.9 ms | 0.80 ms, 0.78 on the unit with 32 |
 
-The tools are in the archive. They only work on the serial number you give:
+The tools for this, `readback.py` and `revert.py`, aren't published: they were tried on
+a single unit, and a mistake could make a controller unusable. This is how they work:
 
-```bash
-cd ~/maschine-mk2-firmware
-sudo cp 70-maschine-mk2-update.rules /etc/udev/rules.d/ && sudo udevadm control --reload
-python3 readback.py SERIAL          # read the update and save it
-python3 revert.py SERIAL            # rehearse
-python3 revert.py SERIAL --erase    # remove the update
-```
-
+- `readback.py` reads the update over USB and saves it.
 - `revert.py` erases only if the unit first returns an update that is byte for
   byte one of the saved images. That also shows that the unit found its factory
   image, the code looks for that one first.

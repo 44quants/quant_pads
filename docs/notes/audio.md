@@ -45,7 +45,7 @@ PipeWire, the EQ, media sources and the spectrum. Read before changing
   PipeWire is never restarted.
 - **Routing is scoped to audio mode**: `enter()` -> `route()`
   (ensure + `pactl set-default-sink`), `exit()` -> `unroute()`.
-  `ensure()` itself NEVER touches the default — commit 9da8311's
+  `ensure()` itself NEVER touches the default — commit c7e1bba's
   whole point was that a daemon restart must not steal it. Do not put
   routing back into ensure().
 - **One volume**: `omarchy-audio-output-sink` resolves

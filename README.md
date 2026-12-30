@@ -48,12 +48,15 @@ Several controllers work side by side, each in a mode of its own. See the
 
 ## Install
 
+> quant_pads is made for one desktop: **Hyprland with Omarchy**. It doesn't run on macOS,
+> Windows, GNOME or KDE, and other Maschine models aren't supported.
+
 You need a Maschine MK2 (USB id `17cc:1140`), Python 3.11 or newer, and
 Hyprland with Omarchy's Lua API (`hyprctl repl`). Developed and used on
 Omarchy. NumPy is the only Python dependency and installs with the package.
 
 ```bash
-git clone <this repo> && cd quant_pads
+git clone https://github.com/44quants/quant_pads.git && cd quant_pads
 uv sync
 ```
 
@@ -103,7 +106,7 @@ Each one serves a single feature. Without it, only that feature stops.
 | `pipewire`, `pw-cli`, `pw-dump` | the EQ |
 | `pw-cat` | sound in Jam and Games |
 | `nvidia-smi` | fallback when NVIDIA's NVML library can't be read. AMD uses sysfs |
-| `ollama`, `deepseek` | the ERASE × 3 VRAM sweep |
+| `ollama` | the ERASE × 3 VRAM sweep. It also runs `deepseek stop`, a script of the author, and skips it when missing |
 | `omarchy` | powering off from the jog wheel |
 | `hyprctl` | fallback when Hyprland's socket can't be reached |
 
@@ -118,9 +121,23 @@ Each one serves a single feature. Without it, only that feature stops.
 | [Firmware](docs/firmware.md) | the versions, why some units are slow, and how to rescue them |
 | [Notes](docs/notes) | measured findings and traps, per subsystem |
 
+## Support
+
+This is a personal project, and **support is best effort**: I read issues when I
+have time, and can't promise answers, fixes or dates. Bug reports and pull requests
+are welcome. For a bug, add the log (`journalctl --user -u quant-pads`) and remove
+your controller's serial number, window titles and session names from it.
+
+It comes without any warranty. quant_pads isn't affiliated with Native Instruments,
+Omarchy or Hyprland. Maschine is a trademark of Native Instruments.
+
 ## Credits and license
 
-No license has been chosen for quant_pads yet.
+Copyright (C) 2026 Krzysztof Suchcicki. quant_pads is free software under the
+[GNU AGPL, version 3 or later](LICENSE): you may use, change and share it. If you
+pass on a modified version, or let others use one over a network, offer them its
+source code under the same license.
+
 The bundled recordings keep their own licenses, CC0 1.0 and CC BY-SA 3.0.
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the details.
 
@@ -133,3 +150,5 @@ The MK2 protocol was reverse-engineered by others:
 
 The `omarchy-*` helpers and the `o.workspaces.*` Lua actions come from
 [Omarchy](https://omarchy.org).
+
+Part of [44quants](https://github.com/44quants).

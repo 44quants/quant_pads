@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Every knob steps by how far it turns, at the same pace in every mode."""
 
 from collections import deque

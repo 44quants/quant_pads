@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Layout and data checks at the MK2's native two font sizes."""
 import time
 import unittest

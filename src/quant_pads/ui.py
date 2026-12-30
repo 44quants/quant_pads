@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Shared layout primitives for both monochrome displays."""
 
 from . import lcd

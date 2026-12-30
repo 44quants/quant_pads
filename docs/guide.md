@@ -460,7 +460,8 @@ game only earns its slot by making great use of the hardware.
   only 18 deadlock boards exist in 2-player, and every steal in them
   scores — the steal is always the kill move.)
 - **E · SHIPS** is a two-player naval duel. Each captain hides two
-  ships and gets one sonar scan.
+  ships and gets one sonar scan. A [short video](../examples/deep-signal.mp4)
+  shows a match.
 - **PLAY has one meaning everywhere**: in setup it starts the game, at
   the score sheet it returns to player selection. Mid-game it asks first,
   and the same key within 2.5 seconds ends the game. So do the group

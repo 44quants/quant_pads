@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Two-screen MK2 mode transitions, rendered once before the mixer starts."""
 
 from functools import cache

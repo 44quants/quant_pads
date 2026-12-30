@@ -48,12 +48,11 @@ journalctl --user -u quant-pads -f
   chain sees the exit code of `tail`. 22 failures were pushed that way.
 - **Never `pkill -f <pattern>`.** It matches your own shell. Take exact PIDs
   from `pgrep`.
-- Commit and push each completed change. Always tell the user that it was
-  committed and pushed, with the commit hash, or that the push failed.
+- Run all tests before a commit. One change per commit, and say why in the message.
 - Never write firmware to a unit or switch it to update mode without the user's OK
   for that step. Read [docs/firmware.md](docs/firmware.md) first.
-- Editing the user's `~/.config/quant_pads/` and `~/.config/mpv/mpv.conf` is
-  fine when the task needs it.
+- Ask before you edit the user's own files, such as `~/.config/quant_pads/` or
+  `~/.config/mpv/mpv.conf`.
 
 ## Rules for the code
 

@@ -1,4 +1,5 @@
-# Copyright (C) 2025 Krzysztof Suchcicki
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
 """Memory game logic: the whole state machine is deterministic given
 a seeded rng — pairs form, turns pass, the reveal window locks input,

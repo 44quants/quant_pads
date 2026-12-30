@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """One stage across both LCDs, with sprites as rows of integers.
 
 A robot costs about a millisecond to rasterize and there are up to six on

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Headgear, ears and lines that tell the agent robots apart.
 
 The helmet, eyes and gestures stay shared, so every agent keeps the same

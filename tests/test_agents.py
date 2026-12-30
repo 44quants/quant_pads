@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Browser-hosted agent classification: webapp class -> host map, and
 structural title matching that a chat *about* an agent can't fake."""
 import unittest

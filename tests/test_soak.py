@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Krzysztof Suchcicki
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The whole application on a fake USB device, under random input.
 
 A socket pair stands in for hidraw, so the reader, the main loop, the mode
