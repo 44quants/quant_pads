@@ -247,7 +247,8 @@ def _face(c, x, y, mode, t, gesture, phase, gaze, gaze_y):
             fill(x - 43 + 3*i, 11 - i*3, 2, 4)
 
 
-LINE_SECS = 4       # each part of a long session name on a shared workspace
+LINE_SECS = 4       # each line an agent says on a shared workspace
+ROSTER_W = lcd.WIDTH - 102
 
 # 17 cells at the MK2's 8px font. Keep the quips distinct from real commands.
 WORK_LINES = (
@@ -274,11 +275,19 @@ class Row(NamedTuple):
     lit: bool = False       # a solid bar: it works or has just finished
     shown: bool = False     # the robot on show is this agent
     title: str = ""
+    line: int = 0           # the part of a long title on show
 
 
-def roster(c, rows, t, small):
+def title_lines(title, count, small):
+    """The parts of a session name, when `count` rows leave space for one."""
+    if count > 3:
+        return []
+    return textwrap.wrap(lcd.display_text(title), (ROSTER_W - 8)//(small.width + 1))
+
+
+def roster(c, rows, small):
     """Who works, for how long and on what, next to who is free."""
-    x, width, step = 99, lcd.WIDTH - 102, small.width + 1
+    x, width, step = 99, ROSTER_W, small.width + 1
     inner = width - 8
     count = min(len(rows), 64 // step)
     if count < len(rows):
@@ -294,7 +303,7 @@ def roster(c, rows, t, small):
     bar = ink + 2*pad
     for i, row in enumerate(rows):
         mid = (2*i+1)*32//count
-        lines = textwrap.wrap(lcd.display_text(row.title), inner//step) if titled else []
+        lines = title_lines(row.title, count, small)
         top = mid - (bar + (pad + 1 + ink if lines else 0))//2
         if row.lit:
             c.fill_rect(x+1, top, width-2, bar)
@@ -308,7 +317,7 @@ def roster(c, rows, t, small):
         ui.label(c, x+4, y, room, row.name, small, on=not row.lit)
         ui.label(c, x+4, y, inner, row.status, small, "right", on=not row.lit)
         if lines:
-            c.text(x+4, top + bar + pad, lines[int(t // LINE_SECS) % len(lines)], small)
+            c.text(x+4, top + bar + pad, lines[row.line % len(lines)], small)
 
 
 def caption(c, name, mode, gesture, t, font, small, agent="", elapsed=None, says=()):

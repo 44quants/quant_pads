@@ -157,7 +157,7 @@ class RobotTest(unittest.TestCase):
         """(rows, agent, mode) that a workspace with Claude and Codex shows."""
         a = app.App.__new__(app.App)
         a.focused_monitor = lambda: SimpleNamespace(active_ws=4)
-        a.font_s, a.draw_robot = None, Mock()
+        a.font_s, a.draw_robot = SimpleNamespace(width=8, height=8), Mock()
         a.ws_agents, a.ws_spans = {4: {"claude", "codex"}}, {4: spans}
         a._identities = {4: {(10, "claude"), (20, "codex")}}
         a._titles = dict(zip((10, 20), titles))
@@ -167,7 +167,7 @@ class RobotTest(unittest.TestCase):
         return roster.call_args.args[1], agent, mode
 
     def test_shared_workspace_tells_who_works(self):
-        Row, Span, turn = robot.Row, activity.Span, app.AGENT_TURN_SECS
+        Row, Span, turn = robot.Row, activity.Span, robot.LINE_SECS
         # The working one keeps the stage. The idle one never seems busy.
         for t in (100, 100 + turn):
             rows, agent, mode = self.shared({"codex": Span(40)}, t)
@@ -194,6 +194,29 @@ class RobotTest(unittest.TestCase):
         rows, agent, mode = self.shared(spans, 99 + app.RELIEF_SECS)
         self.assertEqual((agent, mode, rows[0].status), ("codex", "active", "IDLE"))
 
+    def test_only_the_one_that_speaks_changes_its_text(self):
+        Span = activity.Span
+        titles = ("Fix scrolling names", "Write the release notes")
+        small = SimpleNamespace(width=8, height=8)
+        parts = [robot.title_lines(title, 2, small) for title in titles]
+        self.assertEqual([len(p) for p in parts], [2, 2])
+        for spans, cast in (({"claude": Span(1), "codex": Span(2)}, {"Claude", "Codex"}),
+                            ({}, {"Claude", "Codex"}), ({"codex": Span(2)}, {"Codex"})):
+            seen = set()
+            for i in range(4):
+                rows, _, _ = self.shared(spans, 160 + i*robot.LINE_SECS, titles)
+                c = Mock()
+                robot.roster(c, rows, small)
+                texts = [call.args[2] for call in c.text.call_args_list]
+                for row, lines in zip(rows, parts):
+                    self.assertIn(lines[row.line], texts)
+                    if row.shown:
+                        seen.add((row.name, row.line))
+                    else:
+                        self.assertEqual(row.line, 0)
+            # Every speaker gets through its whole name.
+            self.assertEqual(seen, {(name, line) for name in cast for line in (0, 1)})
+
     def test_roster_bars_are_centered_and_nothing_overlaps(self):
         # Ink in rows 1-7 of 8, like the console font on the unit.
         small = lcd.Font([b"\0" + b"\x7e"*7]*256, 8, 8)
@@ -204,7 +227,7 @@ class RobotTest(unittest.TestCase):
                 shown = min(count, 7)
                 plain = [robot.Row("Claude", "12h04m", title=title)]*count
                 c = lcd.Canvas()
-                robot.roster(c, plain, 0, small)
+                robot.roster(c, plain, small)
                 texts = 2 if title and count <= 3 else 1
                 # One pixel column of the first letter: every row of text is
                 # whole, and at least one blank line separates it from the next.
@@ -216,7 +239,7 @@ class RobotTest(unittest.TestCase):
                     rows = list(plain)
                     rows[i] = rows[i]._replace(lit=True)
                     lit = lcd.Canvas()
-                    robot.roster(lit, rows, 0, small)
+                    robot.roster(lit, rows, small)
                     top = starts[i*texts]
                     # Between the name and the status only the bar is lit.
                     bar = lines(lit, 175)
@@ -232,7 +255,7 @@ class RobotTest(unittest.TestCase):
         rows = [robot.Row(f"Agent {i}", "IDLE") for i in range(8)]
         rows.append(robot.Row("Perplexity", "1:04:12", lit=True, shown=True))
         c = Mock()
-        robot.roster(c, rows, 0, small)
+        robot.roster(c, rows, small)
         texts = [call.args[2] for call in c.text.call_args_list]
         self.assertIn("1:04:12", texts)
         self.assertIn("+3 more", texts)

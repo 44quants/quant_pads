@@ -148,7 +148,6 @@ FRAME = 0.036             # audio, jam, games and splashes. Two full LCDs and
                           # rate a 20 s soak ran without input gaps
 MIN_FRAME = 0.005         # a burst of events cannot spin the loop faster
 LCD_SETTLE_S = 0.6        # one safety repaint after motion stops
-AGENT_TURN_SECS = 4        # each robot's turn on a shared workspace
 POWEROFF_SECS = 3.0       # the power-off question waits this long
 RELIEF_SECS = 3.5         # celebration after a ws drops to idle
 DB_HOLD_SECS = 3.0        # db agents: hold active this long past the
@@ -2306,18 +2305,23 @@ class App:
         # One that just finished celebrates first. Idle ones wait for the rest.
         cast = next(group for mode in ("relief", "active", "idle")
                     if (group := [a for a in agents if modes[a] == mode]))
-        agent = cast[int(t // AGENT_TURN_SECS) % len(cast)]
+        titles = {a: ", ".join(filter(None, dict.fromkeys(
+            self._titles.get(pid, "") for pid, name
+            in sorted(self._identities.get(ws, ())) if name == a))) for a in agents}
+        # A turn lasts until the whole session name was shown. The others stay
+        # on their first line: only the one that speaks may move.
+        turns = [(a, line) for a in cast for line in range(
+            len(robot.title_lines(titles[a], len(agents), self.font_s)) or 1)]
+        agent, line = turns[int(t // robot.LINE_SECS) % len(turns)]
         done = t - spans[agent].end if modes[agent] == "relief" else 0.0
         self.draw_robot(c, modes[agent], t, done, agent)
         rows = []
         for a in agents:
-            titles = dict.fromkeys(self._titles.get(pid, "") for pid, name
-                                   in sorted(self._identities.get(ws, ())) if name == a)
             status = {"active": lambda: activity.stopwatch(spans[a].elapsed(t)),
                       "relief": lambda: "READY", "idle": lambda: "IDLE"}[modes[a]]()
             rows.append(robot.Row(self._agent_name(a), status, modes[a] != "idle",
-                                  a == agent, ", ".join(filter(None, titles))))
-        robot.roster(c, rows, t, self.font_s)
+                                  a == agent, titles[a], line if a == agent else 0))
+        robot.roster(c, rows, self.font_s)
 
     def draw_info(self, c: lcd.Canvas, half: int) -> None:
         buttons = [self._button_caption(f"display{half*4+i+1}") for i in range(4)]
