@@ -37,6 +37,7 @@ MK2_PID = 0x1140
 REPORT_INTERVAL = 0.001
 INPUT_GAP = 0.050
 SLOW_PACKET = 0.0005     # seconds between packets that make a unit slow
+LED_REFRESH = 0.7        # one of the three LED reports is repeated this often
 
 # One look for all units. Their own settings differ: contrast 25 and backlight
 # 35 on one with firmware 32, a much brighter 55 and 65 on one with 34.
@@ -129,6 +130,8 @@ class MaschineMK2:
     last_in: float | None = None  # monotonic, only while streaming
     input_gaps = 0
     _next_write = 0.0
+    _refresh_at = 0.0             # when the next LED report is repeated
+    _refreshed = 0                # which one it was last
     _reader_stop: threading.Event | None = None
     brightness = 1.0              # dims LEDs and LCDs (encoder 8)
     contrast = CONTRAST           # of the LCDs
@@ -376,10 +379,25 @@ class MaschineMK2:
                 return False
         return True
 
+    def _refresh_leds(self) -> None:
+        """Repeat one LED report now and then, also when nothing changed.
+
+        A unit can show other LEDs than it was sent, without a write error or a
+        gap. Pads that should stay dark would keep the wrong light for good."""
+        now = time.monotonic()
+        if now < self._refresh_at:
+            return
+        if self._refresh_at:            # the first flush sends everything anyway
+            self._refreshed = (self._refreshed + 1) % 3
+            what = ("_pad", "_group", "_button")[self._refreshed]
+            setattr(self, f"{what}_leds_dirty", True)
+        self._refresh_at = now + LED_REFRESH
+
     def flush_leds(self) -> None:
         if self.dead:
             return
         with self._wlock:
+            self._refresh_leds()
             if not self._flush_pads():
                 return
             if self._group_leds_dirty:

@@ -176,6 +176,38 @@ class LedBufferTest(unittest.TestCase):
             a.dev.flush_leds()
             self.assertEqual(reports[-1][play], expected)
 
+    def test_wrong_leds_heal_while_nothing_changes(self):
+        # Seen live: 13 pads lit in random colors, and 48 zeros in our buffer.
+        dev = make_dev()
+        shown, sent, now = {}, [], 100.
+
+        def write(data):
+            sent.append(now)
+            shown[data[0]] = data[1:]
+            return True
+
+        dev._write = write
+        with patch.object(maschine.time, "monotonic", lambda: now):
+            dev.set_button_led("swing", 127)
+            dev.flush_leds()
+            right = dict(shown)
+            self.assertEqual(len(sent), 3)
+            for rid in right:
+                shown[rid] = bytes(range(1, 1 + len(right[rid])))
+            while now < 100 + 3 * maschine.LED_REFRESH + .1:
+                now += .036
+                dev.flush_leds()
+            self.assertEqual(shown, right)
+            # A trickle: a steady stream of 0x81 can stall the input.
+            sent.clear()
+            start = now
+            while now < start + 60:
+                now += .036
+                dev.flush_leds()
+        self.assertLessEqual(len(sent), 60 / maschine.LED_REFRESH + 1)
+        self.assertGreater(min(b - a for a, b in zip(sent, sent[1:])),
+                           maschine.LED_REFRESH - .04)
+
     def test_group_rgb_six_bytes(self):
         dev = make_dev()
         dev.set_group_rgb(0, 1, 2, 3)  # group A

@@ -69,6 +69,17 @@ Text, delivery to the panels and the visual style. Read before changing
   had a maximum observed input gap of 1.91 ms. Pause writes after
   50 ms of silence and invalidate both panels and all LEDs on recovery.
   The farewell still needs writes after the reader stops.
+- LEDs need repeats too. On 2027-01-01 13 of the 16 pads of the unit with 32 were lit
+  in random colors, while a memory dump of the service showed 48 zeros for them. The
+  other LEDs and both LCDs were right, and no input gap was logged. The agent party
+  was dancing in silence: both LCDs stream, but the pads stay dark and so were
+  never sent again. Playing music wiped the colors at once. `LED_REFRESH` repeats one
+  of the three LED reports every 0.7 s, so wrong lights last about 2 s.
+- The cause is a guess: the unit took the middle of an LCD report for a pad report.
+  In a simulated silent party about 1% of the LCD packets start with 0x80, and over
+  half of those would light 11 to 13 pads. In a photo of the pads, color bytes 32 apart
+  agreed best, which is one LCD row, but that is only 8 pairs. How the unit gets
+  out of step is unknown.
 
 ## Visual style
 
