@@ -151,4 +151,4 @@ The MK2 protocol was reverse-engineered by others:
 The `omarchy-*` helpers and the `o.workspaces.*` Lua actions come from
 [Omarchy](https://omarchy.org).
 
-Part of [44quants](https://github.com/44quants).
+Part of [44quants](https://44quants.com).
