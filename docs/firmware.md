@@ -22,12 +22,13 @@ grep -l 17cc /sys/bus/usb/devices/*/idVendor | xargs -n1 dirname |
 
 | Firmware | Where from | Screen endpoint | Both screens in full |
 |---|---|---|---|
-| 26 | Device Updater 1.1.0 to 1.1.6, 2013 to 2014, and the factory firmware of one of our units | every 0.125 ms | 13 ms |
-| 32 | the factory firmware of our other unit, in no updater found | every 0.125 ms | 13 ms |
+| 26 | Device Updater 1.1.0 to 1.1.6, 2013 to 2014, and the factory firmware of two of our units | every 0.125 ms | 13 ms |
+| 32 | the factory firmware of our third unit, in no updater found | every 0.125 ms | 13 ms |
 | 34 | Device Updater 1.1.9 to 1.7.0, 2015 to 2018 | every 1 ms | 126 ms |
 
 - The interval is the last byte of the endpoint descriptor `07 05 02 03 40 00`,
   1 or 4. The host obeys it, so no driver setting on the computer helps.
+- You notice it in use: with 34, the screens of unit A lagged a lot.
 - What else NI changed is unknown, their notes don't say.
 - **Don't run NI's updater.** It installs 34 on any MK2.
 - quant_pads runs on both. A slow unit only gets the strips that changed, see
@@ -85,15 +86,18 @@ Done on 2026-12-29 with unit A:
 | Firmware | 34, an update | 26, its factory one |
 | One LCD strip, median | 7.9 ms | 0.80 ms, 0.78 on the unit with 32 |
 
+Done again on 2026-12-31 with unit C, also from 34 to 26. Its screen endpoint went
+from 1 ms to 0.125 ms. The strips weren't timed on this one.
+
 The tools for this, `readback.py` and `revert.py`, aren't published: they were tried on
-a single unit, and a mistake could make a controller unusable. This is how they work:
+only two units, and a mistake could make a controller unusable. This is how they work:
 
 - `readback.py` reads the update over USB and saves it.
 - `revert.py` erases only if the unit first returns an update that is byte for
   byte one of the saved images. That also shows that the unit found its factory
   image, the code looks for that one first.
-- The version you get is the one the unit was built with. It could be another
-  one than 26 or 32.
+- The version you get is the one the unit was built with. Both of ours had 26, but
+  it could be another one.
 - If a unit stays dark: pull the cable, wait five seconds, plug it in again.
 - Untested: writing an update back. Without need, don't. An image with a valid
   CRC that doesn't work on the hardware would start every time, and nothing we
